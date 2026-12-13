@@ -1,0 +1,27 @@
+const reportKeyPrefix = 'spotlog.report-data.v1:';
+
+const sampleDataAllowed = typeof window !== 'undefined'
+  && Boolean(import.meta.env?.DEV || import.meta.env?.VITE_ACCOUNT_REVIEW_MODE === '1')
+  && !import.meta.env?.VITE_ACCOUNT_ENDPOINT?.trim();
+const sampleKind = sampleDataAllowed ? new URLSearchParams(window.location.search).get('demo') : null;
+export const reportSampleMode = sampleKind === 'report';
+export const reportDataMode = sampleKind === 'report' || sampleKind === 'places' || sampleKind === 'tours';
+
+export const reportSampleStorageKey = (key: string) => `${reportKeyPrefix}${key}`;
+
+const reportSampleStorage: Storage = {
+  get length() { return sampleKeys().length; },
+  key: index => sampleKeys()[index]?.slice(reportKeyPrefix.length) ?? null,
+  getItem: key => window.localStorage.getItem(reportSampleStorageKey(key)),
+  setItem: (key, value) => window.localStorage.setItem(reportSampleStorageKey(key), value),
+  removeItem: key => window.localStorage.removeItem(reportSampleStorageKey(key)),
+  clear: () => sampleKeys().forEach(key => window.localStorage.removeItem(key)),
+};
+
+function sampleKeys() {
+  return Object.keys(window.localStorage).filter(key => key.startsWith(reportKeyPrefix));
+}
+
+export function customerStorage(): Storage {
+  return reportDataMode ? reportSampleStorage : window.localStorage;
+}

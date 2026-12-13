@@ -1,0 +1,231 @@
+/* Standalone group entry only. Shared product screens keep their own tokens and styles. */
+.group-site.group-site-shell {
+  max-width:560px;
+  background:var(--paper);
+}
+.group-site.group-site-shell>.content {
+  height:calc(100% - 74px - env(safe-area-inset-bottom,0px));
+  min-width:0;
+}
+.group-site.group-site-shell.detail-open>.content { height:100%; }
+.group-site.detail-open>.group-site-tabbar { display:none; }
+.group-site .group-site-home { min-width:0; padding:0 0 28px; }
+
+/* A compact feature section, directly below the standard shared header. */
+.group-site .group-site-feature {
+  margin:12px 16px 16px;
+  min-width:0;
+}
+.group-site .group-site-hero {
+  display:grid; grid-template-columns:40px minmax(0,1fr); align-items:start; gap:12px;
+  min-width:0;
+  padding:18px 16px 12px;
+  border:1px solid var(--line);
+  border-radius:14px;
+  background:var(--surface);
+  color:var(--ink);
+}
+.group-site .group-site-hero-icon {
+  display:grid; place-items:center; flex:0 0 40px;
+  width:40px; height:40px; border-radius:12px;
+  background:#edf2ee; color:#3e5d51;
+}
+.group-site .group-site-hero-icon>svg { width:23px; height:23px; flex:none; }
+.group-site .group-site-hero-copy { flex:1; min-width:0; }
+.group-site .group-site-hero-copy :is(h1,h2,h3,strong) {
+  display:block; margin:0; color:inherit;
+  font-size:20px; line-height:28px; font-weight:700; letter-spacing:-.4px;
+  word-break:keep-all; overflow-wrap:break-word;
+}
+.group-site .group-site-hero-copy p {
+  margin:6px 0 0; color:var(--muted);
+  font-size:14px; line-height:21px; font-weight:400;
+  word-break:keep-all; overflow-wrap:break-word;
+}
+.group-site .group-site-hero-actions { display:grid; grid-column:1/-1; grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); gap:8px; margin-top:2px; min-width:0; }
+.group-site .group-site-hero-actions>:is(button,a) {
+  display:flex; align-items:center; justify-content:center; gap:6px;
+  box-sizing:border-box; width:100%; min-width:0; min-height:44px;
+  margin:0; padding:10px 6px; border:1px solid var(--line); border-radius:10px;
+  background:var(--surface); color:var(--ink);
+  font:inherit; font-size:14px; line-height:20px; font-weight:600;
+  text-align:center; text-decoration:none; white-space:nowrap; box-shadow:none;
+}
+.group-site .group-site-hero-actions>:is(button,a):first-child {
+  border-color:var(--ink); background:var(--ink); color:var(--surface); font-weight:700;
+}
+.group-site .group-site-hero-actions>:is(button,a)>svg { flex:none; width:16px; height:16px; }
+.group-site .group-site-hero-actions>:is(button,a):disabled { opacity:.5; cursor:default; }
+.group-site .group-site-hero :is(button,a):focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+
+/* Private schedule stays above public group discovery. */
+.group-site .group-home-appointments {
+  margin:12px 16px 20px;
+  padding:10px 12px 6px;
+  min-width:0;
+  border:1px solid var(--line);
+  border-radius:14px;
+  background:var(--surface);
+}
+.group-home-appointments__head {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  margin-bottom:5px;
+}
+.group-home-appointments__head h2 { margin:0; font-size:18px; line-height:24px; }
+.group-home-appointments :is(.group-home-appointments__head,.group-home-appointments__actions,.group-home-appointments__guest)>button,
+.group-home-appointments .group-home-appointments__more {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:5px;
+  min-height:44px;
+  padding:0 4px;
+  border:0;
+  background:transparent;
+  color:var(--ink);
+  font-size:14px;
+  font-weight:600;
+  white-space:nowrap;
+}
+.group-home-appointments__head button svg,
+.group-home-appointments__actions button svg { flex:none; }
+.group-home-appointments__filters {
+  display:grid;
+  grid-template-columns:repeat(6,minmax(44px,1fr));
+  gap:4px;
+  margin:0 0 4px;
+}
+.group-home-appointments__filters>button {
+  min-height:44px;
+  padding:4px 1px;
+  border:0;
+  border-radius:9px;
+  background:var(--soft);
+  color:var(--ink);
+  font-size:12px;
+  font-weight:600;
+  white-space:nowrap;
+}
+.group-home-appointments__filters>button[aria-pressed=true] { background:var(--ink); color:var(--surface); }
+.group-home-appointments__list { display:grid; padding:0; margin:0; list-style:none; }
+.group-home-appointments__list>li+li { border-top:1px solid var(--line); }
+.group-home-appointments .group-home-appointments__row {
+  display:grid;
+  grid-template-columns:42px minmax(0,1fr) 17px;
+  align-items:center;
+  gap:9px;
+  width:100%;
+  min-height:64px;
+  padding:8px 0;
+  border:0;
+  background:transparent;
+  color:var(--ink);
+  text-align:left;
+}
+.group-home-appointments__day {
+  display:grid;
+  place-content:center;
+  justify-items:center;
+  width:42px;
+  height:44px;
+  border-radius:9px;
+  background:var(--paper);
+  color:var(--muted);
+  font-size:11px;
+  line-height:14px;
+}
+.group-home-appointments__day strong { color:var(--ink); font-size:15px; line-height:19px; }
+.group-home-appointments__copy { display:grid; min-width:0; gap:2px; }
+.group-home-appointments__copy>strong { font-size:15px; line-height:20px; overflow-wrap:anywhere; }
+.group-home-appointments__copy>small { color:var(--muted); font-size:12px; line-height:16px; overflow-wrap:anywhere; }
+.group-home-appointments__tags { display:flex; flex-wrap:wrap; align-items:center; gap:5px; color:var(--muted); font-size:12px; line-height:16px; }
+.group-home-appointments__kind { padding:0 5px; border-radius:4px; background:#e9eee9; color:#36584c; font-weight:700; }
+.group-home-appointments__kind[data-kind=FAMILY] { background:#f2e8e3; color:#724435; }
+.group-home-appointments__kind[data-kind=FRIENDS] { background:#e9edf5; color:#40577a; }
+.group-home-appointments__kind[data-kind=PERSONAL] { background:#ede8f1; color:#594366; }
+.group-home-appointments__kind[data-kind=ONE_OFF] { background:#f4eddb; color:#664e25; }
+.group-home-appointments .group-home-appointments__more { width:100%; border-top:1px solid var(--line); }
+.group-home-appointments__actions { border-top:1px solid var(--line); }
+.group-home-appointments__empty,.group-home-appointments__guest p { margin:0; color:var(--muted); }
+.group-home-appointments__empty { padding:12px 0; }
+.group-home-appointments__guest { display:flex; align-items:center; gap:8px; }
+.group-home-appointments__guest p { flex:1; }
+.group-home-appointments button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+
+/* PublicGroupHome owns its cards, filters and insets. Do not duplicate that layout here. */
+.group-site .group-site-discovery { min-width:0; }
+.group-site .group-site-discovery>.gd-home { margin-block:0; background:transparent; border-block-end:0; }
+.group-site .gd-home-locality { margin:0 0 12px; }
+.group-site .gd-home-locality>summary {
+  display:flex; align-items:center; gap:8px; min-height:44px; width:fit-content; max-width:100%;
+  padding:6px 12px; border:1px solid var(--line); border-radius:10px;
+  background:var(--surface); color:var(--ink); font-size:14px; cursor:pointer; list-style:none;
+}
+.group-site .gd-home-locality>summary::-webkit-details-marker { display:none; }
+.group-site .gd-home-locality>summary>svg { flex:none; }
+.group-site .gd-home-locality[open]>summary { margin-bottom:12px; }
+.group-site .group-locality-fields__grid[data-field-count="2"] { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.group-site .group-locality-fields__grid>label>:is(input,select) { width:100%; max-width:none; min-width:0; min-height:44px; padding:10px 8px; border:1px solid var(--line); border-radius:10px; background:var(--surface); font-size:16px; line-height:24px; }
+
+.group-site .group-site-profile { display:grid; gap:20px; min-width:0; padding:16px 16px 28px; }
+.group-site .group-site-member {
+  display:flex; align-items:center; gap:12px; min-width:0;
+  padding:16px; border:1px solid var(--line); border-radius:14px;
+  background:var(--surface,#fff); color:var(--ink);
+}
+.group-site .group-site-member>:is(img,.creator-avatar) { flex:0 0 56px; width:56px; height:56px; border-radius:50%; object-fit:cover; }
+.group-site .group-site-member>:is(span,div):not(.creator-avatar) { display:grid; flex:1; gap:4px; min-width:0; }
+.group-site .group-site-member strong { font-size:18px; line-height:24px; font-weight:600; overflow-wrap:anywhere; }
+.group-site .group-site-member :is(p,small) { margin:0; color:var(--muted); font-size:14px; line-height:21px; overflow-wrap:anywhere; }
+.group-site .group-site-member>svg { flex:none; width:32px; height:32px; color:#587165; }
+.group-site .group-site-member>button { display:inline-flex; align-items:center; justify-content:center; flex:none; min-height:44px; padding:8px 10px; border:1px solid var(--line); border-radius:10px; background:var(--paper); color:var(--ink); font-size:14px; line-height:20px; font-weight:600; white-space:nowrap; }
+.group-site .group-site-link-list { display:grid; min-width:0; }
+.group-site .group-site-link-list>:is(button,a) {
+  display:flex; align-items:center; gap:12px; width:100%; min-width:0; min-height:56px;
+  margin:0; padding:12px 0; border:0; border-bottom:1px solid var(--line); border-radius:0;
+  background:transparent; color:var(--ink); text-align:left; text-decoration:none;
+  font:inherit; font-size:14px; line-height:21px; font-weight:500; box-shadow:none;
+}
+.group-site .group-site-link-list>:is(button,a)>svg { flex:none; width:20px; height:20px; }
+.group-site .group-site-link-list>:is(button,a)>svg:last-child { margin-left:auto; color:var(--muted); }
+.group-site .group-site-link-list>:is(button,a)>span { flex:1; min-width:0; overflow-wrap:anywhere; }
+.group-site .group-site-link-list>:is(button,a) small { color:var(--muted); font-size:12px; line-height:18px; }
+
+.group-site .group-site-guest { display:grid; justify-items:center; gap:12px; min-width:0; padding:28px 16px; text-align:center; }
+.group-site .group-site-guest>svg { width:36px; height:36px; color:#587165; }
+.group-site .group-site-guest :is(h1,h2,h3) { margin:0; color:var(--ink); font-size:20px; line-height:28px; font-weight:700; }
+.group-site .group-site-guest p { margin:0; max-width:34ch; color:var(--muted); font-size:14px; line-height:21px; }
+.group-site .group-site-guest>:is(button,a) { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:44px; margin-top:4px; padding:10px 18px; font-size:14px; line-height:20px; }
+.group-site .group-site-guest>button { border:1px solid var(--line); border-radius:10px; background:var(--surface); color:var(--ink); }
+.group-site .group-site-guest>.tg-primary { border-color:var(--ink); background:var(--ink); color:#fff; }
+.group-site .group-site-saved { display:grid; gap:16px; min-width:0; padding:16px 16px 28px; }
+.group-site .group-site-saved>p { margin:0; color:var(--muted); font-size:14px; line-height:21px; }
+
+/* Four stable roots; the app owns whether the tabbar is rendered on a detail route. */
+.group-site .group-site-tabbar { grid-template-columns:repeat(4,minmax(0,1fr)); }
+.group-site .group-site-tabbar>button { min-width:0; min-height:44px; padding:4px; gap:4px; }
+.group-site .group-site-tabbar>button>svg { flex:none; width:23px; height:23px; }
+.group-site .group-site-tabbar>button>span { font-size:12px; line-height:16px; font-weight:600; white-space:nowrap; }
+.group-site .group-site-tabbar>button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.group-site .group-site-toast {
+  position:absolute; z-index:150; left:16px; right:16px;
+  bottom:calc(90px + env(safe-area-inset-bottom,0px));
+  width:max-content; max-width:calc(100% - 32px); margin-inline:auto;
+  padding:11px 14px; border-radius:12px; background:#202a25f5; color:#fff;
+  font-size:14px; line-height:21px; font-weight:500; text-align:center;
+  overflow-wrap:anywhere; pointer-events:none;
+}
+.group-site.detail-open .group-site-toast { bottom:calc(18px + env(safe-area-inset-bottom,0px)); }
+
+@media(min-width:600px) {
+  .group-site.group-site-shell { border-inline:1px solid var(--line); }
+}
+@media(max-width:430px) {
+  .group-site .group-locality-fields__grid[data-field-count="3"] { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .group-site .group-locality-fields__grid[data-field-count="3"]>.group-locality-fields__neighborhood { grid-column:1/-1; }
+}
+
+@media(max-width:355px) { .group-home-appointments__filters { grid-template-columns:repeat(3,minmax(44px,1fr)); } }

@@ -1,0 +1,15 @@
+/* Direct CREATE only. Existing EDIT and member-join forms retain their layout. */
+.group-quick-create__simple { display:grid; gap:12px; padding:12px 0; }
+.group-quick-create__simple dl { display:grid; gap:8px; margin:0; }
+.group-quick-create__simple dl > div { display:grid; grid-template-columns:76px minmax(0,1fr); gap:12px; }
+.group-quick-create__simple dt { color:var(--muted); font-size:14px; line-height:20px; }
+.group-quick-create__simple dd { margin:0; overflow-wrap:anywhere; font-size:14px; line-height:20px; }
+.group-quick-create__simple > p { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; white-space:pre-wrap; overflow-wrap:anywhere; font-size:14px; line-height:21px; }
+.group-quick-create__details { border-block:1px solid var(--line); }
+.group-quick-create__details > summary { display:flex; align-items:center; gap:12px; min-height:52px; padding-block:6px; list-style:none; cursor:pointer; }
+.group-quick-create__details > summary::-webkit-details-marker { display:none; }
+.group-quick-create__details > summary > span { display:grid; gap:3px; flex:1; min-width:0; font-size:14px; line-height:20px; font-weight:600; }
+.group-quick-create__details > summary > svg { flex:none; }
+.group-quick-create__details[open] > summary > svg { transform:rotate(180deg); }
+.group-quick-create__detail-fields { display:grid; gap:12px; min-width:0; padding-block:8px 12px; }
+.group-quick-create__details > summary:focus-visible { outline:2px solid var(--ink); outline-offset:3px; }

@@ -1,0 +1,40 @@
+{
+  "name": "spotlog-groups",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "setup": "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File scripts/setup.ps1",
+    "dev": "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File scripts/dev.ps1",
+    "dev:web": "vite --config web/vite.groups.config.ts",
+    "build": "npm run typecheck && vite build --config web/vite.groups.config.ts",
+    "preview": "vite preview --config web/vite.groups.config.ts",
+    "typecheck": "tsc --noEmit -p web/tsconfig.json",
+    "test": "node --test web/tests/*.test.mjs",
+    "catalog": "node web/server/exportPlanningCatalog.mjs .local/public-planning-catalog.json",
+    "serve:ai": "node web/server/startPlanningAi.mjs",
+    "serve:directions": "node web/server/startPlaceDirections.mjs"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.120.0",
+    "@tesseract.js-data/eng": "1.0.0",
+    "@tesseract.js-data/kor": "1.0.0",
+    "lucide-react": "1.33.0",
+    "maplibre-gl": "6.5.0",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "tesseract.js": "7.0.0",
+    "tesseract.js-core": "7.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.4",
+    "@vitejs/plugin-react": "6.1.0",
+    "typescript": "6.0.3",
+    "vite": "8.2.2",
+    "@types/node": "26.2.0"
+  }
+}

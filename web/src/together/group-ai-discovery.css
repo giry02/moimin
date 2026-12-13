@@ -1,0 +1,77 @@
+.gd .gd-ai-entry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid #e3e2dc;
+  border-radius: 10px;
+  background: #fff;
+  color: #181817;
+  text-align: left;
+  font-size: var(--consumer-body, 14px);
+  font-weight: 700;
+}
+.gd-ai-entry span { flex: 1; min-width: 0; }
+.gd-ai-entry svg, .gd-ai-header svg, .gd-ai-fields svg { flex: none; }
+.gd-ai-search { min-width: 0; display: grid; gap: 12px; }
+.gd-ai-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.gd-ai-header h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 18px; }
+.gd .gd-ai-exit {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 4px 7px;
+  border: 0;
+  background: transparent;
+  color: #55554f;
+  font-size: var(--consumer-body, 14px);
+  white-space: nowrap;
+}
+.gd-ai-form { display: grid; gap: 7px; }
+.gd-ai-form label { font-size: var(--consumer-body, 14px); font-weight: 700; }
+.gd-ai-fields { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.gd-ai-fields input {
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid #deded8;
+  border-radius: 9px;
+  background: #fff;
+  color: #181817;
+  font-size: 16px;
+}
+.gd .gd-ai-fields > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--ink, #181817);
+  color: #fff;
+  font-size: var(--consumer-body, 14px);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.gd .gd-ai-fields > button:disabled { background: #666661; }
+.gd-ai-examples { display: flex; flex-wrap: wrap; gap: 6px; }
+.gd .gd-ai-examples > button {
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: #efefeb;
+  color: #42423d;
+  text-align: left;
+  font-size: var(--consumer-meta, 12px);
+}
+.gd-ai-feedback { margin: 0; padding: 12px 0; color: #55554f; font-size: var(--consumer-body, 14px); }
+.gd-ai-feedback p { margin: 4px 0 0; }
+.gd-ai-results { min-width: 0; }
+.gd-ai-results h3 { margin: 5px 0 8px; font-size: var(--consumer-body, 14px); }
+.gd-ai-results h3 span { margin-inline-start: 4px; color: #55554f; font-weight: 500; }

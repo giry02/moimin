@@ -1,0 +1,39 @@
+.google-directions-trigger { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; min-width: 44px; }
+.google-directions-trigger > svg { flex-shrink: 0; }
+.google-directions-inline { width: 100%; flex-basis: 100%; grid-column: 1 / -1; min-width: 0; padding-block: 8px; }
+.google-directions-options { display: grid; gap: 12px; min-width: 0; }
+.google-directions-origin { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 10px; color: var(--ink); background: var(--surface-muted, #f1f1ee); }
+.google-directions-origin > svg { flex: none; margin-block-start: 2px; }
+.google-directions-origin > span { display: grid; gap: 3px; min-width: 0; }
+.google-directions-origin strong { font-size: 14px; line-height: 1.45; }
+.google-directions-origin small, .google-directions-fallback p { color: var(--muted); font-size: 12px; line-height: 1.55; }
+.google-directions-modes { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 6px; }
+.google-directions-modes > button, .google-directions-primary, .google-directions-retry { min-width: 0; min-height: 44px; padding: 8px; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); background: var(--surface, #fff); font-size: 14px; }
+.google-directions-modes > button { display: flex; align-items: center; justify-content: center; gap: 4px; padding-inline:4px; white-space:nowrap; font-weight: 700; }
+.google-directions-modes > button > svg { flex: none; }
+.google-directions-modes > button[aria-pressed="true"], .google-directions-primary { color: #fff; border-color: var(--ink); background: var(--ink); }
+.google-directions-options :is(a, button):focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.google-directions-setup { display: grid; gap: 8px; min-width: 0; }
+.google-directions-setup p, .google-directions-note, .google-directions-provider { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
+.google-directions-primary:disabled { opacity: .5; }
+.google-directions-preview { min-width: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--surface, #fff); }
+.google-directions-preview iframe, .kakao-directions-map { display: block; width: 100%; height: clamp(240px, 46dvh, 400px); border: 0; }
+.google-directions-preview .map-card { margin: 0; border: 0; border-radius: 0; box-shadow: none; }
+.google-directions-preview .map-label > span, .google-directions-preview .route-schedule-summary, .google-directions-preview .route-leg small { display: none; }
+.google-directions-preview .google-directions-note, .google-directions-provider { padding: 7px 12px; }
+.google-directions-fallback { display: grid; justify-items: start; gap: 2px; padding-block-start: 9px; border-block-start: 1px solid var(--line); }
+.google-directions-fallback p { margin: 0; }
+.google-directions-fallback > a { display: inline-flex; align-items: center; gap: 5px; min-height: 44px; color: var(--ink); font-size: 13px; font-weight: 650; text-underline-offset: 3px; }
+
+.google-directions-result { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; margin: 0; padding: 10px 12px; color: var(--ink); font-size: var(--type-subhead, 14px); line-height: 1.45; }
+.google-directions-result span { color: var(--muted); }
+.google-directions-retry { justify-self: end; padding-inline: 12px; }
+.kakao-directions-map[hidden] { display:none; }
+.kakao-directions-transit { padding:0 12px 10px; min-width:0; }
+.kakao-directions-transit-meta { margin:8px 0; font-size:14px; line-height:1.5; }
+.kakao-directions-transit ol { display:grid; gap:12px; margin:0; padding:0; list-style:none; }
+.kakao-directions-transit li { min-width:0; padding-block:10px; border-block-start:1px solid var(--line); font-size:14px; line-height:1.6; overflow-wrap:anywhere; }
+.kakao-directions-transit li>div { display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
+.kakao-directions-transit li>div>span { flex:none; color:var(--muted); }
+.kakao-directions-transit li p { margin:4px 0 0; }
+.kakao-directions-transit .google-directions-note { padding:8px 0 0; }

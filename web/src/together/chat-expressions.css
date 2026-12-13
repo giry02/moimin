@@ -1,0 +1,36 @@
+.tg .chat-expression-picker { min-width: 0; width: 100%; overflow: hidden; border: 1px solid #e4e4de; border-radius: 15px; color: var(--ink); background: #fff; }
+.tg .chat-expression-picker button { min-height: 44px; border: 0; color: #62625e; background: transparent; font-size: 14px; font-weight: 700; line-height: 20px; }
+.tg .chat-expression-header { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--line); }
+.tg .chat-expression-tabs { min-width: 0; flex: 1; display: flex; gap: 14px; align-self: stretch; }
+.tg .chat-expression-tabs > button { min-width: 60px; padding: 0 2px; border-bottom: 2px solid transparent; }
+.tg .chat-expression-tabs > button[aria-selected=true] { color: var(--ink); border-color: var(--accent); }
+.tg .chat-expression-header > .chat-expression-close { width: 44px; flex: 0 0 44px; display: grid; place-items: center; padding: 0; }
+.tg .chat-expression-picker [role=tabpanel] { min-width: 0; }
+.tg .chat-expression-categories { display: flex; flex-wrap: nowrap; gap: 8px; min-width: 0; padding: 8px 10px; border-bottom: 1px solid var(--line); overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scroll-padding-inline: 10px; scrollbar-width: thin; scrollbar-color: #cecec7 transparent; }
+.tg .chat-expression-categories:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.tg .chat-expression-categories > button { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 7px 9px; border: 1px solid #dfdfda; border-radius: 10px; white-space: nowrap; scroll-snap-align: start; }
+.tg .chat-expression-categories > button[aria-pressed=true] { color: #fff; background: #242421; border-color: #242421; }
+.tg .chat-expression-categories > button > span { font-size: 20px; line-height: 1; }
+.tg .chat-expression-packs { gap: 6px; }
+.tg .chat-expression-packs > button { flex-direction: column; min-width: 64px; min-height: 48px; gap: 1px; padding: 3px 5px; font-size: 12px; line-height: 16px; }
+.tg .chat-expression-packs img { width: 24px; height: 24px; object-fit: contain; }
+.tg .chat-expression-packs > button > .chat-expression-pack-label { max-width: 100%; font-size: inherit; line-height: inherit; word-break: keep-all; }
+.tg .chat-expression-theme-filters { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 4px; padding: 0 10px; border-bottom: 1px solid var(--line); }
+.tg .chat-expression-theme-filters > button { min-width: 0; padding: 0 2px; border-bottom: 2px solid transparent; font-size: 12px; line-height: 16px; white-space: nowrap; }
+.tg .chat-expression-theme-filters > button[aria-pressed=true] { color: var(--ink); border-color: var(--ink); }
+.tg .chat-expression-scroll { min-width: 0; max-height: min(240px, 31dvh); min-height: 120px; overflow-y: auto; overscroll-behavior: contain; padding: 8px 10px; }
+.tg .chat-expression-emoji-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.tg .chat-expression-emoji-grid > button { min-width: 0; width: 100%; min-height: 46px; display: grid; place-items: center; padding: 4px 0; border-radius: 10px; }
+.tg .chat-expression-emoji-grid > button > span { font-size: 28px; line-height: 1.25; }
+.tg .chat-expression-emoji-grid > button:hover { background: #f3f3ee; }
+.tg .chat-expression-picker .chat-expression-pack-name { margin: 0 0 8px; color: #777773; font-size: 12px; line-height: 16px; }
+.tg .chat-expression-pack-heading { display: flex; min-width: 0; align-items: baseline; justify-content: space-between; gap: 6px; }
+.tg .chat-expression-pack-heading > .chat-expression-added-link { display: inline-flex; flex: none; align-items: center; gap: 2px; padding: 0 2px 0 6px; color: var(--ink); font-size: 12px; }
+.tg .chat-expression-sticker-grid > .chat-expression-added-heading { grid-column: 1 / -1; margin: 0; padding: 8px 2px 4px; border-top: 1px solid var(--line); color: var(--ink); font-size: 12px; line-height: 16px; }
+.tg .chat-expression-sticker-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.tg .chat-expression-sticker-grid > button { display: flex; flex-direction: column; justify-content: flex-start; align-items: center; min-width: 0; padding: 3px 2px 6px; border: 2px solid transparent; border-radius: 11px; }
+.tg .chat-expression-sticker-grid > button[aria-pressed=true] { border-color: var(--accent); background: #fff4ef; }
+.tg .chat-expression-sticker-grid > button:hover { background: #f6f6f1; }
+.tg .chat-expression-sticker-grid img { width: 100%; height: auto; aspect-ratio: 1; display: block; object-fit: contain; pointer-events: none; }
+.tg .chat-expression-sticker-grid > button > span { font-size: 12px; font-weight: 400; line-height: 16px; overflow-wrap: anywhere; }
+.tg .chat-expression-hint { margin: 0; padding: 10px 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; line-height: 20px; }

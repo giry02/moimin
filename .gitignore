@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.local/
+.env
+.env.*
+!.env.example
+*.log
+coverage/
+*.dpapi
+*.gguf
+*.key
+*.pem
+playwright-report/
+test-results/
+.vite/
+.DS_Store
+Thumbs.db

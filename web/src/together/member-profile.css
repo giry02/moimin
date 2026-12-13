@@ -1,0 +1,28 @@
+.tg-member-profile-editor { display:grid; gap:16px; min-width:0; color:var(--ink); font-size:14px; line-height:21px; }
+.tg-member-profile-editor__context { display:flex; align-items:center; gap:10px; padding-bottom:12px; border-bottom:1px solid var(--line); }
+.tg-member-profile-editor__context>svg { flex:none; }
+.tg-member-profile-editor__context>div { display:grid; gap:3px; min-width:0; overflow-wrap:anywhere; }
+.tg-member-profile-editor__context strong { font-size:16px; line-height:23px; }
+.tg-member-profile-editor__context span { font-size:12px; color:var(--muted); }
+.tg-member-profile-editor__photo { display:grid; grid-template-columns:72px minmax(0,1fr); gap:12px; align-items:center; }
+.tg-member-profile-editor__photo>.tg-member-avatar { width:72px; height:72px; }
+.tg-member-profile-editor__photo>div { display:flex; flex-wrap:wrap; gap:6px; min-width:0; }
+.tg-member-profile-editor>label { display:grid; gap:6px; min-width:0; font-size:14px; line-height:21px; }
+.tg-member-profile-editor :is(input,textarea) { width:100%; min-width:0; min-height:44px; padding:11px 12px; font-size:16px; line-height:24px; color:var(--ink); border:1px solid var(--line); border-radius:8px; background:var(--surface,#fff); box-sizing:border-box; }
+.tg-member-profile-editor textarea { resize:vertical; }
+.tg-member-profile-editor>label>small { font-size:12px; line-height:18px; color:var(--muted); }
+.tg-member-profile-editor__actions { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr); gap:8px; }
+.tg-member-profile-editor button { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-width:0; min-height:44px; padding:9px 12px; border:1px solid var(--line); border-radius:8px; background:transparent; color:var(--ink); font:inherit; font-size:14px; cursor:pointer; }
+.tg-member-profile-editor button.tg-primary { background:var(--ink); border-color:var(--ink); color:#fff; }
+.tg-member-profile-editor button:disabled { cursor:default; opacity:.55; }
+.tg-member-profile-editor :is(button,input,textarea,summary):focus-visible { outline:2px solid var(--ink); outline-offset:2px; }
+
+.tg-profile-presets { min-width:0; margin:0; padding:0 12px; border:1px solid var(--line); border-radius:10px; }
+.tg-profile-presets > summary { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:44px; padding:4px 0; color:var(--ink); font-weight:600; list-style:none; cursor:pointer; }
+.tg-profile-presets > summary::-webkit-details-marker { display:none; }
+.tg-profile-presets[open] > summary > svg { transform:rotate(180deg); }
+.tg-profile-presets > ul { display:grid; margin:0; padding:0; list-style:none; }
+.tg-profile-presets li { border-top:1px solid var(--line); }
+.tg-profile-presets li > button { display:grid; grid-template-columns:36px minmax(0,1fr) 18px; justify-content:stretch; gap:8px; width:100%; padding:6px 0; border:0; border-radius:0; background:none; text-align:left; overflow-wrap:anywhere; }
+.tg-profile-presets .tg-member-avatar { width:36px; height:36px; }
+.tg-profile-presets__status { margin:0; color:var(--muted); font-size:12px; line-height:18px; }

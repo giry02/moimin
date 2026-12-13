@@ -1,0 +1,32 @@
+.route-map[data-route-source='ESTIMATE'] .route-overlay-line {
+  stroke: #787267;
+  stroke-dasharray: 6 6;
+  stroke-width: 4px;
+}
+.route-map[data-route-source='ESTIMATE'] .route-overlay-casing { stroke-dasharray: 6 6; stroke-width: 8px; }
+.route-marker[data-route-current='true'] {
+  z-index: 6;
+  background: #262622;
+  box-shadow: 0 0 0 4px #ff4f35, 0 3px 9px rgba(0,0,0,.25);
+}
+.route-motion-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 48px;
+  padding-inline: 12px;
+  border-bottom: 1px solid #efeee9;
+}
+.route-motion-controls span { color: #69655d; font-size: 12px; }
+.route-motion-controls button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  border: 0;
+  background: none;
+  color: #252521;
+  font-size: 12px;
+  font-weight: 700;
+}

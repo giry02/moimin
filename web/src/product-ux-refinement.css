@@ -1,0 +1,190 @@
+/* Approved 2026-10-02 review corrections. Reuse existing type and control roles. */
+.home-topbar span { color: #62625e; font-size: var(--type-caption); }
+.trip-library-footer { margin-top: 30px; padding: 20px 0 10px; border-top: 1px solid #e2e2dc; }
+.trip-library-footer .phase-three-trash-link { margin: 0; min-height: 44px; font-size: var(--type-subhead); }
+.home-resume-trip { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; margin: 4px 0 12px; padding: 14px; border: 1px solid #e7e7e2; border-radius: 17px; background: white; color: #262623; text-align: left; }
+.home-resume-icon { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 12px; background: #f1f1ee; }
+.home-resume-copy { display: grid; gap: 4px; min-width: 0; }
+.home-resume-copy > small { font-size: var(--type-caption); color: #62625e; }
+.home-resume-copy > strong { font-size: var(--type-body); overflow-wrap: anywhere; line-height: 1.5; }
+.home-resume-copy > span { font-size: var(--type-subhead); color: #62625e; line-height: 1.5; overflow-wrap: anywhere; }
+.home-resume-copy > b { display: flex; align-items: center; gap: 4px; font-size: var(--type-subhead); line-height: 1.5; }
+.home-resume-copy > b svg { flex: none; }
+.home-find-guides small { color: #a24431; font-size: var(--type-caption); }
+.home-find-guides p { color: #62625e; font-size: var(--type-subhead); line-height: 1.5; }
+.home-guide-author small,
+.home-guide-copy button,
+.community-author > strong,
+.community-meta span,
+.community-search-title > span,
+.community-results-heading > span { font-size: var(--type-caption); }
+.home-guide-copy > p { font-size: 13px; line-height: 1.6; color: #62625e; }
+.home-shortcuts small { font-size: var(--type-caption); color: #62625e; }
+.community-intro p { font-size: var(--type-subhead); line-height: 1.5; color: rgba(255,255,255,.85); }
+
+.place-discover.is-guide .place-discover-header { min-height: 72px; padding-block: 12px; }
+.place-discover.is-guide .place-discover-header > div:first-child span { font-size: var(--type-caption); color: #62625e; }
+.place-discover:is(.is-guide,.is-photo,.is-video) .place-view-toggle button { font-size: var(--type-caption); }
+.place-discover.is-guide .place-guide-lead { padding: 10px 2px 16px; }
+.place-discover.is-guide .place-guide-lead p { font-size: var(--type-subhead); line-height: 1.5; color: #62625e; }
+.place-discover.is-guide .place-guide-search { padding: 10px; }
+.place-discover.is-guide .region-directory { margin-top: 16px; }
+.place-discover.is-guide .place-guide-results { margin-top: 18px; }
+.region-directory-heading > span,
+.region-count-grid small,
+.place-guide-heading > span,
+.place-load-sentinel strong,
+.place-load-sentinel small,
+.place-list-end,
+.landmark-guide-copy > small,
+.landmark-guide-tags span { font-size: var(--type-caption); }
+.place-load-sentinel small,
+.place-list-end,
+.landmark-guide-tags span { color: #62625e; }
+.region-result-empty p,
+.landmark-guide-copy blockquote { font-size: var(--type-subhead); line-height: 1.5; }
+
+.saved-page .saved-trip-maker > p { font-size: var(--type-subhead); line-height: 1.5; color: rgba(255,255,255,.85); }
+.saved-page .saved-trip-maker .ai-trip-kpi { font-size: var(--type-caption); }
+.saved-page .saved-trip-maker h2 { white-space: normal; text-overflow: clip; overflow: visible; }
+.saved-page .saved-region-chips button,
+.saved-page .saved-region-chips button span,
+.saved-page .saved-region-heading small,
+.saved-page .saved-region-heading > span:nth-child(2) { font-size: var(--type-caption); }
+.saved-page .saved-card-copy p { font-size: var(--type-subhead); color: #62625e; }
+.saved-page .saved-card-copy .saved-place-time { font-size: var(--type-caption); color: #62625e; }
+.saved-page .saved-card-copy .add-to-trip { font-size: var(--type-caption); }
+.phase-sheet .saved-region-chips button { font-size: var(--type-caption); }
+
+.personal-trip .editor-topbar small { font-size: var(--type-caption); }
+.personal-trip .editor-topbar > div { min-width: 0; }
+.personal-trip .editor-topbar strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.personal-trip .plan-cover { height: auto; min-height: 132px; }
+.personal-trip .plan-cover > img { position: absolute; inset: 0; }
+.personal-trip .plan-cover > div { position: relative; inset: auto; min-height: 132px; padding: 16px; }
+.personal-trip .plan-day { padding-top: 16px; }
+.personal-trip .phase-three-trip-tools { gap: 6px; }
+.personal-trip .phase-three-trip-tools button { flex: 1; min-width: 0; padding: 8px; gap: 4px; }
+.personal-trip .phase-three-trip-tools button > svg { flex-shrink: 0; }
+.personal-trip .phase-three-trip-tools .plan-map-toggle { margin-bottom: 0; }
+.personal-trip .plan-stop-copy small.ai-planner-kind { color: var(--kind-ink); font-weight: 700; }
+.personal-trip .plan-travel-next .plan-next-complete { flex: none; min-height: var(--touch-target,44px); padding: 6px 8px; font-size: var(--type-subhead); gap: 4px; }
+.personal-trip .plan-travel-next .plan-directions-link { padding-inline: 8px; gap: 4px; }
+.personal-trip .plan-journal-link { min-height: 44px; font-size: var(--type-subhead); line-height: 1.5; }
+.plan-form label.plan-journal-option { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; font-size: var(--type-subhead); font-weight: 400; }
+.plan-form .plan-journal-option input[type="checkbox"] { flex: none; width: 18px; height: 18px; min-height: 18px; margin: 0; padding: 0; }
+.day-tabs.day-tabs-compact { padding-block: 10px; }
+.day-tabs-compact .day-tabs-track > button { min-width: 82px; min-height: 44px; padding: 6px 12px; justify-content: center; }
+.day-tabs-compact .day-tabs-track small { font-size: var(--type-caption); }
+
+.detail-creator-copy > p { font-size: var(--type-subhead); line-height: 1.5; color: #62625e; }
+.creator-journey-heading > span,
+.comment-author > strong,
+.comment-author > time,
+.comment-composer > button,
+.social-kind-note,
+.quick-cheers span,
+.journal-meta span { font-size: var(--type-caption); }
+.comment-author > time,
+.social-kind-note { color: #62625e; }
+
+/* 2026-10-06: readable journal route and reactions, using existing type roles. */
+.journey-detail .day-route-title small,
+.journey-detail .map-label span,
+.journey-detail .map-label strong,
+.journey-detail .route-leg small { font-size: var(--type-caption); line-height: var(--leading-caption); }
+.journey-detail .map-label { height: auto; min-height: 48px; padding-block: 10px; }
+.journey-detail .map-label > svg,
+.journey-detail .route-schedule-summary > svg { flex-shrink: 0; }
+.journey-detail .map-label span { flex-shrink: 0; }
+.journey-detail .map-label strong { min-width: 0; text-align: right; }
+.journey-detail .route-leg { grid-template-columns: 34px minmax(0, 1fr) auto; }
+.journey-detail .route-leg strong { font-size: var(--type-subhead); line-height: var(--leading-caption); white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+.journey-detail .route-leg em,
+.journey-detail .route-leg-schedule,
+.journey-detail .route-schedule-summary,
+.journey-detail .route-data-note,
+.journey-detail .route-summary strong,
+.journey-detail .route-summary span { font-size: var(--type-subhead); line-height: var(--leading-caption); }
+.journey-detail .route-schedule-summary { align-items: flex-start; }
+.journey-detail .route-schedule-summary > svg { margin-top: 3px; }
+.journey-detail .route-leg small,
+.journey-detail .route-data-note { color: #62625e; }
+.journey-detail .route-summary span { overflow-wrap: anywhere; }
+
+.journey-social > header small,
+.journey-social > header > span,
+.journey-social .quick-cheers span,
+.journey-social .comment-author > time { font-size: var(--type-caption); line-height: var(--leading-caption); }
+.journey-social .quick-cheers button { min-height: 76px; }
+.journey-social .quick-cheers strong,
+.journey-social .comment-empty strong,
+.journey-social .comment-empty span,
+.journey-social .comment-author > strong,
+.journey-social .social-kind-note { font-size: var(--type-subhead); line-height: var(--leading-caption); word-break: keep-all; overflow-wrap: anywhere; }
+.journey-social .quick-cheers span,
+.journey-social .comment-empty span { color: #62625e; }
+.journey-social .quick-cheers button.active span { color: inherit; }
+.journey-social .comment-author { flex-wrap: wrap; }
+.journey-social .comment-author > strong { min-width: 0; overflow-wrap: anywhere; }
+.journey-social .journey-comment p { font-size: var(--type-body); line-height: var(--leading-body); }
+.journey-social .comment-composer input { height: 44px; font-size: var(--type-body); font-weight: 400; }
+.journey-social .comment-composer button { height: auto; min-height: 44px; font-size: var(--type-subhead); font-weight: 700; line-height: var(--leading-caption); }
+
+/* 2026-10-08: functional text keeps its existing caption/action/body role. */
+.creator-profile-card > div > p,
+.creator-level-card > p,
+.creator-notification-card header p,
+.notification-server-note,
+.profile-feedback-empty p { font-size: var(--type-subhead); line-height: 1.6; }
+.creator-profile-card > div > button { min-height: 36px; padding: 6px 10px; font-size: var(--type-subhead); }
+.creator-profile-card .profile-name-row { flex-wrap: wrap; }
+.creator-profile-card :is(h3,p,button) { word-break: keep-all; overflow-wrap: anywhere; }
+.creator-profile-card > div > button svg { flex-shrink: 0; }
+@media (max-width: 360px) {
+  .creator-profile-card > div > button { padding-inline: 0; }
+}
+.creator-stats span,
+.profile-topbar small,
+.profile-section-heading > span,
+.creator-level-card header > strong,
+.notification-permission span,
+.notification-permission em,
+.notification-options label > span,
+.profile-reaction-chips span,
+.profile-feedback-list blockquote span,
+.destination-duration > span,
+.promoted-copy div small { font-size: var(--type-caption); line-height: 1.5; }
+.creator-profile-card > div > p,
+.creator-notification-card header p,
+.notification-server-note,
+.notification-permission span,
+.notification-permission em,
+.profile-feedback-empty p { color: #62625e; }
+.notification-options select { font-size: var(--type-body); }
+.notification-options > button,
+.profile-feedback-empty strong { font-size: var(--type-subhead); }
+.notification-options { align-items: center; }
+.notification-options { grid-template-columns: repeat(auto-fit,minmax(min(100%,140px),1fr)); }
+.notification-options label { min-width: 0; }
+.notification-options select { width: 100%; }
+.notification-options > button { min-height: 44px; height: auto; justify-content: center; }
+.creator-notification-card header :is(h2,p) { word-break: keep-all; overflow-wrap: anywhere; }
+@media (max-width: 360px) {
+  .creator-notification-card > header { grid-template-columns: 42px minmax(0,1fr) 42px; }
+  .creator-notification-card header > .notification-feature-icon { grid-column: 1; grid-row: 1; }
+  .creator-notification-card header > .notification-switch { grid-column: 3; grid-row: 1; }
+  .creator-notification-card header > div { grid-column: 1 / -1; grid-row: 2; }
+}
+.notification-permission { gap: 10px; flex-wrap: wrap; }
+.story-image-error { min-height: 220px; padding: 24px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: #62625e; background: #f2f2ee; }
+.story-image-error p { margin: 0; font-size: var(--type-subhead); line-height: 1.5; }
+.profile-feedback-list blockquote { font-size: var(--type-body); line-height: 1.6; }
+.ai-planner-generate { position: sticky; bottom: -24px; z-index: 3; display: grid; gap: 8px; padding: 12px 0 max(24px, env(safe-area-inset-bottom)); margin-bottom: -24px; border-top: 1px solid var(--line); background: #fafaf8; }
+.rolling-dots { padding-top: 6px; min-height: 36px; gap: 0; }
+.rolling-dots button { width: 36px; height: 36px; display: grid; place-items: center; background: transparent; }
+.rolling-dots button::before { content: ''; width: 6px; height: 6px; border-radius: 999px; background: #cecec9; transition: width .25s ease, background .25s ease; }
+.rolling-dots button.active { width: 36px; background: transparent; }
+.rolling-dots button.active::before { width: 21px; background: #292926; }
+.nearby-stay-preset { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
+.nearby-stay-preset > span { font-size: var(--type-caption); line-height: 1.5; color: #62625e; }
