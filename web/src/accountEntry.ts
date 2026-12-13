@@ -9,6 +9,13 @@ export function selectAccountAdapterMode({ endpoint, development, reviewMode, su
   return development || reviewMode === '1' ? 'REVIEW' : 'UNCONNECTED';
 }
 
+/** A direct demo link may start only an explicitly enabled, isolated review identity. */
+export function shouldStartReportDemo({ reportSample, development, reviewMode, endpoint = '', supabaseRequested = false }: {
+  reportSample: boolean; development: boolean; reviewMode?: string; endpoint?: string; supabaseRequested?: boolean;
+}): boolean {
+  return reportSample && (development || reviewMode === '1') && !endpoint.trim() && !supabaseRequested;
+}
+
 /** Only review-login entries receive the public pair; service passwords stay empty. */
 export function initialEmailLoginCredentials({ initialView, initialEntry, reviewAccount, memberEmail }: {
   initialView: AccountView;

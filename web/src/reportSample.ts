@@ -1,4 +1,5 @@
-const reportKeyPrefix = 'spotlog.report-data.v1:';
+const basePath = import.meta.env?.BASE_URL ?? '/';
+const reportKeyPrefix = basePath === '/' ? 'spotlog.report-data.v1:' : 'moimin.report-data.v1:';
 
 const sampleDataAllowed = typeof window !== 'undefined'
   && Boolean(import.meta.env?.DEV || import.meta.env?.VITE_ACCOUNT_REVIEW_MODE === '1')

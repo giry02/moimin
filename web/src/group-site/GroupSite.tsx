@@ -21,13 +21,15 @@ import TemporaryRoomForm from '../together/TemporaryRoomForm';
 import { createTemporaryRoom, type TemporaryRoomInput } from '../together/temporaryRooms';
 import { isTogetherWorkspaceSwitch } from '../together/workspaceNavigation';
 import { createVisitGuidePublicStore, reconcileVisitGuidePublicStore } from '../together/visitGuideStorage';
-import { planningAiAvailable } from '../planningAiAvailability';
+import { placeSearchActionLabel, planningAiAvailable } from '../planningAiAvailability';
+import { customerStorage, reportSampleMode } from '../reportSample';
 import GroupNotificationsView from './GroupNotificationsView';
 import HomeAppointments, { initialHomeAppointmentView } from './HomeAppointments';
 import { selectHomeAppointments } from './homeAppointmentModel';
 import { disableGroupBrowserNotifications, enableGroupBrowserNotifications, readGroupBrowserNotificationStatus, showGroupBrowserNotification, subscribeGroupBrowserNotificationClicks } from './groupBrowserNotifications';
 
 const TogetherApp = lazy(() => import('../together/TogetherApp'));
+const PlaceAssistant = lazy(() => import('../PlaceAssistantSheet'));
 const PlaceDetail = lazy(() => import('../together/ActivityPlacesRoute').then(module => ({ default: module.ActivityPlaceDetail })));
 const noPersonalJourneys: Journey[] = [];
 const tabs = [
@@ -37,6 +39,7 @@ const tabs = [
   { route: 'profile', label: '마이', Icon: CircleUserRound },
 ] as const;
 const shortcuts = [
+  { route: 'ai-places', label: placeSearchActionLabel, Icon: MapPin },
   { route: 'together-picks', label: '관심 약속', Icon: Bookmark },
   { route: 'together-calendar', label: '함께하는 캘린더', Icon: CalendarDays },
   { route: 'together-invites', label: '초대·가입 신청', Icon: LogIn },
@@ -46,7 +49,7 @@ const shortcuts = [
 ] as const;
 
 const rootRoutes = new Set<string>([...tabs.map(tab => tab.route), 'chat-alerts', 'together-find', 'together-oneoff']);
-const siteRoute = /^(?:home|chats|chat-alerts|profile|saved|together(?:-find|-oneoff|-plan-group|-picks|-calendar|-invites|-tasks|-shares)?|(?:group|groupboard|groupalbum|groupchat|groupsummary|activity|activitychat|activitysummary|activitysettlement)-[a-z0-9_-]+|visit-guide-[a-f0-9]{64})$/i;
+const siteRoute = /^(?:home|chats|chat-alerts|profile|saved|ai-places|together(?:-find|-oneoff|-plan-group|-picks|-calendar|-invites|-tasks|-shares)?|(?:group|groupboard|groupalbum|groupchat|groupsummary|activity|activitychat|activitysummary|activitysettlement)-[a-z0-9_-]+|visit-guide-[a-f0-9]{64})$/i;
 const groupLink = /^group-[a-z0-9_-]+$/i;
 const readRoute = () => {
   const url = new URL(window.location.href);
@@ -54,7 +57,7 @@ const readRoute = () => {
   const route = url.hash.slice(1) || (shared && groupLink.test(shared) ? shared : 'home');
   return siteRoute.test(route) ? route : 'home';
 };
-const storage = () => { try { return window.localStorage; } catch { return null; } };
+const storage = () => { try { return customerStorage(); } catch { return null; } };
 const bookmarkKey = (actor: string) => `spotlog.groups.places.v1:${encodeURIComponent(actor)}`;
 const alertReadKey = (actor: string) => `spotlog.groups.alerts.read.v1:${encodeURIComponent(actor)}`;
 const emptyAlertReadIds = new Set<string>();
@@ -244,7 +247,7 @@ export default function GroupSite() {
   const createLabel = planningAiAvailable ? 'AI로 모임 만들기' : '모임 만들기';
   const showTabs = rootRoutes.has(route);
   const activeTab = route === 'together-find' ? 'home' : route === 'together-oneoff' ? 'together' : route === 'chat-alerts' ? 'chats' : route;
-  const isGroupRoute = !['home', 'profile', 'saved', 'chats', 'chat-alerts'].includes(route);
+  const isGroupRoute = !['home', 'profile', 'saved', 'chats', 'chat-alerts', 'ai-places'].includes(route);
   const browserDescription = !browserSettings.supported ? '이 브라우저에서는 시스템 알림을 사용할 수 없어요.' : browserSettings.permission === 'denied' ? '알림 권한이 차단되어 있어요. 브라우저 사이트 설정에서 변경할 수 있어요.' : '사이트가 열린 상태에서 받은 새 알림을 이 기기에 표시해요.';
 
   return <AppMenuContext.Provider value={() => setMenu(true)}>
@@ -252,6 +255,7 @@ export default function GroupSite() {
       <section className="content" ref={content}>
         {route === 'home' && <div className="group-site-home">
           <ScreenHeader title="스팟인모임" actions={<><button type="button" className="screen-header__text-action" onClick={manageRegion}><MapPin size={17}/>{localRegion?.neighborhood || localRegion?.district || localRegion?.region || '내 동네'}</button><AppMenuButton/></>}/>
+          {reportSampleMode && <p className="group-site-demo-note">데모 체험 · 입력한 내용은 이 브라우저에만 저장돼요.</p>}
           <HomeAppointments items={homeAppointments} signedIn={Boolean(uid)} view={homeAppointmentView} onViewChange={setHomeAppointmentView}
             onOpen={id => navigate(`activity-${id}`)} onCalendar={() => navigate('together-calendar')} onNewOneOff={startTemporary} onLogin={login}/>
           <div className="group-site-feature">
@@ -263,6 +267,13 @@ export default function GroupSite() {
           </div>
           <div className="group-site-discovery"><PublicGroupHome compactLocality title="공개 모임 추천" state={state} filters={effectiveFilters} onFiltersChange={setFilters} onExplore={findGroups} onOpenGroup={openPublicGroup}/></div>
         </div>}
+        {route === 'ai-places' && <>
+          <ScreenHeader title={placeSearchActionLabel} variant="detail" leading={<button type="button" aria-label="뒤로" onClick={() => back('home')}><ArrowLeft size={20}/></button>}/>
+          <div className="group-site-place-search"><Suspense fallback={<p role="status">장소 추천을 여는 중…</p>}>
+            <PlaceAssistant inline active={!detail} places={places} initialRegion={localRegion?.region}
+              initialPrompt="부산 기장에서 바다가 보이는 카페" onOpenPlace={setDetail} onClose={() => back('home')}/>
+          </Suspense></div>
+        </>}
         {route === 'together' && !viewer && <><ScreenHeader title="내 모임" actions={<AppMenuButton/>}/><div className="group-site-guest"><Users size={27}/><h2>가입한 모임을 한곳에서</h2><p>로그인하면 내 모임의 약속과 대화를 볼 수 있어요.</p><button className="tg-primary" type="button" onClick={login}>로그인</button><button type="button" onClick={() => findGroups()}>모임 찾기</button></div></>}
         {route === 'chats' && <ConversationInbox state={state} userId={uid} view={inbox} onViewChange={setInbox} onOpen={navigate} onLogin={login} onFindGroups={() => findGroups()} alerts={{ unread: unreadAlerts, onOpen: () => navigate('chat-alerts') }}/>}
         {route === 'chat-alerts' && <GroupNotificationsView key={uid || 'guest'} items={notificationItems} readIds={currentReadIds} signedIn={Boolean(uid)} onOpen={openAlert}
@@ -270,7 +281,7 @@ export default function GroupSite() {
           browserControls={{ enabled: browserSettings.enabled, busy: browserBusy, description: browserDescription, action: browserSettings.supported && browserSettings.permission !== 'denied' ? () => void changeBrowserNotifications() : undefined }}/>}
         {route === 'profile' && <><ScreenHeader title="마이" actions={<AppMenuButton/>}/><div className="group-site-profile">
           <div className="group-site-member"><CircleUserRound size={28}/><div><strong>{member?.displayName || '내 계정'}</strong>{regionLabel && <small>{regionLabel}</small>}</div><button type="button" onClick={viewer ? () => account.openAccount('manage') : login}>{viewer ? '계정 관리' : '로그인'}</button></div>
-          <div className="group-site-link-list"><button type="button" onClick={manageRegion}><MapPin size={19}/><span>내 동네 설정</span><ChevronRight size={17}/></button>{shortcuts.map(({ route, label, Icon }) => <button type="button" key={route} onClick={() => signedInAction(route)}><Icon size={19}/><span>{label}</span><ChevronRight size={17}/></button>)}</div>
+          <div className="group-site-link-list"><button type="button" onClick={manageRegion}><MapPin size={19}/><span>내 동네 설정</span><ChevronRight size={17}/></button>{shortcuts.map(({ route, label, Icon }) => <button type="button" key={route} onClick={() => route === 'ai-places' ? navigate(route) : signedInAction(route)}><Icon size={19}/><span>{label}</span><ChevronRight size={17}/></button>)}</div>
         </div></>}
         {route === 'saved' && <><ScreenHeader title="저장한 장소" variant="detail" leading={<button type="button" aria-label="뒤로" onClick={() => back('profile')}><ArrowLeft size={20}/></button>}/><div className="group-site-saved group-site-link-list">
           {viewer && places.filter(place => bookmarks.includes(place.id)).map(place => <button key={place.id} type="button" onClick={() => setDetail(place)}><MapPin size={19}/><span>{place.name}<small>{place.area}</small></span><ChevronRight size={17}/></button>)}
@@ -287,7 +298,7 @@ export default function GroupSite() {
       {showTabs && <nav className="tabbar group-site-tabbar" aria-label="하단 메뉴">{tabs.map(({ route, label, Icon }) => <button type="button" key={route} className={route === activeTab ? 'active' : ''} aria-current={route === activeTab ? 'page' : undefined} onClick={() => navigate(route)}><Icon size={22} aria-hidden="true"/><span>{label}</span>{route === 'chats' && unreadAlerts > 0 && <span className="group-notifications__badge" aria-hidden="true">{unreadAlerts > 99 ? '99+' : unreadAlerts}</span>}</button>)}</nav>}
       {toast && <div className="group-site-toast" role="status">{toast}</div>}
     </main>
-    {menu && <BottomSheet title="모임 메뉴" onClose={() => setMenu(false)}><div className="group-site"><div className="group-site-link-list"><button type="button" onClick={() => { setMenu(false); manageRegion(); }}><MapPin size={19}/><span>내 동네 설정</span><ChevronRight size={17}/></button>{shortcuts.map(({ route, label, Icon }) => <button type="button" key={route} onClick={() => { setMenu(false); signedInAction(route); }}><Icon size={19}/><span>{label}</span><ChevronRight size={17}/></button>)}</div></div></BottomSheet>}
+    {menu && <BottomSheet title="모임 메뉴" onClose={() => setMenu(false)}><div className="group-site"><div className="group-site-link-list"><button type="button" onClick={() => { setMenu(false); manageRegion(); }}><MapPin size={19}/><span>내 동네 설정</span><ChevronRight size={17}/></button>{shortcuts.map(({ route, label, Icon }) => <button type="button" key={route} onClick={() => { setMenu(false); if (route === 'ai-places') navigate(route); else signedInAction(route); }}><Icon size={19}/><span>{label}</span><ChevronRight size={17}/></button>)}</div></div></BottomSheet>}
     {regionOpen && <MyRegionSheet ownerId={regionOwner} onClose={() => setRegionOpen(false)} onSaved={next => { setSavedRegion(next); setRegionOpen(false); setFilters(current => ({ ...current, useMyRegion: true })); }}/>}
     {share && <BottomSheet title="모임 소개 공유" onClose={() => setShare(null)}><ShareLinkActions title={share.name} url={new URL(`#group-${share.id}`, window.location.href.split(/[?#]/)[0]).href}/></BottomSheet>}
     {temporary && viewer && <BottomSheet title="일회성 모임 만들기" onClose={() => setTemporary(null)}><TemporaryRoomForm draft={temporary} onChange={setTemporary} onCreate={input => {

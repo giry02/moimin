@@ -1,0 +1,50 @@
+name: Deploy Moimin to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: moimin-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Build the group site
+        env:
+          SPOTLOG_GROUP_BASE: /moimin/
+          VITE_ACCOUNT_REVIEW_MODE: '1'
+          VITE_BROWSER_SEMANTIC_SEARCH: '1'
+        run: npm run build
+      - name: Include the model license
+        run: |
+          mkdir -p web/group-site/dist/model-license
+          cp assets/semantic-search/LICENSE.txt assets/semantic-search/NOTICE.md web/group-site/dist/model-license/
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: web/group-site/dist
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - name: Publish the web build
+        id: publish
+        uses: actions/deploy-pages@v5

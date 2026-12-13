@@ -35,8 +35,17 @@ npm run build
 npm run preview
 ```
 
-빌드 결과는 `web/group-site/dist/`에 생성되고, 미리보기는 포트 5218을 사용합니다. 하위 경로에 정적 웹을 올릴 경우 `SPOTLOG_GROUP_BASE=/저장소이름/` 형식의 영문 URL 경로를 지정해 빌드합니다. 실제 AI 검색을 활성화하는 빌드는 `VITE_PLANNING_AI_ENDPOINT=/api/planning-ai`를 설정하고 해당 같은 출처의 경로를 AI 서버에 연결해야 합니다. 대화 AI도 같은 방식으로 `/api/chat-ai`를 연결합니다.
+빌드 결과는 `web/group-site/dist/`에 생성되고, 미리보기는 포트 5218을 사용합니다. 하위 경로에 정적 웹을 올릴 경우 `SPOTLOG_GROUP_BASE=/repository-name/`처럼 URL 경로를 지정해 빌드합니다.
 
-GitHub Pages에는 웹 파일을 올릴 수 있습니다. AI 기능에 필요한 요청 처리 서버는 별도 호스팅하거나 웹과 같이 서비스해야 합니다. 운영에서 계정 로그인을 사용하려면 공개 설정과 그에 맞는 인증 서비스를 연결합니다. 검수 로그인은 로컬 확인 용도입니다.
+`main`을 업데이트하면 GitHub Actions가 [모임 사이트](https://giry02.github.io/moimin/)를 빌드하고 GitHub Pages에 배포합니다.
 
-모델과 API 키를 비롯한 비밀 설정은 서버 환경에 보관합니다. 이 프로젝트는 로컬 Git 저장소이며 원격 저장소 주소를 추가하는 방식으로 사용할 수 있습니다.
+| 배포 화면 | 바로가기 |
+| --- | --- |
+| 종류별 약속 | [예시가 채워진 홈](https://giry02.github.io/moimin/?demo=report#home) |
+| AI 모임 찾기 | [문장으로 모임 검색](https://giry02.github.io/moimin/?view=ai#together-find) |
+| AI 장소 추천 | [문장으로 장소 추천](https://giry02.github.io/moimin/#ai-places) |
+| 사진·별점 후기 | [모임 게시판 예시](https://giry02.github.io/moimin/?demo=report#groupboard-family-busan) |
+
+배포본의 AI 모임 검색과 장소 추천은 브라우저에서 실행되는 한국어 임베딩 모델을 사용합니다. 검색어는 모델 서버로 보내지 않으며 첫 검색 때 약 9MB의 모델 파일을 내려받습니다. 추천 대상은 사이트에 등록된 공개 모임과 장소입니다. 모델 출처와 조건은 [라이선스 안내](assets/semantic-search/NOTICE.md)에 기록했습니다.
+
+`?demo=report` 주소는 예시 약속과 후기를 보여주는 체험 모드입니다. 여기에 작성한 내용은 방문자의 브라우저에 저장됩니다. 운영 계정과 서버 AI 기능을 연결할 때는 해당 인증 서비스와 같은 출처의 `/api/planning-ai`, `/api/chat-ai`를 구성합니다.

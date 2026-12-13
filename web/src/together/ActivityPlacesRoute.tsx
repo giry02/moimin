@@ -8,7 +8,7 @@ import { PhotoCredit } from '../PublicTourismCredit';
 import { getPhotoSource } from '../photoSources';
 import type { TogetherState } from './model';
 import { activityDayKey, activityMeetingPlaceSearchContext, selectActivityPlaces, type ActivityPlaceAction } from './activityPlaces';
-import { planningAiAvailable } from '../planningAiAvailability';
+import { placeSearchAiAvailable } from '../planningAiAvailability';
 import './activity-places-route.css';
 
 const RouteMap = lazy(() => import('../RouteMap'));
@@ -92,7 +92,7 @@ function ActivityPlacesBody({ state, userId, groupId, activityId, places, onActi
   const results = [...matching].sort((a, b) => Number(Boolean(region && `${b.area} ${b.address}`.includes(region))) - Number(Boolean(region && `${a.area} ${a.address}`.includes(region)))).slice(0, 12);
   const pins = [...new Map([...(venue ? [venue] : []), ...candidates].map(place => [place.id, place])).values()];
   const venueInformation = <div className="activity-venue-block"><div className="activity-venue"><MapPin size={19}/><div><small>만나는 장소</small>{venue ? <button type="button" onClick={() => openPlace(venue)}><strong>{venue.name}</strong><span>{venue.address || venue.area}</span></button> : <><strong>{venueTitle}</strong>{venueHint && <span>{venueHint}</span>}</>}</div>{directionsPlace && <GoogleDirectionsButton place={directionsPlace} className="activity-place-icon" iconOnly/>}</div>
-    {writable && onAction && <div className="activity-venue-tools"><button type="button" className="activity-venue-recommend" aria-expanded={assistantRevision !== null} onClick={() => setAssistantRevision(value => value === null ? activity.revision : null)}><Sparkles size={17} aria-hidden="true"/>{planningAiAvailable ? 'AI로 만날 장소 찾기' : '만날 장소 추천받기'}</button>{onCreatePlacePoll && candidates.length > 1 && <button type="button" className="activity-venue-vote" onClick={onCreatePlacePoll}>투표로 함께 정하기</button>}</div>}
+    {writable && onAction && <div className="activity-venue-tools"><button type="button" className="activity-venue-recommend" aria-expanded={assistantRevision !== null} onClick={() => setAssistantRevision(value => value === null ? activity.revision : null)}><Sparkles size={17} aria-hidden="true"/>{placeSearchAiAvailable ? 'AI로 만날 장소 찾기' : '만날 장소 추천받기'}</button>{onCreatePlacePoll && candidates.length > 1 && <button type="button" className="activity-venue-vote" onClick={onCreatePlacePoll}>투표로 함께 정하기</button>}</div>}
   </div>;
   return <section className={`activity-places${compactContext ? ' activity-places--compact-context' : ''}`} aria-label="약속 장소와 동선">
     <header className="activity-places-heading">

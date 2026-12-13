@@ -91,7 +91,7 @@ export function createReportGroupSeed(viewerId: string, name: string, places: Pl
 }
 
 export function hydrateReportGroupSample(state: TogetherState, viewerId: string, now = new Date()): TogetherState {
-  const withEnterprise = hydrateReportEnterpriseAppointment(state, viewerId, now);
+  const withEnterprise = hydratePublicReportDemo(hydrateReportEnterpriseAppointment(state, viewerId, now), viewerId, now);
   if (viewerId !== TOGETHER_REVIEW_MEMBER_ID || !withEnterprise.groups.some(group =>
     group.id === 'family-busan' && group.visibility === 'PRIVATE' && group.ownerId === viewerId)) return withEnterprise;
   const target = withEnterprise.activities.find(activity => activity.id === 'family-next' && activity.groupId === 'family-busan'
@@ -132,6 +132,63 @@ export function hydrateReportGroupSample(state: TogetherState, viewerId: string,
       && task.groupId === target.groupId && task.activityId === target.id && !task.completed
       && task.dueDate === shiftDay(target.date, -1) ? { ...task, dueDate: shiftDay(shiftedDate, -1) } : task) : withEnterprise.tasks,
   };
+}
+
+/** Direct report links add fictional, private examples only; existing edits and ordinary accounts stay intact. */
+export function hydratePublicReportDemo(state: TogetherState, viewerId: string, now = new Date()): TogetherState {
+  if (viewerId !== TOGETHER_REVIEW_MEMBER_ID || !Number.isFinite(now.getTime())) return state;
+  const family = state.groups.find(group => group.id === 'family-busan' && group.ownerId === viewerId
+    && group.visibility === 'PRIVATE' && !group.archived && group.spaceType !== 'ACTIVITY'
+    && group.memberIds.includes(viewerId) && !group.blockedMemberIds?.includes(viewerId));
+  if (!family || !state.members.some(member => member.id === viewerId)) return state;
+  const next = structuredClone(state), today = koreaDay(now), timestamp = now.toISOString();
+  let changed = false;
+  if (!state.groups.some(group => group.id === 'report-demo-hobby')
+    && !state.activities.some(activity => activity.id === 'report-demo-hobby-next')) {
+    next.groups.push({ id: 'report-demo-hobby', name: '동네 보드게임 모임 · 데모', kind: 'HOBBY', region: '부산',
+      introduction: '일반 모임의 약속과 대화를 둘러보는 데모 예시예요.', cover: exampleGroupPhoto('discovery-busan-boardgame'),
+      sourceKind: 'EXAMPLE', visibility: 'PRIVATE', ownerId: viewerId, memberIds: [viewerId], managerIds: [],
+      archived: false, promotionPublished: false, createdAt: timestamp });
+    next.activities.push({ id: 'report-demo-hobby-next', groupId: 'report-demo-hobby', title: '주말 보드게임 약속 · 데모',
+      date: shiftDay(today, 2), endDate: shiftDay(today, 2), startTime: '14:00', meetingPoint: '모일 장소를 정해 보세요 · 데모',
+      description: '데모 예시 약속이에요. 실제 참가나 예약은 발생하지 않아요.', status: 'PLANNED', kind: 'MEETUP',
+      leadId: viewerId, editorIds: [], participants: {}, arrivedIds: [], revision: 1 });
+    changed = true;
+  }
+  if (!state.groups.some(group => group.id === 'report-demo-oneoff')
+    && !state.activities.some(activity => activity.id === 'report-demo-oneoff-next')) {
+    next.groups.push({ id: 'report-demo-oneoff', name: '한 번만 만나는 저녁 · 데모', kind: 'FRIENDS', region: '부산',
+      introduction: '이번 만남만 준비하는 비공개 일회성 데모예요.', cover: exampleGroupPhoto('public-busan-food'),
+      sourceKind: 'EXAMPLE', spaceType: 'ACTIVITY', temporaryRoom: { purpose: 'DINNER' }, visibility: 'PRIVATE',
+      ownerId: viewerId, memberIds: [viewerId], managerIds: [], archived: false, promotionPublished: false, createdAt: timestamp });
+    next.activities.push({ id: 'report-demo-oneoff-next', groupId: 'report-demo-oneoff', title: '가볍게 저녁 한 끼 · 데모',
+      date: shiftDay(today, 1), endDate: shiftDay(today, 1), startTime: '18:30', meetingPoint: '모일 장소를 정해 보세요 · 데모',
+      description: '일회성 모임의 데모 약속이에요. 실제 초대·참가·예약은 발생하지 않아요.', status: 'PLANNED', kind: 'MEETUP',
+      leadId: viewerId, editorIds: [], participants: {}, arrivedIds: [], revision: 1 });
+    changed = true;
+  }
+  const place = state.activities.find(activity => activity.id === 'family-next' && activity.groupId === family.id)
+    ?.journey?.days.flatMap(day => day.places).find(place => place.kind === 'CAFE' && !place.personal && place.id && place.name);
+  const parent = 'example-parent';
+  const postId = 'report-demo-family-review', feedbackId = 'report-demo-family-rating';
+  if (place && family.memberIds.includes(parent) && !family.blockedMemberIds?.includes(parent)
+    && state.members.some(member => member.id === parent)
+    && !state.posts.some(post => post.id === postId)
+    && !(state.placeFeedback || []).some(row => row.id === feedbackId
+      || row.groupId === family.id && !row.activityId && row.placeId === place.id && row.authorId === parent)) {
+    const base = (import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/');
+    next.posts.push({ id: postId, groupId: family.id, authorId: parent, category: 'REVIEW',
+      title: '사진과 별점이 있는 가족 후기 · 데모',
+      body: '데모용 예시 후기예요. 함께한 사진과 카페 별점을 한 글에 남기는 모습을 확인할 수 있어요. 실제 방문·이용 후기나 예약 기록이 아니에요.',
+      attachments: [{ id: 'report-demo-family-photo', url: base + 'media/groups/cafe-conversation-20261109.jpg',
+        caption: '미리 준비한 카페 대화 사진 · 데모 예시' }],
+      placeRatings: [{ placeId: place.id, placeName: place.name, rating: 4 }], createdAt: timestamp, likes: [], comments: [] });
+    next.placeFeedback = [...(next.placeFeedback || []), { id: feedbackId, groupId: family.id, placeId: place.id,
+      authorId: parent, rating: 4, note: '화면 체험을 위해 준비한 4점 평가 · 데모 예시예요. 실제 이용 평가가 아니에요.',
+      recommended: false, purposes: [], experienceTags: [], photos: [], revision: 1, createdAt: timestamp, updatedAt: timestamp }];
+    changed = true;
+  }
+  return changed ? next : state;
 }
 
 /** A private fictional appointment in the same room and search schema as customer appointments. */

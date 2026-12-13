@@ -12,6 +12,7 @@ export type TripAiDraft = { title: string; days: Array<{ day: number; placeIds: 
 export const PLANNING_AI_CANDIDATE_LIMIT = 60;
 export const GROUP_SEARCH_AI_CANDIDATE_LIMIT = 32;
 const groupSearchResultLimit = 6;
+export const browserSemanticSearchEndpoint = 'browser-semantic-search';
 const noSignal = new AbortController().signal;
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 
@@ -69,7 +70,14 @@ async function ask(endpoint: string, feature: Feature, fields: Record<string, un
 
 export async function requestPlaceAi(endpoint: string, input: PlaceInput, signal?: AbortSignal): Promise<{ placeIds: string[] }> {
   const eligiblePlaceIds = publicIds(input.eligiblePlaceIds);
-  const result = await ask(endpoint, 'PLACE_SEARCH', { prompt: text(input.prompt, 600), region: text(input.region, 80, false), eligiblePlaceIds }, signal);
+  const prompt = text(input.prompt, 600);
+  const region = text(input.region, 80, false);
+  if (endpoint === browserSemanticSearchEndpoint) {
+    const { searchLocalPlaces } = await import('./browserSemanticSearch');
+    const placeIds = await searchLocalPlaces(prompt, region, eligiblePlaceIds, signal);
+    return { placeIds: readIds(placeIds, new Set(eligiblePlaceIds), 12) };
+  }
+  const result = await ask(endpoint, 'PLACE_SEARCH', { prompt, region, eligiblePlaceIds }, signal);
   return { placeIds: result ? readIds(result.placeIds, new Set(eligiblePlaceIds), 12) : [] };
 }
 
@@ -91,6 +99,11 @@ export async function requestGroupSearchAi(endpoint: string, input: { prompt: st
   const allowedIds = new Set(candidates.map(candidate => candidate.id));
   if (allowedIds.size !== candidates.length || candidates.some(candidate => !candidate.name || !/^[A-Za-z0-9_-]+$/.test(candidate.id))) {
     throw new Error('공개 모임 목록을 다시 확인해 주세요.');
+  }
+  if (endpoint === browserSemanticSearchEndpoint) {
+    const { searchLocalGroups } = await import('./browserSemanticSearch');
+    const groupIds = await searchLocalGroups(prompt, candidates, signal);
+    return { groupIds: readIds(groupIds, allowedIds, groupSearchResultLimit) };
   }
   const encodedLength = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
   // The gateway's 16 KB planning request limit includes the envelope and UTF-8 encoding.

@@ -2,7 +2,7 @@ import { lazy, Suspense, useRef, useState } from 'react';
 import { ArrowLeft, Check, ChevronRight, List, Map, Plus, Search, Sparkles, Star, ThumbsUp, Trash2, Utensils, X } from 'lucide-react';
 import type { Place, PlaceKind } from '../data';
 import { getPlacePhotos } from '../PhotoPlaceCard';
-import { planningAiAvailable } from '../planningAiAvailability';
+import { placeSearchAiAvailable } from '../planningAiAvailability';
 import { ActivityPlaceDetail } from './ActivityPlacesRoute';
 import { activityMeetingPlaceSearchContext } from './activityPlaces';
 import { parseGroupLocality } from './groupRegions';
@@ -85,8 +85,8 @@ function BusinessWorkspaceBody(props: RoomBusinessWorkspaceProps) {
   return <section className="room-business" aria-label="업체 찾기와 우리 평가">
     <header className="room-business-intro"><h3>어디서 만날까요?</h3><p>{activity?.title || group.name}에서 고를 음식점·카페·숙소를 찾아요.</p></header>
     <button className="room-business-ai-entry" type="button" onClick={() => setAssistant(true)}>
-      <span className="room-business-ai-icon">{planningAiAvailable ? <Sparkles size={19} aria-hidden="true"/> : <Search size={19} aria-hidden="true"/>}</span>
-      <span><strong>{planningAiAvailable ? 'AI로 만날 장소 찾기' : '조건으로 만날 장소 찾기'}</strong><small>지역과 원하는 장소를 한 줄로</small></span>
+      <span className="room-business-ai-icon">{placeSearchAiAvailable ? <Sparkles size={19} aria-hidden="true"/> : <Search size={19} aria-hidden="true"/>}</span>
+      <span><strong>{placeSearchAiAvailable ? 'AI로 만날 장소 찾기' : '조건으로 만날 장소 찾기'}</strong><small>지역과 원하는 장소를 한 줄로</small></span>
       <ChevronRight size={17} aria-hidden="true"/>
     </button>
     <label className="room-business-search"><Search size={18} aria-hidden="true"/><input type="search" value={query} onChange={event => { setQuery(event.target.value); setLimit(12); }} placeholder="이름·지역·주소 검색" aria-label="업체 검색"/></label>

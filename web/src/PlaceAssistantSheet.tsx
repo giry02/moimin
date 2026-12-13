@@ -4,10 +4,10 @@ import { BottomSheet } from './BottomSheet';
 import type { Place } from './data';
 import { publicPlaceRegion, type HomeRegionReference } from './homeDiscovery';
 import { interestKindLabels } from './interestCollectionStore';
-import { configuredPlanningAiEndpoint, requestPlaceAi } from './planningAiService';
+import { requestPlaceAi } from './planningAiService';
+import { publicSearchAiEndpoint as endpoint } from './planningAiAvailability';
 import { placeAssistantPromptLimit, placeAssistantRegions, preparePlaceAssistant, type PlaceAssistantKind } from './placeAssistantModel';
 import { buildPlaceSearchPresentation, formatPlaceSearchDistance, placeSearchOriginOptions, type PlaceSearchSort } from './placeSearchPresentation';
-import { reportSampleMode } from './reportSample';
 import './place-assistant.css';
 
 export interface PlaceAssistantSelection {
@@ -28,7 +28,6 @@ export interface PlaceAssistantSheetProps {
 }
 type SearchRun = { type: 'idle' | 'busy' } | { type: 'error'; message: string }
   | { type: 'result'; mode: 'model' | 'catalog'; ids: string[]; criteriaKey: string };
-const endpoint = reportSampleMode ? '' : configuredPlanningAiEndpoint(import.meta.env.VITE_PLANNING_AI_ENDPOINT);
 const emptyReferences: ReadonlyArray<HomeRegionReference> = [];
 const pageSize = 8;
 const sorts: Array<[PlaceSearchSort, string]> = [['RECOMMENDED', '추천순'], ['MATCH', '조건 맞는순'], ['DISTANCE', '가까운순'], ['NAME', '이름순']];

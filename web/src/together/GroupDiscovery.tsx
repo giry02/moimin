@@ -9,7 +9,7 @@ import GroupDiscoveryCalendar, { GroupDiscoverySchedule, PublicEventScheduleRows
 import { discoveryCalendarDateLabel, validDiscoveryCalendarDate } from './groupDiscoveryCalendar';
 import GroupLocalityFields from './GroupLocalityFields';
 import GroupAiDiscovery, { type GroupAiSearchSnapshot } from './GroupAiDiscovery';
-import { configuredPlanningAiEndpoint } from '../planningAiService';
+import { publicSearchAiEndpoint as groupAiEndpoint } from '../planningAiAvailability';
 import './group-discovery.css';
 import './group-browse-layout.css';
 
@@ -22,7 +22,6 @@ export interface GroupDiscoveryProps {
   showCreate?: boolean; initialFilters?: GroupDiscoveryFilters; onFiltersChange?: (filters: GroupDiscoveryFilters) => void;
   myRegionLabel?: string; onManageMyRegions?: () => void; onUseMyRegion?: () => void;
 }
-const groupAiEndpoint = configuredPlanningAiEndpoint(import.meta.env.VITE_PLANNING_AI_ENDPOINT);
 const normalized = (filters?: GroupDiscoveryFilters): GroupDiscoveryFilters => ({ ...filters,
   region: filters?.region || '', district: filters?.district || '', neighborhood: filters?.neighborhood || '', topic: filters?.topic, subtopic: filters?.subtopic,
   categoryTopics: filters?.categoryTopics ? [...filters.categoryTopics] : undefined, style: filters?.style || 'ALL',
@@ -94,7 +93,7 @@ export default function GroupDiscovery({ state, viewerId, onOpenGroup, onCreate,
   const [filters, setFilters] = useState<GroupDiscoveryFilters>(() => normalized(initialFilters));
   const [showSearch, setShowSearch] = useState(Boolean(initialFilters?.query)); const [filtersOpen, setFiltersOpen] = useState(false);
   const aiSnapshot = aiSearchMemory?.current?.viewerId === viewerId ? aiSearchMemory.current.snapshot : undefined;
-  const [aiOpen, setAiOpen] = useState(Boolean(aiSnapshot));
+  const [aiOpen, setAiOpen] = useState(() => Boolean(aiSnapshot) || typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('view') === 'ai');
   const aiTrigger = useRef<HTMLButtonElement>(null);
   const [categorySectionsOpen, setCategorySectionsOpen] = useState(false);
   const initialKey = JSON.stringify(initialFilters || {});
