@@ -3,7 +3,7 @@ import { ChevronLeft } from 'lucide-react';
 import { useBottomSheetDetail } from '../BottomSheet';
 import type { Place } from '../data';
 import PlaceAssistantSheet from '../PlaceAssistantSheet';
-import { planningAiAvailable } from '../planningAiAvailability';
+import { placeSearchAiAvailable } from '../planningAiAvailability';
 import PublicPlaceFacts from './PublicPlaceFacts';
 
 interface AppointmentPlaceSearchProps {
@@ -22,7 +22,7 @@ export default function AppointmentPlaceSearch({ places, prompt, region, distric
   const [detailId, setDetailId] = useState('');
   const detail = places.find(place => place.id === detailId && !place.personal);
   return <div className="appointment-place-search">
-    {!detail && !planningAiAvailable && <p className="place-assistant__hint" role="status">AI 서버 연결 전에는 등록 장소의 조건과 특징을 비교할 수 있어요.</p>}
+    {!detail && !placeSearchAiAvailable && <p className="place-assistant__hint" role="status">등록 장소의 조건과 특징을 비교해 고를 수 있어요.</p>}
     <PlaceAssistantSheet active={!detail} inline places={places} initialRegion={region} initialDistrict={district}
       initialPrompt={prompt || '함께 만날 장소'} onClose={() => setDetailId('')}
       onOpenPlace={place => {

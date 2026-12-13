@@ -1,6 +1,5 @@
 /* Standalone group entry only. Shared product screens keep their own tokens and styles. */
 .group-site.group-site-shell {
-  max-width:560px;
   background:var(--paper);
 }
 .group-site.group-site-shell>.content {
