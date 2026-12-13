@@ -52,7 +52,7 @@
 .ghd-quick-links { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
 .tg .ghd-quick-links>button { display:flex; align-items:center; justify-content:center; gap:7px; min-width:0; min-height:44px; padding:7px; border:1px solid var(--line); border-radius:9px; background:var(--surface,#fff); color:var(--ink); font-size:14px; }
 .ghd-quick-links>button:only-child { grid-column:1/-1; }
-.ghd-quick-links svg,.tg-group-appointment-create svg { flex:none; }
+.ghd-quick-links svg { flex:none; }
 .tg .tg-between:has(>.tg-group-appointment-create) { flex-wrap:wrap; gap:8px; }
 .tg .tg-group-appointment-create { min-height:44px; white-space:nowrap; }
 .ghd-start-links { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
