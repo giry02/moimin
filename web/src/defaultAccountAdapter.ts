@@ -7,6 +7,7 @@ import { reportDataMode, reportSampleMode, reportSampleStorageKey } from './repo
 
 const endpoint = import.meta.env?.VITE_ACCOUNT_ENDPOINT ?? '';
 const supabaseRequested = hasSpotlogSupabaseSettings();
+const isolatedMoiminDemo = reportSampleMode && import.meta.env?.VITE_MOIMIN_CLOUD_GROUPS === '1';
 const reviewMode = reportDataMode || (import.meta.env?.BASE_URL ?? '/') === '/' ? import.meta.env?.VITE_ACCOUNT_REVIEW_MODE : undefined;
 const mode = selectAccountAdapterMode({ endpoint, development: Boolean(import.meta.env?.DEV), reviewMode,
   supabaseRequested, reportSample: reportDataMode });
@@ -15,7 +16,7 @@ const mode = selectAccountAdapterMode({ endpoint, development: Boolean(import.me
 export const defaultAccountAdapter = mode === 'SERVICE' ? createSocialAccountAdapter(endpoint)
   : mode === 'SUPABASE' ? createSupabaseAccountAdapter(getSpotlogSupabase(), true)
   : mode === 'REVIEW' ? createReviewAccountAdapter(undefined, {
-    initiallySignedIn: shouldStartReportDemo({ reportSample: reportSampleMode, development: Boolean(import.meta.env?.DEV), reviewMode: import.meta.env?.VITE_ACCOUNT_REVIEW_MODE, endpoint, supabaseRequested }),
+    initiallySignedIn: shouldStartReportDemo({ reportSample: reportSampleMode, development: Boolean(import.meta.env?.DEV), reviewMode: import.meta.env?.VITE_ACCOUNT_REVIEW_MODE, endpoint, supabaseRequested: supabaseRequested && !isolatedMoiminDemo }),
     ...(reportDataMode ? { sessionKey: reportSampleStorageKey('spotlog.review.account.session.v1') } : {}),
   })
   : createSocialAccountAdapter('');

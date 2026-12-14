@@ -82,7 +82,9 @@ export function currentAreaFromResponse(value: unknown, accuracyMeters: number):
   if (!Number.isFinite(accuracyMeters) || accuracyMeters < 0) throw new CurrentAreaError('INVALID_RESPONSE');
   if (accuracyMeters > 10000) throw new CurrentAreaError('INACCURATE');
   if (!record(value) || label(value.countryCode).toUpperCase() !== 'KR') throw new CurrentAreaError('UNSUPPORTED_COUNTRY');
-  if (label(value.lookupSource).toLowerCase().replace(/[\s_-]/gu, '') !== 'reversegeocoding') throw new CurrentAreaError('INACCURATE');
+  const lookupSource = label(value.lookupSource).toLowerCase().replace(/[\s_-]/gu, '');
+  // The client API uses coordinates in current responses and reverseGeocoding in earlier ones.
+  if (lookupSource !== 'coordinates' && lookupSource !== 'reversegeocoding') throw new CurrentAreaError('INACCURATE');
   const namedRegion = regionName(value.principalSubdivision), codedRegion = subdivisions[label(value.principalSubdivisionCode).toUpperCase()];
   if (namedRegion && codedRegion && namedRegion !== codedRegion) throw new CurrentAreaError('INVALID_RESPONSE');
   const region = namedRegion || codedRegion || regionName(value.city);

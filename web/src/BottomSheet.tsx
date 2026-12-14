@@ -13,6 +13,14 @@ export const SHEET_OPEN_EVENT = 'spotlog:sheet-open';
 type SheetExit = {id:string;previous:Record<string,unknown>;timer:number};
 let pendingSheetExit:SheetExit|null=null;
 
+/** A route opened from a sheet can reuse its temporary history entry. */
+export function replaceBottomSheetHistoryEntry(state: Record<string, unknown>, url: URL): boolean {
+  const current = window.history.state;
+  if (!current?.spotlogSheet || current.spotlogSheetDetail) return false;
+  window.history.replaceState(state, '', url);
+  return true;
+}
+
 type SheetDetail = { title: string; description?: string; children: ReactNode };
 type OpenSheetDetail = (detail: SheetDetail) => void;
 const SheetDetailContext = createContext<OpenSheetDetail | null>(null);

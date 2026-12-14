@@ -5,11 +5,12 @@ import { emptyMyRegions, readMyRegions, writeMyRegions, type MyRegionName, type 
 import GroupLocalityFields from './together/GroupLocalityFields';
 import { groupLocalityIssues } from './together/groupRegions';
 import { acquireCurrentArea, CURRENT_AREA_CONSENT_VERSION, CURRENT_AREA_LOCATION_NOTICE, CURRENT_AREA_PROVIDER_ATTRIBUTION, CURRENT_AREA_PROVIDER_URL, type CurrentArea } from './currentAreaService';
+import { customerStorage } from './reportSample';
 import './my-regions.css';
 
 export interface MyRegionSheetProps { ownerId: string; onClose: () => void; onSaved: (state: MyRegionsState) => void; submitLabel?: string }
 type RegionDraft = { id: string; region: MyRegionName | ''; district: string; neighborhood: string };
-function deviceStorage(): MyRegionsStorage | null { try { return window.localStorage; } catch { return null; } }
+function deviceStorage(): MyRegionsStorage | null { try { return customerStorage(); } catch { return null; } }
 const regionId = () => `my-region-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
 const blankRegion = (): RegionDraft => ({ id: regionId(), region: '', district: '', neighborhood: '' });
 const draftRegions = (state: MyRegionsState): RegionDraft[] => state.regions.map(entry => ({ ...entry, district: entry.district ?? '', neighborhood: entry.neighborhood ?? '' }));

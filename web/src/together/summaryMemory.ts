@@ -42,7 +42,7 @@ export function createChatSummaryMemory(): ChatSummaryMemory {
     if (next.ai) {
       try {
         if (!projectChatAiRequest(context, next.ai.request, next.filters, next.purpose).available) next.ai = null;
-        else next.ai.output = parseChatAiSummaryOutput(next.ai.output, next.ai.request);
+        else if (next.ai.engine !== 'browser' || next.ai.output.sections.length) next.ai.output = parseChatAiSummaryOutput(next.ai.output, next.ai.request);
       } catch { next.ai = null; }
     }
     if (!next.ai) { next.taskDraft = null; next.savedTaskItems = []; }

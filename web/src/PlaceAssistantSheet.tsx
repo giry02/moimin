@@ -23,6 +23,7 @@ export interface PlaceAssistantSheetProps {
   places: ReadonlyArray<Place>; references?: ReadonlyArray<HomeRegionReference>;
   initialRegion?: string; initialDistrict?: string; initialPrompt?: string; initialOriginId?: string; initialKind?: PlaceAssistantKind;
   savedIds?: ReadonlyArray<string>; onToggleSave?: (id: string) => void;
+  savedPlaceHint?: string;
   onOpenPlace: (place: Place) => void; onClose: () => void;
   selection?: PlaceAssistantSelection;
 }
@@ -33,7 +34,7 @@ const pageSize = 8;
 const sorts: Array<[PlaceSearchSort, string]> = [['RECOMMENDED', '추천순'], ['MATCH', '조건 맞는순'], ['DISTANCE', '가까운순'], ['NAME', '이름순']];
 const PlacesMap = lazy(() => import('./InterestPlacesMap'));
 
-export default function PlaceAssistantSheet({ active, inline, autoSearch = false, places, references = emptyReferences, initialRegion, initialDistrict, initialPrompt, initialOriginId, initialKind='ALL', savedIds = [], onToggleSave, onOpenPlace, onClose, selection }: PlaceAssistantSheetProps) {
+export default function PlaceAssistantSheet({ active, inline, autoSearch = false, places, references = emptyReferences, initialRegion, initialDistrict, initialPrompt, initialOriginId, initialKind='ALL', savedIds = [], onToggleSave, savedPlaceHint, onOpenPlace, onClose, selection }: PlaceAssistantSheetProps) {
   const promptId = useId();
   const [prompt, setPrompt] = useState(initialPrompt?.slice(0, placeAssistantPromptLimit) ?? '');
   const [region, setRegion] = useState(''), [kind, setKind] = useState<PlaceAssistantKind>(initialKind);
@@ -208,7 +209,7 @@ export default function PlaceAssistantSheet({ active, inline, autoSearch = false
         </ol>
         {rows.length > visible && <button type="button" className="place-assistant__more" onClick={() => setVisible(value => value + pageSize)}>장소 {Math.min(pageSize, rows.length - visible)}곳 더 보기<ChevronDown size={16}/></button>}
 
-        {comparing && selectedRows.length > 0 && <section className="place-assistant__comparison" ref={comparisonRef} aria-label="선택한 장소 비교"><h3>우리에게 맞는 곳 비교하기</h3>{selectedRows.map(row => <article key={row.place.id}><div><strong>{row.place.name}</strong><button type="button" aria-label={`${row.place.name} 비교에서 빼기`} onClick={() => toggleCompare(row.place.id)}><X size={16}/></button></div><dl><dt>종류·지역</dt><dd>{interestKindLabels[row.place.kind]} · {row.place.area}</dd><dt>맞는 조건</dt><dd>{row.matchedConditions.join(' · ') || '등록 설명에서 추가 확인'}</dd><dt>기준과 거리</dt><dd>{availableOrigin ? row.distanceKm === null ? '좌표 확인 전' : `${availableOrigin.name}에서 ${formatPlaceSearchDistance(row.distanceKm)}` : '기준 장소를 선택해 주세요'}</dd><dt>주소</dt><dd>{row.place.address || '등록 주소 확인 전'}</dd></dl><div className="place-assistant__card-actions">{selectionAction(row.place)}<button type="button" onClick={() => openPlace(row.place)}>장소 자세히 보기</button>{onToggleSave && <button type="button" aria-pressed={savedIds.includes(row.place.id)} onClick={() => onToggleSave(row.place.id)}>{savedIds.includes(row.place.id) ? '보관함에 저장됨' : '보관함에 저장'}</button>}</div></article>)}<p className="place-assistant__hint">{selection ? `${selection.contextLabel}에 쓸 장소를 직접 골라 담으세요.` : '마음에 드는 곳을 보관함에 담아 모임 약속이나 내 여행에 사용할 수 있어요.'}</p></section>}
+        {comparing && selectedRows.length > 0 && <section className="place-assistant__comparison" ref={comparisonRef} aria-label="선택한 장소 비교"><h3>우리에게 맞는 곳 비교하기</h3>{selectedRows.map(row => <article key={row.place.id}><div><strong>{row.place.name}</strong><button type="button" aria-label={`${row.place.name} 비교에서 빼기`} onClick={() => toggleCompare(row.place.id)}><X size={16}/></button></div><dl><dt>종류·지역</dt><dd>{interestKindLabels[row.place.kind]} · {row.place.area}</dd><dt>맞는 조건</dt><dd>{row.matchedConditions.join(' · ') || '등록 설명에서 추가 확인'}</dd><dt>기준과 거리</dt><dd>{availableOrigin ? row.distanceKm === null ? '좌표 확인 전' : `${availableOrigin.name}에서 ${formatPlaceSearchDistance(row.distanceKm)}` : '기준 장소를 선택해 주세요'}</dd><dt>주소</dt><dd>{row.place.address || '등록 주소 확인 전'}</dd></dl><div className="place-assistant__card-actions">{selectionAction(row.place)}<button type="button" onClick={() => openPlace(row.place)}>장소 자세히 보기</button>{onToggleSave && <button type="button" aria-pressed={savedIds.includes(row.place.id)} onClick={() => onToggleSave(row.place.id)}>{savedIds.includes(row.place.id) ? '보관함에 저장됨' : '보관함에 저장'}</button>}</div></article>)}<p className="place-assistant__hint">{selection ? `${selection.contextLabel}에 쓸 장소를 직접 골라 담으세요.` : onToggleSave ? savedPlaceHint || '마음에 드는 곳을 보관함에 담아 모임 약속이나 내 여행에 사용할 수 있어요.' : '비교한 후보의 정보는 장소 상세에서 확인할 수 있어요.'}</p></section>}
       </>}
     </section>
   </div>;

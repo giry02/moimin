@@ -10,7 +10,7 @@ export interface ChatSearchRequest extends ScopedAiRequest {
   payload: { question: string; filters: ChatDigestFilters; cutoff: string; sources: ChatDigestSource[] };
 }
 export interface ChatSearchAnswer { answer: string; sourceIds: string[]; unknown: boolean; speakerIds?: string[] }
-export interface ChatSearchSnapshot { request: ChatSearchRequest; output: ChatSearchAnswer }
+export interface ChatSearchSnapshot { request: ChatSearchRequest; output: ChatSearchAnswer; engine?: 'browser' }
 export interface ChatSearchSession {
   mode: 'KEYWORD' | 'AI'; query: string; question: string; filters: ChatSearchFilters;
   filtersOpen: boolean; scrollTop: number; selectedId: string; ai?: ChatSearchSnapshot;

@@ -72,7 +72,7 @@ export function selectGroupDiscovery(state: TogetherState, filters: GroupDiscove
     const nextActivity = upcomingPublicActivities(state, group, at).find(activity => matchesDate(activity) && (!query || metadataMatches.has(group.id) || matchesActivity(activity)));
     return { id: group.id, name: group.name, cover: group.cover, region: group.region, district: profile.district, ...(profile.neighborhood !== undefined ? { neighborhood: profile.neighborhood } : {}),
       introduction: group.introduction, welcome: profile.welcome, topics: [...profile.topics], ...(profile.subtopics ? { subtopics: [...profile.subtopics] } : {}), example: group.sourceKind === 'EXAMPLE',
-      memberCount: group.memberIds.length, joined: Boolean(viewerId && group.memberIds.includes(viewerId)),
+      memberCount: group.publicMemberCount ?? group.memberIds.length, joined: Boolean(viewerId && group.memberIds.includes(viewerId)),
       pending: Boolean(viewerId && state.applications.some(item => item.groupId === group.id && item.userId === viewerId && item.status === 'PENDING')),
       recruitment: profile.recruitment, joinMode: profile.joinMode === 'DIRECT' ? 'DIRECT' : 'APPROVAL',
       ...(createdAt ? { createdAt } : {}), ...(nextActivity ? { nextActivity } : {}) };

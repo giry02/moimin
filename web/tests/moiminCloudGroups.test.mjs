@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createEmptyState, isMember, memberName } from '../src/together/model.ts';
+import { createMoiminCloudRepository, MoiminCloudError } from '../src/together/moiminCloudGroups.ts';
+
+const owner = '11111111-1111-4111-8111-111111111111';
+const applicant = '22222222-2222-4222-8222-222222222222';
+const stranger = '33333333-3333-4333-8333-333333333333';
+const messageId = '44444444-4444-4444-8444-444444444444';
+const groupId = 'april-book-club';
+const secondGroupId = 'walk-together';
+const date = '2026-12-14T01:00:00Z';
+const approval = { id: groupId + ':' + applicant, groupId, userId: applicant, name: '호수', message: '책을 함께 읽고 싶어요.', createdAt: date, decidedAt: null, decidedBy: null, status: 'PENDING', joinMode: 'APPROVAL' };
+const member = { id: applicant, name: '호수' };
+const meeting = { id: 'april-reading', groupId, title: '함께 읽기', date: '2026-12-30', endDate: '', description: '책 한 권 골라요.', status: 'PLANNED' };
+const message = { id: messageId, roomId: 'group:' + groupId, authorId: owner, body: '다음 책 함께 골라요.', createdAt: date, deleted: false, mentions: [] };
+const cloud = (extra = {}) => ({ id: groupId, ownerId: owner, name: '책 읽는 친구들', kind: 'HOBBY', region: '부산',
+  introduction: '동네에서 같이 읽는 모임입니다.', cover: 'https://example.com/group.jpg', createdAt: date, published: true,
+  discovery: { topics: ['BOOK'], district: '', style: 'NEIGHBORHOOD', recruitment: 'OPEN', welcome: '', joinGuide: '', joinMode: 'APPROVAL' },
+  revision: 2, memberCount: 1, applications: [], members: [], publicActivities: [], messages: [], ...extra });
+
+function memory(actor, initialize = () => {}) {
+  let state = createEmptyState(actor, '내 계정');
+  initialize(state);
+  const listeners = new Set();
+  let error;
+  return {
+    getSnapshot: () => state,
+    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    update(recipe) {
+      const draft = structuredClone(state);
+      try { recipe(draft); } catch (cause) { error = cause.message; return false; }
+      state = draft;
+      error = null;
+      listeners.forEach(listener => listener());
+      return true;
+    },
+    refreshTemporaryRooms: () => true,
+    getError: () => error,
+  };
+}
+
+test('guest and pending applicant see the public summary but never receive private room records', async () => {
+  const guestBase = memory('');
+  const ownerRow = { id: owner, name: '드로잉북' };
+  const transport = async (_actor, _rpc, args) => {
+    assert.deepEqual(args, { p_group_id: groupId });
+    return [cloud({ members: [ownerRow], applications: [approval], messages: [message],
+      publicActivities: [{ ...meeting, meetingPoint: '비공개 집결지', editorIds: [owner] }] })];
+  };
+  const guest = createMoiminCloudRepository(guestBase, '', transport);
+  assert.equal(await guest.refresh(groupId), true);
+  assert.equal(guest.getSnapshot().groups[0].publicMemberCount, 1);
+  assert.deepEqual(guest.getSnapshot().members, []);
+  assert.deepEqual(guest.getSnapshot().applications, []);
+  assert.deepEqual(guest.getSnapshot().messages, []);
+  assert.equal(guest.getSnapshot().activities[0].meetingPoint, '');
+  assert.deepEqual(guest.getSnapshot().activities[0].editorIds, []);
+  assert.ok(!JSON.stringify(guest.getSnapshot()).includes('비공개 집결지'));
+  await assert.rejects(() => guest.command(groupId, 'join'), { code: 'ACCOUNT_CHANGED' });
+
+  const pending = createMoiminCloudRepository(memory(applicant), applicant, transport);
+  assert.equal(await pending.refresh(groupId), true);
+  assert.equal(isMember(pending.getSnapshot(), applicant, groupId), false);
+  assert.equal(pending.getSnapshot().applications[0].joinProfile.nickname, '호수');
+  assert.deepEqual(pending.getSnapshot().messages, []);
+});
+
+test('a no-meeting application flows across owner and applicant repositories with correct scoped nicknames', async () => {
+  const calls = [];
+  let application;
+  const ownerRow = { id: owner, name: '드로잉북' };
+  const transport = async (actor, endpoint, args) => {
+    calls.push([actor, endpoint, args]);
+    if (endpoint === 'moimin_group_command') {
+      if (args.p_action === 'join' && actor === applicant) application = approval;
+      else if (args.p_action === 'approve' && actor === owner && args.p_data.userId === applicant) application = { ...approval, status: 'APPROVED', decidedAt: date, decidedBy: owner };
+      else throw new MoiminCloudError('42501');
+      return null;
+    }
+    const approved = application?.status === 'APPROVED';
+    const visibleMember = actor === owner || actor === applicant && approved;
+    const shown = cloud({ applications: application && (actor === applicant || actor === owner) ? [application] : [],
+      members: visibleMember ? (approved ? [ownerRow, member] : [ownerRow]) : [], messages: approved && visibleMember ? [message] : [],
+      memberCount: approved ? 2 : 1, revision: approved ? 3 : 2 });
+    return args.p_group_id === null ? [shown, cloud({ id: secondGroupId, members: [{ id: owner, name: '밤산책' }, member] })] : [shown];
+  };
+  const ownerRepository = createMoiminCloudRepository(memory(owner), owner, transport);
+  const applicantBase = memory(applicant);
+  const applicantRepository = createMoiminCloudRepository(applicantBase, applicant, transport);
+
+  await applicantRepository.command(groupId, 'join');
+  assert.equal(applicantRepository.getSnapshot().applications[0].status, 'PENDING');
+  assert.equal(isMember(applicantRepository.getSnapshot(), applicant, groupId), false);
+  await ownerRepository.refresh(groupId);
+  assert.equal(ownerRepository.getSnapshot().applications[0].joinProfile.nickname, '호수');
+  await ownerRepository.command(groupId, 'approve', { userId: applicant });
+  await applicantRepository.refresh(groupId);
+  assert.equal(applicantRepository.revision(groupId), 3);
+  assert.equal(isMember(applicantRepository.getSnapshot(), applicant, groupId), true);
+  assert.equal(applicantRepository.getSnapshot().messages[0].body, message.body);
+  assert.equal(memberName(applicantRepository.getSnapshot(), owner, groupId), '드로잉북');
+  await applicantRepository.refresh();
+  assert.deepEqual(applicantRepository.getSnapshot().messages, []);
+  assert.equal(memberName(applicantRepository.getSnapshot(), owner, secondGroupId), '밤산책');
+  assert.equal(memberName(applicantRepository.getSnapshot(), owner), '모임원');
+  assert.deepEqual(applicantBase.getSnapshot().groups, []);
+  assert.deepEqual(applicantBase.getSnapshot().messages, []);
+  assert.ok(calls.some(([actor, endpoint]) => actor === owner && endpoint === 'moimin_group_command'));
+});
+
+test('local writing persists device settings without serializing server data or overwriting hidden local records', async () => {
+  const base = memory(applicant, state => {
+    state.posts.push({ id: 'old-local', groupId, authorId: applicant, title: '기기 기록', body: '로컬 기록',
+      category: 'FREE', createdAt: date, likes: [], comments: [] });
+  });
+  const repository = createMoiminCloudRepository(base, applicant, async () => [cloud({
+    members: [member], messages: [message], applications: [{ ...approval, status: 'APPROVED' }],
+    publicActivities: [meeting],
+  })]);
+  await repository.refresh(groupId);
+  assert.equal(repository.getSnapshot().posts.length, 0);
+  assert.equal(repository.update(state => { state.mutedRooms.push(message.roomId); }), true);
+  assert.deepEqual(base.getSnapshot().mutedRooms, [message.roomId]);
+  assert.equal(base.getSnapshot().posts[0].id, 'old-local');
+  assert.deepEqual(base.getSnapshot().applications, []);
+  assert.deepEqual(base.getSnapshot().activities, []);
+  assert.deepEqual(base.getSnapshot().messages, []);
+  assert.deepEqual(base.getSnapshot().groups, []);
+  assert.equal(repository.update(state => { state.messages[0].body = '로컬에서 서버 글 수정'; }), false);
+  assert.equal(repository.getSnapshot().messages[0].body, message.body);
+});
+
+test('permission loss erases private membership, messages and blocked IDs immediately', async () => {
+  let fail;
+  const repository = createMoiminCloudRepository(memory(owner), owner, async () => {
+    if (fail) throw new MoiminCloudError(fail);
+    return [cloud({ members: [{ id: owner, name: '드로잉북' }], applications: [approval], messages: [message], blockedMemberIds: [stranger] })];
+  });
+  await repository.refresh(groupId);
+  assert.deepEqual(repository.getSnapshot().groups[0].blockedMemberIds, [stranger]);
+  assert.equal(repository.getSnapshot().messages.length, 1);
+  fail = 'ACCOUNT_CHANGED';
+  assert.equal(await repository.refresh(groupId), false);
+  assert.deepEqual(repository.getSnapshot().groups[0].blockedMemberIds, []);
+  assert.ok(!repository.getSnapshot().groups[0].memberPresentations);
+  assert.deepEqual(repository.getSnapshot().messages, []);
+  assert.deepEqual(repository.getSnapshot().applications, []);
+  assert.equal(isMember(repository.getSnapshot(), owner, groupId), false);
+});
+
+test('a late detail response cannot restore private messages after navigating to the directory', async () => {
+  let releaseDetail;
+  const repository = createMoiminCloudRepository(memory(applicant), applicant, async (_actor, _rpc, { p_group_id }) => {
+    if (p_group_id) return new Promise(resolve => { releaseDetail = resolve; });
+    return [cloud({ members: [member] })];
+  });
+  const oldDetail = repository.refresh(groupId);
+  assert.equal(await repository.refresh(), true);
+  releaseDetail([cloud({ members: [member], messages: [message] })]);
+  assert.equal(await oldDetail, false);
+  assert.deepEqual(repository.getSnapshot().messages, []);
+});

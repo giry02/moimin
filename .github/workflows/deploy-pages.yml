@@ -30,6 +30,11 @@ jobs:
           SPOTLOG_GROUP_BASE: /moimin/
           VITE_ACCOUNT_REVIEW_MODE: '1'
           VITE_BROWSER_SEMANTIC_SEARCH: '1'
+          VITE_MOIMIN_CLOUD_GROUPS: ${{ vars.VITE_MOIMIN_CLOUD_GROUPS }}
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+          VITE_PLANNING_AI_ENDPOINT: ${{ vars.VITE_PLANNING_AI_ENDPOINT }}
+          VITE_CHAT_AI_ENDPOINT: ${{ vars.VITE_CHAT_AI_ENDPOINT }}
         run: npm run build
       - name: Include the model license
         run: |

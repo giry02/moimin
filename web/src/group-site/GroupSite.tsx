@@ -1,15 +1,18 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowLeft, ArrowRight, Bookmark, CalendarDays, ChevronRight, CircleUserRound, House, ListChecks, LogIn, MapPin, MessageCircle, Plus, Sparkles, Users } from 'lucide-react';
 import { AppMenuButton, AppMenuContext } from '../AppMenu';
-import { BottomSheet } from '../BottomSheet';
+import { BottomSheet, replaceBottomSheetHistoryEntry } from '../BottomSheet';
 import MyRegionSheet from '../MyRegionSheet';
 import { ScreenHeader } from '../ScreenHeader';
 import { ShareLinkActions } from '../ShareLinkActions';
 import { useAccount } from '../accountContext';
 import { useConsumerDensity } from '../consumerDensity';
-import { activeRegion, readMyRegions } from '../discoveryRegionStore';
+import { activeRegion, myRegionStorageKey, readMyRegions } from '../discoveryRegionStore';
 import { usePublicReview } from '../publicReview';
 import type { Journey, Place } from '../data';
+import { applyActivityPlaceAction, getActivityPlacesContext } from '../together/activityPlaces';
+import { publicActivityTimeKey } from '../together/discovery';
+import type { TogetherActivity } from '../together/model';
 import ConversationInbox from '../together/ConversationInboxView';
 import { resolveConversationNotification, selectConversationNotifications } from '../together/conversationNotifications';
 import { PublicGroupHome } from '../together/GroupDiscovery';
@@ -17,14 +20,16 @@ import { createConversationInboxView } from '../together/conversationInboxState'
 import type { GroupDiscoveryFilters } from '../together/groupDiscoveryModel';
 import { createPublicActivityIntent } from '../together/publicActivityIntent';
 import { createTogetherRepository } from '../together/repository';
+import { createMoiminCloudRepository, moiminCloudEnabled } from '../together/moiminCloudGroups';
 import TemporaryRoomForm from '../together/TemporaryRoomForm';
 import { createTemporaryRoom, type TemporaryRoomInput } from '../together/temporaryRooms';
 import { isTogetherWorkspaceSwitch } from '../together/workspaceNavigation';
 import { createVisitGuidePublicStore, reconcileVisitGuidePublicStore } from '../together/visitGuideStorage';
 import { placeSearchActionLabel, planningAiAvailable } from '../planningAiAvailability';
-import { customerStorage, reportSampleMode } from '../reportSample';
+import { customerStorage, reportDataMode, reportSampleMode, reportSampleStorageKey } from '../reportSample';
 import GroupNotificationsView from './GroupNotificationsView';
 import HomeAppointments, { initialHomeAppointmentView } from './HomeAppointments';
+import SavedPlaceAppointmentPicker from './SavedPlaceAppointmentPicker';
 import { selectHomeAppointments } from './homeAppointmentModel';
 import { disableGroupBrowserNotifications, enableGroupBrowserNotifications, readGroupBrowserNotificationStatus, showGroupBrowserNotification, subscribeGroupBrowserNotificationClicks } from './groupBrowserNotifications';
 
@@ -83,11 +88,29 @@ export default function GroupSite() {
   const uid = member?.id ?? '';
   const viewer = member ? { id: uid, name: member.displayName } : null;
   const regionOwner = uid || 'guest-device';
-  const repository = useMemo(() => createTogetherRepository(uid, member?.displayName ?? '', places, undefined, {
+  const localRepository = useMemo(() => createTogetherRepository(uid, member?.displayName ?? '', places, undefined, {
     window, document, receiveBackgroundUpdates: () => readGroupBrowserNotificationStatus(uid).enabled,
   }), [uid, member?.displayName]);
+  const cloudGroups = useMemo(() => moiminCloudEnabled() ? createMoiminCloudRepository(localRepository, uid) : undefined, [localRepository, uid]);
+  const repository = cloudGroups ?? localRepository;
   const state = useSyncExternalStore(repository.subscribe, repository.getSnapshot, repository.getSnapshot);
   const [route, setRoute] = useState(readRoute);
+  useEffect(() => {
+    if (!cloudGroups) return;
+    const groupId = /^group(?:chat|board|album|summary)?-(?!invite-)([a-z0-9_-]+)$/i.exec(route)?.[1];
+    const refresh = () => {
+      if (document.visibilityState === 'visible') void cloudGroups.refresh(groupId);
+    };
+    refresh();
+    const timer = window.setInterval(refresh, groupId ? 4500 : 9000);
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [cloudGroups, route]);
   const [homeAppointmentView, setHomeAppointmentView] = useState(initialHomeAppointmentView);
   const content = useRef<HTMLElement>(null);
   const [filters, setFilters] = useState<GroupDiscoveryFilters>({ useMyRegion: true });
@@ -95,8 +118,9 @@ export default function GroupSite() {
   const [regionOpen, setRegionOpen] = useState(false);
   const [menu, setMenu] = useState(false);
   const [share, setShare] = useState<{ id: string; name: string } | null>(null);
-  const [temporary, setTemporary] = useState<TemporaryRoomInput | null>(null);
+  const [temporary, setTemporary] = useState<{ input: TemporaryRoomInput; venueId?: string } | null>(null);
   const [detail, setDetail] = useState<Place | null>(null);
+  const [usingSavedPlace, setUsingSavedPlace] = useState<Place | null>(null);
   const [bookmarks, setBookmarks] = useState(() => readBookmarks(regionOwner));
   const [inbox, setInbox] = useState(() => createConversationInboxView(uid));
   const [alertRead, setAlertRead] = useState(() => ({ actor: uid, ids: readAlertIds(uid) }));
@@ -127,18 +151,25 @@ export default function GroupSite() {
     setBrowserSettings(readGroupBrowserNotificationStatus(uid));
     browserRequest.current?.abort(); browserRequest.current = null;
     setBrowserBusy(false);
-    setRegionOpen(false); setTemporary(null); setDetail(null); setShare(null); setToast('');
+    setRegionOpen(false); setTemporary(null); setDetail(null); setUsingSavedPlace(null); setShare(null); setToast('');
   }, [regionOwner, uid]);
   useEffect(() => {
-    if (!uid) return;
-    const syncRead = (event: StorageEvent) => {
-      if (event.key === alertReadKey(uid)) setAlertRead({ actor: uid, ids: readAlertIds(uid) });
+    const scopedKey = (key: string) => reportDataMode ? reportSampleStorageKey(key) : key;
+    const regionKey = scopedKey(myRegionStorageKey(regionOwner));
+    const alertsKey = uid ? scopedKey(alertReadKey(uid)) : null;
+    const syncStorage = (event: StorageEvent) => {
+      if (event.storageArea !== window.localStorage) return;
+      if (event.key === null || event.key === regionKey) {
+        const next = readMyRegions(storage(), regionOwner);
+        if (next.status === 'ready') setSavedRegion(next.state);
+      }
+      if (uid && (event.key === null || event.key === alertsKey)) setAlertRead({ actor: uid, ids: readAlertIds(uid) });
     };
     const syncPermission = () => setBrowserSettings(readGroupBrowserNotificationStatus(uid));
-    window.addEventListener('storage', syncRead);
+    window.addEventListener('storage', syncStorage);
     window.addEventListener('focus', syncPermission);
-    return () => { window.removeEventListener('storage', syncRead); window.removeEventListener('focus', syncPermission); };
-  }, [uid]);
+    return () => { window.removeEventListener('storage', syncStorage); window.removeEventListener('focus', syncPermission); };
+  }, [regionOwner, uid]);
   useEffect(() => {
     const current = seenAlerts.current;
     if (!current || current.actor !== uid) {
@@ -172,6 +203,13 @@ export default function GroupSite() {
   const regionLabel = localRegion ? [localRegion.region, localRegion.district, localRegion.neighborhood].filter(Boolean).join(' ') : '';
   const effectiveFilters = filters.useMyRegion ? { ...filters, region: localRegion?.region, district: localRegion?.district, neighborhood: localRegion?.neighborhood } : filters;
   const homeAppointments = route === 'home' ? selectHomeAppointments(state, uid) : [];
+  const savedPlaces = route === 'saved' && viewer ? places.filter(place => bookmarks.includes(place.id) && !place.personal) : [];
+  const savedPlaceOptions = usingSavedPlace ? state.activities.flatMap(activity => {
+    try {
+      const { group, canEdit } = getActivityPlacesContext(state, uid, { groupId: activity.groupId, activityId: activity.id });
+      return canEdit ? [{ activity, groupName: group.name }] : [];
+    } catch { return []; }
+  }).sort((a, b) => publicActivityTimeKey(a.activity.date, a.activity.startTime).localeCompare(publicActivityTimeKey(b.activity.date, b.activity.startTime))) : [];
 
   function navigate(target: string, nextFilters?: GroupDiscoveryFilters, replace = false) {
     if (!siteRoute.test(target)) return;
@@ -181,6 +219,10 @@ export default function GroupSite() {
     const url = new URL(window.location.href);
     url.hash = target;
     url.searchParams.delete('share');
+    if (replaceBottomSheetHistoryEntry({ groupSite: true }, url)) {
+      setRoute(target);
+      return;
+    }
     if (replace || isTogetherWorkspaceSwitch(repository.getSnapshot(), uid, route, target)) {
       window.history.replaceState(window.history.state, '', url);
     } else {
@@ -222,18 +264,33 @@ export default function GroupSite() {
       if (browserRequest.current === controller) { browserRequest.current = null; setBrowserBusy(false); }
     }
   }
-  function savePlace(place: Place) {
-    if (!account.requireMember('로그인하면 저장한 장소를 다시 볼 수 있어요.')) return;
+  function writeBookmark(placeId: string, toggle = false) {
+    if (!account.requireMember('로그인하면 저장한 장소를 다시 볼 수 있어요.')) { setDetail(null); return; }
     const currentStorage = storage();
-    if (!currentStorage || !places.some(item => item.id === place.id)) {
+    if (!currentStorage || !places.some(place => place.id === placeId && !place.personal)) {
       setToast('이 장소를 저장할 수 없어요.');
       return;
     }
     try {
-      const next = [...new Set([...readBookmarks(regionOwner), place.id])];
+      const saved = readBookmarks(regionOwner);
+      const remove = toggle && saved.includes(placeId);
+      const next = remove ? saved.filter(id => id !== placeId) : [...new Set([...saved, placeId])];
       currentStorage.setItem(bookmarkKey(regionOwner), JSON.stringify(next));
-      setBookmarks(next); setToast('마이의 저장한 장소에 담았어요.');
-    } catch { setToast('장소를 저장하지 못했어요.'); }
+      setBookmarks(next); setToast(remove ? '저장한 장소에서 뺐어요.' : '마이의 저장한 장소에 담았어요.');
+    } catch { setToast('저장 상태를 바꾸지 못했어요.'); }
+  }
+  function useSavedPlace(place: Place) {
+    if (!account.requireMember('로그인한 뒤 약속에 장소를 사용할 수 있어요.')) return;
+    setDetail(null);
+    setUsingSavedPlace(place);
+  }
+  function applySavedPlace(place: Place, activity: TogetherActivity) {
+    if (!places.some(item => item.id === place.id && !item.personal)) throw new Error('현재 공개된 장소를 다시 선택해 주세요.');
+    const saved = repository.update(draft => applyActivityPlaceAction(draft, uid, {
+      groupId: activity.groupId, activityId: activity.id, expectedRevision: activity.revision, type: 'SET_VENUE', placeId: place.id,
+    }, places));
+    if (!saved) throw new Error(repository.getError() || '장소를 반영하지 못했어요.');
+    setUsingSavedPlace(null); setToast(`${place.name}을 만나는 장소로 정했어요.`); navigate(`activity-${activity.id}`);
   }
   const login = () => account.openAccount('login', '로그인하면 모임에 참여하고 약속과 대화를 이어갈 수 있어요.');
   const manageRegion = () => setRegionOpen(true);
@@ -242,7 +299,7 @@ export default function GroupSite() {
   const openPublicGroup = (id: string, activityId?: string) => navigate(`group-${id}`, {
     ...filters, publicActivityIntent: activityId ? createPublicActivityIntent(state, id, activityId) : undefined,
   });
-  const startTemporary = () => { if (account.requireMember('로그인하고 일회성 모임을 만들어 주세요.')) setTemporary({ title: '', purpose: 'DINNER', region: regionLabel }); };
+  const startTemporary = () => { if (account.requireMember('로그인하고 일회성 모임을 만들어 주세요.')) setTemporary({ input: { title: '', purpose: 'DINNER', region: regionLabel } }); };
   const signedInAction = (target: string) => { if (account.requireMember('로그인하고 내 모임 자료를 확인해 주세요.')) navigate(target); };
   const createLabel = planningAiAvailable ? 'AI로 모임 만들기' : '모임 만들기';
   const showTabs = rootRoutes.has(route);
@@ -270,8 +327,9 @@ export default function GroupSite() {
         {route === 'ai-places' && <>
           <ScreenHeader title={placeSearchActionLabel} variant="detail" leading={<button type="button" aria-label="뒤로" onClick={() => back('home')}><ArrowLeft size={20}/></button>}/>
           <div className="group-site-place-search"><Suspense fallback={<p role="status">장소 추천을 여는 중…</p>}>
-            <PlaceAssistant inline active={!detail} places={places} initialRegion={localRegion?.region}
-              initialPrompt="부산 기장에서 바다가 보이는 카페" onOpenPlace={setDetail} onClose={() => back('home')}/>
+            <PlaceAssistant inline active={!detail && !usingSavedPlace && !temporary} places={places} initialRegion={localRegion?.region}
+              initialPrompt="부산 기장에서 바다가 보이는 카페" savedIds={bookmarks} onToggleSave={id => writeBookmark(id, true)}
+              savedPlaceHint="마음에 드는 곳을 저장해 약속에 사용할 수 있어요." onOpenPlace={setDetail} onClose={() => back('home')}/>
           </Suspense></div>
         </>}
         {route === 'together' && !viewer && <><ScreenHeader title="내 모임" actions={<AppMenuButton/>}/><div className="group-site-guest"><Users size={27}/><h2>가입한 모임을 한곳에서</h2><p>로그인하면 내 모임의 약속과 대화를 볼 수 있어요.</p><button className="tg-primary" type="button" onClick={login}>로그인</button><button type="button" onClick={() => findGroups()}>모임 찾기</button></div></>}
@@ -283,14 +341,17 @@ export default function GroupSite() {
           <div className="group-site-member"><CircleUserRound size={28}/><div><strong>{member?.displayName || '내 계정'}</strong>{regionLabel && <small>{regionLabel}</small>}</div><button type="button" onClick={viewer ? () => account.openAccount('manage') : login}>{viewer ? '계정 관리' : '로그인'}</button></div>
           <div className="group-site-link-list"><button type="button" onClick={manageRegion}><MapPin size={19}/><span>내 동네 설정</span><ChevronRight size={17}/></button>{shortcuts.map(({ route, label, Icon }) => <button type="button" key={route} onClick={() => route === 'ai-places' ? navigate(route) : signedInAction(route)}><Icon size={19}/><span>{label}</span><ChevronRight size={17}/></button>)}</div>
         </div></>}
-        {route === 'saved' && <><ScreenHeader title="저장한 장소" variant="detail" leading={<button type="button" aria-label="뒤로" onClick={() => back('profile')}><ArrowLeft size={20}/></button>}/><div className="group-site-saved group-site-link-list">
-          {viewer && places.filter(place => bookmarks.includes(place.id)).map(place => <button key={place.id} type="button" onClick={() => setDetail(place)}><MapPin size={19}/><span>{place.name}<small>{place.area}</small></span><ChevronRight size={17}/></button>)}
-          {!viewer ? <button type="button" onClick={login}>로그인하고 저장한 장소 보기</button> : !places.some(place => bookmarks.includes(place.id)) && <p>약속에서 다시 보고 싶은 장소를 저장해 보세요.</p>}
+        {route === 'saved' && <><ScreenHeader title="저장한 장소" variant="detail" leading={<button type="button" aria-label="뒤로" onClick={() => back('profile')}><ArrowLeft size={20}/></button>}/><div className="group-site-saved">
+          {savedPlaces.map(place => <div className="saved-place-row" key={place.id}>
+            <button type="button" className="saved-place-row-open" onClick={() => setDetail(place)}><MapPin size={19} aria-hidden="true"/><span>{place.name}<small>{place.area}</small></span></button>
+            <button type="button" aria-label={`${place.name} 약속에 사용`} onClick={() => useSavedPlace(place)}>약속에 사용</button>
+          </div>)}
+          {!viewer ? <button type="button" onClick={login}>로그인하고 저장한 장소 보기</button> : savedPlaces.length === 0 && <p>약속에서 다시 보고 싶은 장소를 저장해 보세요.</p>}
         </div></>}
         {isGroupRoute && (route !== 'together' || viewer) && <Suspense fallback={<p className="group-site-guest" role="status">모임 화면을 여는 중…</p>}>
-          <TogetherApp key={uid || 'guest'} repository={repository} showDirectoryTabs={false} route={route} onNavigate={navigate} onBack={back} viewer={viewer} onLogin={login}
+          <TogetherApp key={uid || 'guest'} repository={repository} cloudGroups={cloudGroups} showDirectoryTabs={false} route={route} onNavigate={navigate} onBack={back} viewer={viewer} onLogin={login}
             conversationAlert={alertTarget?.route === route && alertTarget.actorId === uid ? alertTarget : undefined} onConversationAlertHandled={nonce => setAlertTarget(current => current?.nonce === nonce ? null : current)}
-            places={places} journeys={noPersonalJourneys} onSavePlace={savePlace} onSharePublicGroup={(id, name) => setShare({ id, name })}
+            places={places} journeys={noPersonalJourneys} onSavePlace={place => writeBookmark(place.id)} onSharePublicGroup={(id, name) => setShare({ id, name })}
             discoveryFilters={effectiveFilters} onDiscoveryFiltersChange={setFilters} onManageMyRegions={manageRegion} myRegionLabel={regionLabel}
             onUseMyRegion={() => setFilters(current => ({ ...current, region: undefined, district: undefined, neighborhood: undefined, useMyRegion: true }))} onCreateTemporaryRoom={startTemporary}/>
         </Suspense>}
@@ -301,12 +362,35 @@ export default function GroupSite() {
     {menu && <BottomSheet title="모임 메뉴" onClose={() => setMenu(false)}><div className="group-site"><div className="group-site-link-list"><button type="button" onClick={() => { setMenu(false); manageRegion(); }}><MapPin size={19}/><span>내 동네 설정</span><ChevronRight size={17}/></button>{shortcuts.map(({ route, label, Icon }) => <button type="button" key={route} onClick={() => { setMenu(false); if (route === 'ai-places') navigate(route); else signedInAction(route); }}><Icon size={19}/><span>{label}</span><ChevronRight size={17}/></button>)}</div></div></BottomSheet>}
     {regionOpen && <MyRegionSheet ownerId={regionOwner} onClose={() => setRegionOpen(false)} onSaved={next => { setSavedRegion(next); setRegionOpen(false); setFilters(current => ({ ...current, useMyRegion: true })); }}/>}
     {share && <BottomSheet title="모임 소개 공유" onClose={() => setShare(null)}><ShareLinkActions title={share.name} url={new URL(`#group-${share.id}`, window.location.href.split(/[?#]/)[0]).href}/></BottomSheet>}
-    {temporary && viewer && <BottomSheet title="일회성 모임 만들기" onClose={() => setTemporary(null)}><TemporaryRoomForm draft={temporary} onChange={setTemporary} onCreate={input => {
-      let activityId = '';
-      const saved = repository.update(draft => { activityId = createTemporaryRoom(draft, uid, input).activityId; });
-      if (!saved) throw new Error(repository.getError() || '일회성 모임을 저장하지 못했어요.');
-      setTemporary(null); navigate(`activity-${activityId}`); return true;
-    }}/></BottomSheet>}
-    {detail && <BottomSheet title={detail.name} onClose={() => setDetail(null)}><Suspense fallback={<p role="status">장소를 불러오는 중…</p>}><PlaceDetail place={detail}/></Suspense></BottomSheet>}
+    {temporary && viewer && <BottomSheet title="일회성 모임 만들기" onClose={() => setTemporary(null)}>
+      {temporary.venueId && <div className="saved-place-venue"><MapPin size={19} aria-hidden="true"/><div><small>만나는 장소</small><strong>{places.find(place => place.id === temporary.venueId)?.name || '장소를 다시 선택해 주세요'}</strong></div></div>}
+      <TemporaryRoomForm draft={temporary.input} onChange={input => setTemporary({ ...temporary, input })} onCreate={input => {
+        const venue = temporary.venueId ? places.find(place => place.id === temporary.venueId && !place.personal) : undefined;
+        if (temporary.venueId && !venue) throw new Error('현재 공개된 장소를 다시 선택해 주세요.');
+        let activityId = '';
+        const saved = repository.update(draft => {
+          const created = createTemporaryRoom(draft, uid, input);
+          if (venue) applyActivityPlaceAction(draft, uid, { ...created, expectedRevision: 1, type: 'SET_VENUE', placeId: venue.id }, places);
+          activityId = created.activityId;
+        });
+        if (!saved) throw new Error(repository.getError() || '일회성 모임을 저장하지 못했어요.');
+        setTemporary(null); navigate(`activity-${activityId}`); return true;
+      }}/>
+    </BottomSheet>}
+    {usingSavedPlace && viewer && <BottomSheet title="약속에 장소 사용" onClose={() => setUsingSavedPlace(null)}>
+      <SavedPlaceAppointmentPicker place={usingSavedPlace} options={savedPlaceOptions} onApply={activity => applySavedPlace(usingSavedPlace, activity)} onCreate={() => {
+        setTemporary({ input: { title: '', purpose: 'GATHERING', region: usingSavedPlace.area }, venueId: usingSavedPlace.id });
+        setUsingSavedPlace(null);
+      }}/>
+    </BottomSheet>}
+    {detail && <BottomSheet title={detail.name} onClose={() => setDetail(null)}><Suspense fallback={<p role="status">장소를 불러오는 중…</p>}>
+      <PlaceDetail place={detail}/>
+      <div className="saved-place-detail-actions">
+        <button type="button" aria-pressed={bookmarks.includes(detail.id)} onClick={() => writeBookmark(detail.id, true)}>
+          <Bookmark size={17} aria-hidden="true"/>{bookmarks.includes(detail.id) ? '저장 해제' : '저장한 장소에 담기'}
+        </button>
+        {bookmarks.includes(detail.id) && <button type="button" onClick={() => useSavedPlace(detail)}>약속에 사용</button>}
+      </div>
+    </Suspense></BottomSheet>}
   </AppMenuContext.Provider>;
 }

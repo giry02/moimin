@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { ArrowDown, ArrowLeft, AtSign, BarChart3, Bell, BellOff, CalendarDays, Check, ChevronDown, ChevronRight, Dices, FolderOpen, ListChecks, MapPin, MessageCircle, MoreHorizontal, Plus, Reply, Search, Send, Smile, Trophy, Users, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, AtSign, BarChart3, Bell, BellOff, CalendarDays, Check, ChevronDown, ChevronRight, Dices, FolderOpen, ListChecks, MapPin, MessageCircle, MoreHorizontal, Plus, Reply, Search, Send, Smile, Sparkles, Trophy, Users, X } from 'lucide-react';
 import { BottomSheet } from '../BottomSheet';
 import { memberName, type TogetherActivity, type TogetherGroup, type TogetherMessage, type TogetherNotice, type TogetherState } from './model';
 import { canReplyToMessage } from './chatActions';
@@ -34,7 +34,7 @@ interface Props {
   messages: TogetherMessage[]; notices: TogetherNotice[]; highlight: string; canManage: boolean; error: string;
   onSummary: (unreadAfter?: string) => void; onSource: (id: string) => void; onClearHighlight: () => void;
   onNotice: (body?: string) => void; onReport: (id: string) => void; onNavigate: (route: string) => void;
-  onRead: () => boolean; onSend: (body: string, stickerId?: string, replyToMessageId?: string, mentions?: ChatMemberMention[]) => boolean;
+  onRead: () => boolean; onSend: (body: string, stickerId?: string, replyToMessageId?: string, mentions?: ChatMemberMention[]) => boolean | Promise<boolean>;
   onReaction: (messageId: string, emoji: string) => void;
   onAssistant?: () => void;
   onPersonalRoute?: () => void;
@@ -59,6 +59,8 @@ interface Props {
 
 /** Room-scoped interaction only. Opening/searching never advances the read cursor. */
 export default function ChatWorkspace({ draftMemory, searchMemory, summaryResumable = false, places, onOpenPlace, onOpenPlaceProposal, state, userId, group, activity, roomId, messages, highlight, canManage, error, onSummary, onSource, onClearHighlight, onNotice, onReport, onNavigate, onRead, onSend, onReaction, onAssistant, onPersonalRoute, onVisitGuide, onTool, onVotePoll, onClosePoll, onConfirmPoll, onEditPoll, onApplyPollToActivity, onParticipation, onToggleTask, onToggleMute, onBack, onOpenView, onManage, onResources, onMemberProfile, onEditOwnProfile, onCheckReply }: Props) {
+  const sending = useRef(false);
+  const [sendBusy, setSendBusy] = useState(false);
   const draftContext = { state, userId, groupId: group.id, roomId };
   const localSearchMemory = useRef<ChatSearchMemory | null>(null);
   if (!localSearchMemory.current) localSearchMemory.current = createChatSearchMemory();
@@ -341,7 +343,7 @@ export default function ChatWorkspace({ draftMemory, searchMemory, summaryResuma
     <header ref={header} className="tg-chat-header">
       <button type="button" className="tg-icon" aria-label="이전 화면으로 돌아가기" onClick={() => onBack ? onBack() : onNavigate(activity ? `activity-${activity.id}` : `group-${group.id}`)}><ArrowLeft size={20}/></button>
       <h1><button type="button" className="tg-chat-room-title" aria-label={`${activity?.title || group.name} · 화면과 대화방 이동`} aria-haspopup="dialog" onClick={() => setViewOpen(true)}><span><strong>{activity?.title || group.name}</strong><small>{activity ? group.spaceType === 'ACTIVITY' ? '약속 대화' : `${group.name} · 약속 대화` : '모임 전체 대화'}</small></span><ChevronDown size={15}/></button></h1>
-      <button type="button" className="tg-chat-summary-action" onClick={() => onSummary(boundary)} aria-label={summaryResumable ? "대화 요약 이어보기" : unread.length ? `대화 요약 · 안 읽은 대화 ${unread.length}개` : "대화 요약"} title={summaryResumable ? "대화 요약 이어보기" : "대화 요약"}>{summaryResumable ? "요약 이어보기" : "대화 요약"}{unread.length > 0 && <span className="tg-chat-summary-dot" aria-hidden="true"/>}</button>
+      <button type="button" className="tg-chat-summary-action" onClick={() => onSummary(boundary)} aria-label={summaryResumable ? "대화 요약 이어보기" : unread.length ? `대화 요약 · 안 읽은 대화 ${unread.length}개` : "대화 요약"} title={summaryResumable ? "대화 요약 이어보기" : "대화 요약"}><Sparkles size={20} className="tg-chat-summary-icon" aria-hidden="true"/><span className="tg-chat-summary-label">{summaryResumable ? "요약 이어보기" : "대화 요약"}</span>{unread.length > 0 && <span className="tg-chat-summary-dot" aria-hidden="true"/>}</button>
       <button type="button" className="tg-icon" aria-label="대화 검색 열기" aria-haspopup="dialog" onClick={() => setSearchOpen(true)}><Search size={20}/></button>
       <button type="button" className="tg-icon" aria-label="대화 설정" aria-haspopup="dialog" onClick={() => setMoreOpen(true)}><MoreHorizontal size={22}/></button>
     </header>
@@ -416,14 +418,31 @@ export default function ChatWorkspace({ draftMemory, searchMemory, summaryResuma
       {emojiOpen && !group.archived && <ChatEmojiPicker onInsertEmoji={insert} onSelectSticker={id => { setStickerId(id); setEmojiOpen(false); input.current?.focus(); }} onClose={() => setEmojiOpen(false)}/>}
       {sticker && <div className="tg-sticker-preview"><img src={sticker.src} alt={`선택한 이모티콘: ${sticker.label}`}/><strong>{sticker.label}</strong><button type="button" className="tg-icon" aria-label="선택한 이모티콘 빼기" onClick={() => setStickerId('')}><X size={18}/></button></div>}
       </div>}
-      <form className="tg-composer" onSubmit={event => { event.preventDefault(); if ((!body.trim() && !sticker) || group.archived || (replyId && !reply)) return; if (onSend(body, sticker?.id, replyId || undefined, composer.mentions)) { pendingOwnSendScroll.current = true; draftMemory.clear(draftContext); const empty = emptyChatDraft(); composerRef.current = empty; setComposer(empty); setEmojiOpen(false); } }}>
+      <form className="tg-composer" onSubmit={async event => {
+        event.preventDefault();
+        if (sending.current || (!body.trim() && !sticker) || group.archived || (replyId && !reply)) return;
+        sending.current = true;
+        setSendBusy(true);
+        const sentDraft = composerRef.current;
+        try {
+          const result = onSend(body, sticker?.id, replyId || undefined, composer.mentions);
+          if (!(typeof result === 'boolean' ? result : await result)) return;
+          pendingOwnSendScroll.current = true;
+          if (composerRef.current !== sentDraft) return;
+          draftMemory.clear(draftContext);
+          const empty = emptyChatDraft();
+          composerRef.current = empty;
+          setComposer(empty);
+          setEmojiOpen(false);
+        } finally { sending.current = false; setSendBusy(false); }
+      }}>
         <button className="tg-icon" type="button" aria-label="대화에 추가 · 도우미와 도구" aria-haspopup="dialog" onClick={() => setAddOpen(true)}><Plus size={21}/></button><textarea ref={input} id="tg-chat-input" aria-label="메시지" placeholder={group.archived ? '보관된 모임' : '메시지 입력'} value={body} onChange={event => { setBody(event.target.value); setCaret(event.target.selectionStart); setDismissedMention(''); }} onSelect={event => setCaret(event.currentTarget.selectionStart)} onFocus={() => setInputFocused(true)} onBlur={() => setInputFocused(false)} onCompositionStart={() => setComposing(true)} onCompositionEnd={event => { setComposing(false); setCaret(event.currentTarget.selectionStart); }} onKeyDown={event => {
           if (composing || event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (mentionCandidates.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) { event.preventDefault(); setMentionIndex(value => (value + (event.key === 'ArrowDown' ? 1 : -1) + mentionCandidates.length) % mentionCandidates.length); }
           else if (mentionCandidates.length && event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); chooseMention(mentionCandidates[Math.min(mentionIndex, mentionCandidates.length - 1)].userId); }
           else if (mentionCandidates.length && event.key === 'Escape') { event.preventDefault(); setDismissedMention(mentionKey); }
           else if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); }
-        }} aria-autocomplete="list" aria-controls={mentionCandidates.length ? 'tg-chat-mention-suggestions' : undefined} aria-activedescendant={mentionCandidates.length ? `tg-chat-mention-option-${Math.min(mentionIndex, mentionCandidates.length - 1)}` : undefined} enterKeyHint="send" maxLength={4000} disabled={group.archived} rows={1}/><button className="tg-icon" type="button" aria-label="이모티콘 선택" aria-expanded={emojiOpen} disabled={group.archived} onClick={() => setEmojiOpen(value => !value)}><Smile size={21}/></button><button className="tg-primary tg-icon" type="submit" aria-label="메시지 보내기" disabled={(!body.trim() && !sticker) || group.archived || Boolean(replyId && !reply)}><Send size={18}/></button>
+        }} aria-autocomplete="list" aria-controls={mentionCandidates.length ? 'tg-chat-mention-suggestions' : undefined} aria-activedescendant={mentionCandidates.length ? `tg-chat-mention-option-${Math.min(mentionIndex, mentionCandidates.length - 1)}` : undefined} enterKeyHint="send" maxLength={4000} disabled={group.archived} rows={1}/><button className="tg-icon" type="button" aria-label="이모티콘 선택" aria-expanded={emojiOpen} disabled={group.archived} onClick={() => setEmojiOpen(value => !value)}><Smile size={21}/></button><button className="tg-primary tg-icon" type="submit" aria-label="메시지 보내기" disabled={sendBusy || (!body.trim() && !sticker) || group.archived || Boolean(replyId && !reply)}><Send size={18}/></button>
       </form>
     </div>
     {contextOpen && <BottomSheet title="공지·진행 항목" description={activity?.title || group.name} onClose={() => setContextOpen(false)}><div className="tg tg-chat-context-panel">

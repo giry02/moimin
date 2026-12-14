@@ -23,7 +23,7 @@ export interface ChatAiSummaryOutput {
   title: string;
   sections: Array<{ kind?: 'TIME_PLACE' | 'PREPARATION' | 'CHANGED' | 'OPEN_QUESTIONS' | 'OTHER'; heading: string; items: Array<{ text: string; sourceIds: string[]; speakerId?: string; volunteered?: true }> }>;
 }
-export interface ChatAiSummarySnapshot { request: ChatAiSummaryRequest; output: ChatAiSummaryOutput }
+export interface ChatAiSummarySnapshot { request: ChatAiSummaryRequest; output: ChatAiSummaryOutput; engine?: 'browser' }
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value));
 const text = (value: unknown, maximum: number): value is string => typeof value === 'string' && Boolean(value.trim()) && value.length <= maximum;
 const sameScope = (value: unknown, scope: AiRequestScope) => isRecord(value) && value.userId === scope.userId && value.groupId === scope.groupId && value.roomId === scope.roomId;

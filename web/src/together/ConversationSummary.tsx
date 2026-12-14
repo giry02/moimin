@@ -11,6 +11,7 @@ import type { ActivityAssistantAction } from './activityAssistant';
 import type { ChatSummaryMemory, ChatSummaryTaskDraft, ChatSummaryViewState } from './summaryMemory';
 import { createChatSummaryNoticeDraft } from './summaryNoticeDraft';
 import { reportChatSummaryOutput } from './chatSummaryExample';
+import { browserChatSemanticAvailable, requestBrowserChatSummary } from './browserChatSemantic';
 
 export interface ConversationSummaryProps {
   state: TogetherState;
@@ -43,12 +44,18 @@ export default function ConversationSummary(props: ConversationSummaryProps) {
   if (!canReadChatDigest(props)) return <section className="conversation-digest"><p role="status">이 대화를 볼 권한이 없어요.</p></section>;
   return <ConversationSummaryPanel key={JSON.stringify([props.userId, props.groupId, props.roomId])} {...props} />;
 }
-function ConversationSummaryPanel({ state, userId, groupId, roomId, unreadAfter, initialScope = 'unread', sampleSummary = false, onSource, aiEndpoint, reviewAiFetch, onCreateTask, onViewActivity, onDraftNotice, memory }: ConversationSummaryProps) {
+function ConversationSummaryPanel({ state, userId, groupId, roomId, unreadAfter, initialScope = 'unread', sampleSummary: sampleRequested = false, onSource, aiEndpoint, reviewAiFetch, onCreateTask, onViewActivity, onDraftNotice, memory }: ConversationSummaryProps) {
   const labelId = useId();
   const root = useRef<HTMLElement>(null);
   const context: ChatDigestContext = { state, userId, groupId, roomId, unreadAfter };
   const restored = useRef(memory?.read(context));
   const scrollRoot = () => root.current?.closest<HTMLElement>('.phase-sheet-body') || root.current?.closest<HTMLElement>('.content');
+  let endpoint = '', configurationError = '';
+  try { endpoint = aiEndpoint === undefined ? configuredChatAiEndpoint() : normalizeAiEndpoint(aiEndpoint); }
+  catch (cause) { configurationError = cause instanceof Error ? cause.message : 'AI 서버 연결 설정을 확인해 주세요.'; }
+  const browserSummary = !endpoint && browserChatSemanticAvailable;
+  const sampleSummary = !endpoint && !browserSummary && sampleRequested;
+  const connected = Boolean(endpoint || browserSummary || sampleSummary);
   const [aiSnapshot, setAiSnapshot] = useState<ChatAiSummarySnapshot | null>(() => {
     if (restored.current?.ai) return restored.current.ai;
     if (!sampleSummary) return null;
@@ -59,8 +66,6 @@ function ConversationSummaryPanel({ state, userId, groupId, roomId, unreadAfter,
   });
   const [taskDraft, setTaskDraft] = useState<ChatSummaryTaskDraft | null>(restored.current?.taskDraft || null);
   const [savedTaskItems, setSavedTaskItems] = useState<string[]>(restored.current?.savedTaskItems || []);
-  let connected = false;
-  try { connected = sampleSummary || Boolean(normalizeAiEndpoint(aiEndpoint ?? configuredChatAiEndpoint())); } catch { /* The AI tab explains invalid configuration without blocking readable originals. */ }
   const [mode, setMode] = useState<'ai' | 'originals'>(() => restored.current?.mode || (connected ? 'ai' : 'originals'));
   const [purpose, setPurpose] = useState<ChatAiSummaryPurpose>(restored.current?.purpose || 'KEY_POINTS');
   const [scope, setScope] = useState<ChatDigestScope>(restored.current?.filters.scope || initialScope);
@@ -142,7 +147,7 @@ function ConversationSummaryPanel({ state, userId, groupId, roomId, unreadAfter,
     </details>
     {(mode === 'ai' ? aiSelectionError : selectionError) && <div className="conversation-summary-range" role="status"><p>{mode === 'ai' ? aiSelectionError : selectionError}</p>{rangeTooLarge && <div><button type="button" onClick={() => { setScope('latest'); setConditionsOpen(false); }}>최근 대화로 범위 바꾸기</button><button type="button" onClick={() => { setScope('date'); setConditionsOpen(true); }}>기간 직접 선택</button></div>}</div>}
     {scope === 'latest' && <p className="conversation-digest-meta" role="status">최근 발언 {selectedCount}개만 포함해요. {selectionRange} · 이전 대화는 기간을 선택해 확인할 수 있어요.</p>}
-    <div hidden={mode !== 'ai'} id={`${labelId}-panel-ai`} role="tabpanel" aria-labelledby={`${labelId}-tab-ai`}><AiSummaryPanel active={mode === 'ai'} context={context} filters={filters} purpose={purpose} selectionError={aiSelectionError} selectedCount={selectedCount} sampleSummary={sampleSummary} endpoint={aiEndpoint} fetcher={reviewAiFetch} onSource={followSource} onCreateTask={onCreateTask} onViewActivity={viewActivity} onDraftNotice={draftNotice}
+    <div hidden={mode !== 'ai'} id={`${labelId}-panel-ai`} role="tabpanel" aria-labelledby={`${labelId}-tab-ai`}><AiSummaryPanel active={mode === 'ai'} context={context} filters={filters} purpose={purpose} selectionError={aiSelectionError} selectedCount={selectedCount} sampleSummary={sampleSummary} browserSummary={browserSummary} endpoint={endpoint} configurationError={configurationError} fetcher={reviewAiFetch} onSource={followSource} onCreateTask={onCreateTask} onViewActivity={viewActivity} onDraftNotice={draftNotice}
       snapshot={aiSnapshot} onSnapshot={setAiSnapshot} taskDraft={taskDraft} onTaskDraft={setTaskDraft}
       savedTaskItems={savedTaskItems} onSavedTask={key => {
         const next = [...new Set([...savedTaskItems, key])];
@@ -167,9 +172,9 @@ function ConversationSummaryPanel({ state, userId, groupId, roomId, unreadAfter,
   </section>;
 }
 
-function AiSummaryPanel({ active, context, filters, purpose, selectionError, selectedCount, sampleSummary, endpoint: suppliedEndpoint, fetcher, onSource, onCreateTask, onViewActivity, onDraftNotice, snapshot, onSnapshot, taskDraft, onTaskDraft, savedTaskItems, onSavedTask }: {
+function AiSummaryPanel({ active, context, filters, purpose, selectionError, selectedCount, sampleSummary, browserSummary, endpoint, configurationError, fetcher, onSource, onCreateTask, onViewActivity, onDraftNotice, snapshot, onSnapshot, taskDraft, onTaskDraft, savedTaskItems, onSavedTask }: {
   active: boolean; context: ChatDigestContext; filters: ChatDigestFilters; purpose: ChatAiSummaryPurpose;
-  selectionError: string; selectedCount: number; sampleSummary: boolean; endpoint?: string; fetcher?: typeof fetch; onSource: (messageId: string) => void;
+  selectionError: string; selectedCount: number; sampleSummary: boolean; browserSummary: boolean; endpoint: string; configurationError: string; fetcher?: typeof fetch; onSource: (messageId: string) => void;
   onCreateTask?: ConversationSummaryProps['onCreateTask']; onViewActivity?: () => void; onDraftNotice?: ConversationSummaryProps['onDraftNotice'];
   snapshot: ChatAiSummarySnapshot | null; onSnapshot: (value: ChatAiSummarySnapshot) => void;
   taskDraft: ChatSummaryTaskDraft | null; onTaskDraft: (value: ChatSummaryTaskDraft | null) => void;
@@ -181,9 +186,7 @@ function AiSummaryPanel({ active, context, filters, purpose, selectionError, sel
   const latest = useRef({ context, filters, purpose, active });
   latest.current = { context, filters, purpose, active };
   const selectionKey = chatDigestSelectionKey(filters, context.unreadAfter);
-  let endpoint = '', configurationError = '';
-  try { if (!sampleSummary) endpoint = suppliedEndpoint === undefined ? configuredChatAiEndpoint() : normalizeAiEndpoint(suppliedEndpoint); }
-  catch (cause) { configurationError = cause instanceof Error ? cause.message : 'AI 서버 연결 설정을 확인해 주세요.'; }
+  const available = Boolean(endpoint || browserSummary || sampleSummary);
   useEffect(() => { live.current = true; return () => { live.current = false; generation.current += 1; pending.current?.controller.abort(); pending.current = null; }; }, []);
   useEffect(() => {
     if (pending.current && (!active || !projectChatAiRequest(context, pending.current.request, filters, purpose).available)) {
@@ -204,13 +207,14 @@ function AiSummaryPanel({ active, context, filters, purpose, selectionError, sel
     const controller = new AbortController(), token = ++generation.current;
     pending.current = { controller, request }; setGenerating(true);
     try {
-      const result = sampleSummary ? reportChatSummaryOutput(context, request) : await requestChatAiSummary(endpoint, request, controller.signal, fetcher);
+      const result = browserSummary ? await requestBrowserChatSummary(request, controller.signal)
+        : sampleSummary ? reportChatSummaryOutput(context, request) : await requestChatAiSummary(endpoint, request, controller.signal, fetcher);
       if (!live.current || controller.signal.aborted || token !== generation.current) return;
       const current = latest.current;
       if (!current.active || !projectChatAiRequest(current.context, request, current.filters, current.purpose).available) {
         setStatus('조건이나 원문이 바뀌어 응답을 숨겼어요. 다시 요약해 주세요.'); return;
       }
-      onSnapshot({ request, output: result }); onTaskDraft(null);
+      onSnapshot({ request, output: result, ...(browserSummary ? { engine: 'browser' } : {}) }); onTaskDraft(null);
     } catch (cause) {
       if (live.current && !controller.signal.aborted && token === generation.current) setError(cause instanceof Error ? cause.message : 'AI 요약을 받지 못했어요. 다시 시도해 주세요.');
     } finally {
@@ -237,12 +241,13 @@ function AiSummaryPanel({ active, context, filters, purpose, selectionError, sel
       : <div className="conversation-ai-citations" aria-label="요약의 원문 근거">{buttons}</div>;
   };
   return <div className="conversation-ai-panel" aria-busy={generating}>
-    {currentActivity && <section className="conversation-ai-current" aria-label="현재 등록된 약속"><strong>현재 등록된 약속</strong><p>{currentActivity.date || '날짜 미정'}{currentActivity.startTime ? ` · ${currentActivity.startTime}${currentActivity.endTime ? `–${currentActivity.endTime}` : ''}` : ' · 시간 미정'}</p><p>{currentActivity.meetingPoint || '만날 장소 미정'}</p><small>{sampleSummary ? '아래 예시 요약은 가상 대화를 바탕으로 준비했어요. 등록된 일정도 함께 확인해 주세요.' : '아래 AI 요약은 대화 해석이에요. 등록된 일정은 직접 확인한 뒤 변경해요.'}</small></section>}
+    {currentActivity && <section className="conversation-ai-current" aria-label="현재 등록된 약속"><strong>현재 등록된 약속</strong><p>{currentActivity.date || '날짜 미정'}{currentActivity.startTime ? ` · ${currentActivity.startTime}${currentActivity.endTime ? `–${currentActivity.endTime}` : ''}` : ' · 시간 미정'}</p><p>{currentActivity.meetingPoint || '만날 장소 미정'}</p><small>{sampleSummary ? '아래 예시 요약은 가상 대화를 바탕으로 준비했어요. 등록된 일정도 함께 확인해 주세요.' : browserSummary ? '시간과 장소는 등록된 일정에서 확인해 주세요.' : '아래 AI 요약은 대화 해석이에요. 등록된 일정은 직접 확인한 뒤 변경해요.'}</small></section>}
     {output && snapshot && <div className="conversation-ai-results">
       <div className="conversation-digest-result-meta"><strong>{output.title}</strong><span>{scopeLabels[snapshot.request.payload.filters.scope]} · {chatAiSummaryPurposes.find(item => item.id === snapshot.request.payload.purpose)?.label} · 원문 {snapshot.request.payload.sources.length}개</span><span>기준 시각 {timeLabel(snapshot.request.payload.cutoff)} KST</span></div>
       {projection && projection.newMessageCount > 0 && <p className="conversation-digest-meta" role="status">새 발언 {projection.newMessageCount}개는 아직 포함하지 않았어요. 다시 요약하면 반영해요.</p>}
+      {!output.sections.length && <p className="conversation-digest-meta" role="status">이 조건에 맞는 원문을 찾지 못했어요. 기간이나 요약 목적을 바꿔 보세요.</p>}
       {output.sections.map((section, sectionIndex) => <section className="conversation-ai-section" data-summary-kind={section.kind} key={sectionIndex}><h4>{section.heading}</h4>{onViewActivity && ['TIME_PLACE', 'CHANGED'].includes(section.kind || '') && <button type="button" className="conversation-ai-link" onClick={onViewActivity}>현재 약속의 일정·지도 보기</button>}<ul>{section.items.map((item, itemIndex) => section.kind === 'TIME_PLACE' && timePlaceNeedsReview && itemIndex > 0 ? null : <li key={itemIndex}><p>{section.kind === 'TIME_PLACE' && timePlaceNeedsReview ? '시간·장소의 변경 대화가 있어요. 현재 등록된 약속과 변경 원문을 함께 확인해 주세요.' : item.text}</p>{item.speakerId && !(section.kind === 'TIME_PLACE' && timePlaceNeedsReview) && <small className="conversation-summary-speaker">{item.volunteered ? '대화에서 맡겠다고 한 사람' : '관련 발언자'} · {speakerName(context, item.speakerId)}</small>}{citations(section.kind === 'TIME_PLACE' && timePlaceNeedsReview ? output.sections.filter(row => row.kind === 'CHANGED').flatMap(row => row.items.flatMap(value => value.sourceIds)) : item.sourceIds)}
-        {onCreateTask && ['PREPARATION', 'OPEN_QUESTIONS'].includes(section.kind || '') && (savedTaskItems.includes(snapshot.request.requestId + ':' + sectionIndex + ':' + itemIndex) ? <p className="conversation-summary-saved">준비 목록에 담았어요</p> : taskDraft?.section === sectionIndex && taskDraft.item === itemIndex
+        {snapshot.engine !== 'browser' && onCreateTask && ['PREPARATION', 'OPEN_QUESTIONS'].includes(section.kind || '') && (savedTaskItems.includes(snapshot.request.requestId + ':' + sectionIndex + ':' + itemIndex) ? <p className="conversation-summary-saved">준비 목록에 담았어요</p> : taskDraft?.section === sectionIndex && taskDraft.item === itemIndex
           ? <form className="conversation-summary-task" onSubmit={event => {
             event.preventDefault(); setError('');
             try {
@@ -256,17 +261,18 @@ function AiSummaryPanel({ active, context, filters, purpose, selectionError, sel
             <div><button type="button" onClick={() => onTaskDraft(null)}>취소</button><button type="submit" disabled={!taskDraft.title.trim()}>확인하고 준비에 담기</button></div>
           </form>
           : <button type="button" className="conversation-ai-link" onClick={() => onTaskDraft({ section: sectionIndex, item: itemIndex, title: item.text.slice(0, 200), assignSelf: false })}>준비할 일로 담기</button>)}
-      </li>)}</ul>{onDraftNotice && <button type="button" className="conversation-summary-notice" disabled={section.kind === 'TIME_PLACE' && timePlaceNeedsReview} onClick={() => {
+      </li>)}</ul>{snapshot.engine !== 'browser' && onDraftNotice && <button type="button" className="conversation-summary-notice" disabled={section.kind === 'TIME_PLACE' && timePlaceNeedsReview} onClick={() => {
         try { onDraftNotice(createChatSummaryNoticeDraft(context, snapshot, sectionIndex, filters, purpose)); }
         catch (cause) { setError(cause instanceof Error ? cause.message : '공지 초안을 열지 못했어요.'); }
       }}>공지로 편집</button>}</section>)}
-      <p className="conversation-digest-meta">AI 요약은 원문과 함께 확인해 주세요. 결정·담당자·예약이나 읽음 위치를 자동으로 바꾸지 않아요.</p>
+      {snapshot.engine !== 'browser' && <p className="conversation-digest-meta">AI 요약은 원문과 함께 확인해 주세요. 결정·담당자·예약이나 읽음 위치를 자동으로 바꾸지 않아요.</p>}
     </div>}
-    {!endpoint && !sampleSummary && <p className="conversation-ai-unavailable" role="status">{configurationError || 'AI 서버가 아직 연결되지 않았어요. 원문 모아보기는 바로 사용할 수 있어요.'}</p>}
-    {(endpoint || sampleSummary) && !output && !selectedCount && <p className="conversation-digest-meta">현재 조건에 요약할 대화가 없어요. 위 정리 조건에서 기간이나 발언자를 바꿔 주세요.</p>}
+    {!available && <p className="conversation-ai-unavailable" role="status">{configurationError || 'AI 서버가 아직 연결되지 않았어요. 원문 모아보기는 바로 사용할 수 있어요.'}</p>}
+    {available && !output && !selectedCount && <p className="conversation-digest-meta">현재 조건에 요약할 대화가 없어요. 위 정리 조건에서 기간이나 발언자를 바꿔 주세요.</p>}
     {endpoint && <p className="conversation-digest-meta">선택한 원문 {selectedCount}개를 연결된 AI 서버로 보내요. 요약에서 원문 근거를 확인할 수 있어요.</p>}
-    <div className="conversation-ai-actions"><button type="button" className="conversation-digest-collect" disabled={(!endpoint && !sampleSummary) || generating || Boolean(selectionError) || !selectedCount} onClick={generate}>{sampleSummary ? '예시 요약 다시 확인하기' : generating ? 'AI 요약 만드는 중…' : snapshot && projection?.available ? 'AI 다시 요약하기' : 'AI 요약 만들기'}</button>{generating && <button type="button" onClick={cancel}>요청 취소</button>}</div>
-    {generating && <p className="conversation-digest-meta" role="status">선택한 대화를 요약하고 있어요. 화면을 나가면 요청을 취소해요.</p>}
+    {browserSummary && <p className="conversation-digest-meta">AI가 이 기기에서 핵심 원문을 골라요. 대화 내용은 기기 안에 머물러요.</p>}
+    <div className="conversation-ai-actions"><button type="button" className="conversation-digest-collect" disabled={!available || generating || Boolean(selectionError) || !selectedCount} onClick={generate}>{browserSummary ? generating ? '핵심 원문 찾는 중…' : 'AI로 핵심 원문 뽑기' : sampleSummary ? '예시 요약 다시 확인하기' : generating ? 'AI 요약 만드는 중…' : snapshot && projection?.available ? 'AI 다시 요약하기' : 'AI 요약 만들기'}</button>{generating && <button type="button" onClick={cancel}>요청 취소</button>}</div>
+    {generating && !browserSummary && <p className="conversation-digest-meta" role="status">선택한 대화를 요약하고 있어요. 화면을 나가면 요청을 취소해요.</p>}
     {status && <p className="conversation-digest-meta" role="status">{status}</p>}
     {error && <p className="conversation-digest-error" role="alert">{error}</p>}
     {snapshot && projection && !projection.available && <p className="conversation-digest-status" role="status">{projection.reason === 'sources' ? '원문이 수정·삭제되어 이전 AI 요약을 숨겼어요. 다시 요약해 주세요.' : '대화 범위나 목적이 바뀌어 이전 AI 요약을 숨겼어요. 다시 요약해 주세요.'}</p>}
