@@ -31,7 +31,8 @@ import GroupNotificationsView from './GroupNotificationsView';
 import HomeAppointments, { initialHomeAppointmentView } from './HomeAppointments';
 import SavedPlaceAppointmentPicker from './SavedPlaceAppointmentPicker';
 import { selectHomeAppointments } from './homeAppointmentModel';
-import { disableGroupBrowserNotifications, enableGroupBrowserNotifications, readGroupBrowserNotificationStatus, showGroupBrowserNotification, subscribeGroupBrowserNotificationClicks } from './groupBrowserNotifications';
+import { disableGroupBrowserNotifications, enableGroupBrowserNotifications, readGroupBrowserNotificationStatus, refreshGroupBrowserNotificationStatus, showGroupBrowserNotification, subscribeGroupBrowserNotificationClicks } from './groupBrowserNotifications';
+import { moiminWebPushConfigured, moiminWebPushSupported, syncMoiminPushMutedRooms } from './moiminWebPush';
 
 const TogetherApp = lazy(() => import('../together/TogetherApp'));
 const PlaceAssistant = lazy(() => import('../PlaceAssistantSheet'));
@@ -98,11 +99,12 @@ export default function GroupSite() {
   useEffect(() => {
     if (!cloudGroups) return;
     const groupId = /^group(?:chat|board|album|summary)?-(?!invite-)([a-z0-9_-]+)$/i.exec(route)?.[1];
+    const activityId = /^activity(?:chat|summary|settlement)?-([a-z0-9_-]+)$/i.exec(route)?.[1];
     const refresh = () => {
-      if (document.visibilityState === 'visible') void cloudGroups.refresh(groupId);
+      if (document.visibilityState === 'visible') void cloudGroups.refresh(groupId, activityId);
     };
     refresh();
-    const timer = window.setInterval(refresh, groupId ? 4500 : 9000);
+    const timer = window.setInterval(refresh, groupId || activityId ? 4500 : 9000);
     document.addEventListener('visibilitychange', refresh);
     window.addEventListener('focus', refresh);
     return () => {
@@ -164,11 +166,16 @@ export default function GroupSite() {
         if (next.status === 'ready') setSavedRegion(next.state);
       }
       if (uid && (event.key === null || event.key === alertsKey)) setAlertRead({ actor: uid, ids: readAlertIds(uid) });
+      if (event.key === null || event.key.startsWith('spotlog.groups.browser-notifications.') || event.key.startsWith('spotlog.moimin.web-push.')) {
+        setBrowserSettings(readGroupBrowserNotificationStatus(uid));
+      }
     };
-    const syncPermission = () => setBrowserSettings(readGroupBrowserNotificationStatus(uid));
+    let active = true;
+    const syncPermission = () => { void refreshGroupBrowserNotificationStatus(uid).then(status => { if (active) setBrowserSettings(status); }); };
+    syncPermission();
     window.addEventListener('storage', syncStorage);
     window.addEventListener('focus', syncPermission);
-    return () => { window.removeEventListener('storage', syncStorage); window.removeEventListener('focus', syncPermission); };
+    return () => { active = false; window.removeEventListener('storage', syncStorage); window.removeEventListener('focus', syncPermission); };
   }, [regionOwner, uid]);
   useEffect(() => {
     const current = seenAlerts.current;
@@ -185,7 +192,17 @@ export default function GroupSite() {
       return () => controller.abort();
     }
   }, [uid, notificationItems, currentReadIds, state.mutedRooms]);
-  useEffect(() => subscribeGroupBrowserNotificationClicks(() => navigate('chat-alerts')), [route, repository, uid]);
+  useEffect(() => subscribeGroupBrowserNotificationClicks(destination => navigate(destination)), [route, repository, uid]);
+  useEffect(() => {
+    if (!uid || !browserSettings.remotePushConnected) return;
+    let active = true;
+    const sync = () => { void syncMoiminPushMutedRooms(uid, state.mutedRooms).then(ok => {
+      if (!ok && active) setToast('서버 알림 설정을 동기화하지 못했어요. 연결을 확인해 주세요.');
+    }); };
+    sync();
+    window.addEventListener('online', sync);
+    return () => { active = false; window.removeEventListener('online', sync); };
+  }, [uid, browserSettings.remotePushConnected, state.mutedRooms]);
   useEffect(() => {
     if (!uid) return;
     const currentStorage = storage();
@@ -247,13 +264,14 @@ export default function GroupSite() {
     setAlertTarget({ nonce: crypto.randomUUID(), actorId: uid, route: notification.route, id });
     navigate(notification.route);
   }
-  async function changeBrowserNotifications() {
+  async function changeBrowserNotifications(upgrade = false) {
     if (!uid || browserRequest.current) return;
     const controller = new AbortController();
     browserRequest.current = controller;
     setBrowserBusy(true);
     try {
-      const next = browserSettings.enabled ? await disableGroupBrowserNotifications(uid) : await enableGroupBrowserNotifications(uid, { signal: controller.signal });
+      const next = browserSettings.enabled && !upgrade ? await disableGroupBrowserNotifications(uid)
+        : await enableGroupBrowserNotifications(uid, { signal: controller.signal, mutedRooms: state.mutedRooms });
       if (!controller.signal.aborted) {
         setBrowserSettings(next.status);
         if (next.message) setToast(next.message);
@@ -284,12 +302,21 @@ export default function GroupSite() {
     setDetail(null);
     setUsingSavedPlace(place);
   }
-  function applySavedPlace(place: Place, activity: TogetherActivity) {
+  async function applySavedPlace(place: Place, activity: TogetherActivity) {
     if (!places.some(item => item.id === place.id && !item.personal)) throw new Error('현재 공개된 장소를 다시 선택해 주세요.');
-    const saved = repository.update(draft => applyActivityPlaceAction(draft, uid, {
+    const usePlace = (draft: typeof state) => applyActivityPlaceAction(draft, uid, {
       groupId: activity.groupId, activityId: activity.id, expectedRevision: activity.revision, type: 'SET_VENUE', placeId: place.id,
-    }, places));
-    if (!saved) throw new Error(repository.getError() || '장소를 반영하지 못했어요.');
+    }, places);
+    if (cloudGroups?.isSharedActivity(activity.id)) {
+      if (!await cloudGroups.refresh(activity.groupId, activity.id)) throw new Error('약속을 다시 불러온 뒤 장소를 선택해 주세요.');
+      const draft = structuredClone(repository.getSnapshot());
+      usePlace(draft);
+      const next = draft.activities.find(item => item.id === activity.id)!;
+      await cloudGroups.workspace(next.groupId, 'edit-appointment', { activityId: next.id, revision: activity.revision,
+        title: next.title, date: next.date, endDate: next.endDate, startTime: next.startTime, endTime: next.endTime,
+        meetingPoint: next.meetingPoint, venuePlaceId: next.venuePlaceId, description: next.description, capacity: next.capacity,
+        cover: next.cover, editorIds: next.editorIds });
+    } else if (!repository.update(usePlace)) throw new Error(repository.getError() || '장소를 반영하지 못했어요.');
     setUsingSavedPlace(null); setToast(`${place.name}을 만나는 장소로 정했어요.`); navigate(`activity-${activity.id}`);
   }
   const login = () => account.openAccount('login', '로그인하면 모임에 참여하고 약속과 대화를 이어갈 수 있어요.');
@@ -305,7 +332,12 @@ export default function GroupSite() {
   const showTabs = rootRoutes.has(route);
   const activeTab = route === 'together-find' ? 'home' : route === 'together-oneoff' ? 'together' : route === 'chat-alerts' ? 'chats' : route;
   const isGroupRoute = !['home', 'profile', 'saved', 'chats', 'chat-alerts', 'ai-places'].includes(route);
-  const browserDescription = !browserSettings.supported ? '이 브라우저에서는 시스템 알림을 사용할 수 없어요.' : browserSettings.permission === 'denied' ? '알림 권한이 차단되어 있어요. 브라우저 사이트 설정에서 변경할 수 있어요.' : '사이트가 열린 상태에서 받은 새 알림을 이 기기에 표시해요.';
+  const backgroundAvailable = moiminWebPushConfigured() && moiminWebPushSupported();
+  const browserDescription = !browserSettings.supported ? '이 브라우저에서는 시스템 알림을 사용할 수 없어요.'
+    : browserSettings.permission === 'denied' ? '알림 권한이 차단되어 있어요. 브라우저 사이트 설정에서 변경할 수 있어요.'
+    : browserSettings.remotePushConnected ? '앱을 닫아도 모임과 약속의 새 대화를 알림으로 받아요.'
+    : backgroundAvailable ? '알림을 켜면 앱을 닫아도 이 기기에서 모임과 약속의 새 대화를 받아요.'
+    : '사이트가 열린 상태에서 받은 새 알림을 이 기기에 표시해요.';
 
   return <AppMenuContext.Provider value={() => setMenu(true)}>
     <main className={`app-shell group-site group-site-shell${showTabs ? '' : ' detail-open'}`}>
@@ -336,7 +368,9 @@ export default function GroupSite() {
         {route === 'chats' && <ConversationInbox state={state} userId={uid} view={inbox} onViewChange={setInbox} onOpen={navigate} onLogin={login} onFindGroups={() => findGroups()} alerts={{ unread: unreadAlerts, onOpen: () => navigate('chat-alerts') }}/>}
         {route === 'chat-alerts' && <GroupNotificationsView key={uid || 'guest'} items={notificationItems} readIds={currentReadIds} signedIn={Boolean(uid)} onOpen={openAlert}
           onReadAll={() => markAlertsRead(notificationItems.map(item => item.id))} onShowChats={() => navigate('chats')} onLogin={login}
-          browserControls={{ enabled: browserSettings.enabled, busy: browserBusy, description: browserDescription, action: browserSettings.supported && browserSettings.permission !== 'denied' ? () => void changeBrowserNotifications() : undefined }}/>}
+          browserControls={{ enabled: browserSettings.enabled, busy: browserBusy, description: browserDescription,
+            action: browserSettings.supported && browserSettings.permission !== 'denied' ? () => void changeBrowserNotifications() : undefined,
+            upgrade: backgroundAvailable && browserSettings.enabled && !browserSettings.remotePushConnected ? () => void changeBrowserNotifications(true) : undefined }}/>}
         {route === 'profile' && <><ScreenHeader title="마이" actions={<AppMenuButton/>}/><div className="group-site-profile">
           <div className="group-site-member"><CircleUserRound size={28}/><div><strong>{member?.displayName || '내 계정'}</strong>{regionLabel && <small>{regionLabel}</small>}</div><button type="button" onClick={viewer ? () => account.openAccount('manage') : login}>{viewer ? '계정 관리' : '로그인'}</button></div>
           <div className="group-site-link-list"><button type="button" onClick={manageRegion}><MapPin size={19}/><span>내 동네 설정</span><ChevronRight size={17}/></button>{shortcuts.map(({ route, label, Icon }) => <button type="button" key={route} onClick={() => route === 'ai-places' ? navigate(route) : signedInAction(route)}><Icon size={19}/><span>{label}</span><ChevronRight size={17}/></button>)}</div>

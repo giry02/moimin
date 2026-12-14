@@ -161,3 +161,51 @@ test('a late detail response cannot restore private messages after navigating to
   assert.equal(await oldDetail, false);
   assert.deepEqual(repository.getSnapshot().messages, []);
 });
+
+test('private appointment and board records stay scoped, update across accounts and never persist in device storage', async () => {
+  let approved = true;
+  let sent = false;
+  const appointment = { ...meeting, meetingPoint: '모임원만 보는 장소', leadId: owner, editorIds: [], participants: {}, arrivedIds: [], revision: 1 };
+  const privateMessage = { ...message, roomId: 'activity:' + meeting.id, authorId: applicant };
+  const post = { id: 'confirmed-post', groupId, activityId: meeting.id, authorId: owner, title: '게시글', body: '공유 글',
+    category: 'FREE', createdAt: date, likes: [], comments: [], photoCount: 1 };
+  const photos = [{ id: 'photo-1', caption: '사진', url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jftQAAAAASUVORK5CYII=' }];
+  const transport = async (actor, endpoint, args) => {
+    const canRead = actor === owner || actor === applicant && approved;
+    if (endpoint === 'moimin_group_feed') return [cloud({ members: canRead ? [{ id: owner, name: '모임장' }, ...(approved ? [member] : [])] : [] })];
+    if (endpoint === 'moimin_workspace_feed') {
+      if (!canRead) return { activities: [], posts: [], messages: [] };
+      return { activities: [appointment], posts: args.p_group_id || args.p_activity_id ? [post] : [],
+        messages: args.p_activity_id && sent ? [privateMessage] : [] };
+    }
+    if (endpoint === 'moimin_board_photos') return canRead ? photos : [];
+    if (endpoint === 'moimin_workspace_command') {
+      if (!canRead || args.p_action !== 'send') throw new MoiminCloudError('42501');
+      sent = true;
+      return null;
+    }
+    throw new Error('Unexpected workspace endpoint');
+  };
+  const base = memory(applicant);
+  const memberRepository = createMoiminCloudRepository(base, applicant, transport, true);
+  const ownerRepository = createMoiminCloudRepository(memory(owner), owner, transport, true);
+  assert.equal(await memberRepository.refresh(undefined, meeting.id), true);
+  assert.equal(memberRepository.getSnapshot().activities[0].meetingPoint, appointment.meetingPoint);
+  assert.equal(memberRepository.photoCount(post.id), 1);
+  assert.deepEqual(await memberRepository.loadPhotos(groupId, post.id, new AbortController().signal), photos);
+  await memberRepository.workspace(groupId, 'send', { activityId: meeting.id, id: messageId, body: message.body });
+  await ownerRepository.refresh(undefined, meeting.id);
+  assert.equal(ownerRepository.getSnapshot().messages[0].body, message.body);
+  assert.equal(memberRepository.update(state => { state.readCursors[privateMessage.roomId] = date; }), true);
+  assert.deepEqual(base.getSnapshot().activities, []);
+  assert.deepEqual(base.getSnapshot().messages, []);
+  assert.deepEqual(base.getSnapshot().posts, []);
+  assert.equal(memberRepository.update(state => { state.posts[0].body = '로컬 덮어쓰기'; }), false);
+  await memberRepository.refresh(groupId);
+  assert.deepEqual(memberRepository.getSnapshot().messages, []);
+  approved = false;
+  assert.equal(await memberRepository.refresh(undefined, meeting.id), true);
+  assert.deepEqual(memberRepository.getSnapshot().activities, []);
+  assert.deepEqual(memberRepository.getSnapshot().posts, []);
+  assert.deepEqual(await memberRepository.loadPhotos(groupId, post.id, new AbortController().signal), []);
+});

@@ -12,18 +12,21 @@ export interface SavedPlaceAppointmentChoice {
 export default function SavedPlaceAppointmentPicker({ place, options, onApply, onCreate }: {
   place: Place;
   options: SavedPlaceAppointmentChoice[];
-  onApply: (activity: TogetherActivity) => void;
+  onApply: (activity: TogetherActivity) => void | Promise<void>;
   onCreate: () => void;
 }) {
   const optionsLabel = useId();
   const [selected, setSelected] = useState<{ id: string; revision: number }>();
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
   const active = options.find(({ activity }) => activity.id === selected?.id && activity.revision === selected.revision);
-  const confirm = (event: FormEvent) => {
+  const confirm = async (event: FormEvent) => {
     event.preventDefault();
-    if (!active) return;
-    try { onApply(active.activity); }
+    if (!active || busy) return;
+    setBusy(true);
+    try { await onApply(active.activity); }
     catch (reason) { setError(reason instanceof Error ? reason.message : '장소를 반영하지 못했어요.'); }
+    finally { setBusy(false); }
   };
 
   return <form className="saved-place-use" onSubmit={confirm}>
@@ -43,7 +46,7 @@ export default function SavedPlaceAppointmentPicker({ place, options, onApply, o
     </> : <p>장소를 바꿀 수 있는 기존 약속이 없어요.</p>}
     {selected && !active && <p role="status">약속 내용이 바뀌었어요. 현재 약속을 다시 선택해 주세요.</p>}
     {error && <p role="alert">{error}</p>}
-    {options.length > 0 && <button className="saved-place-primary" type="submit" disabled={!active}>만나는 장소로 적용</button>}
-    <button className="saved-place-secondary" type="button" onClick={onCreate}><Plus size={17} aria-hidden="true"/>이 장소로 새 일회성 약속 만들기</button>
+    {options.length > 0 && <button className="saved-place-primary" type="submit" disabled={!active || busy}>만나는 장소로 적용</button>}
+    <button className="saved-place-secondary" type="button" disabled={busy} onClick={onCreate}><Plus size={17} aria-hidden="true"/>이 장소로 새 일회성 약속 만들기</button>
   </form>;
 }

@@ -1,15 +1,25 @@
 import { reportDataMode } from '../reportSample.ts';
 import { getSpotlogSupabase, isSpotlogSupabaseConfigured, parseSpotlogSupabasePublicSettings } from '../supabaseClient.ts';
 import { isChatStickerId } from './chatExpressionContract.ts';
+import { ALLOWED_MESSAGE_REACTIONS } from './chatActions.ts';
 import { isChatMemberMentions } from './chatMentions.ts';
-import { roomIdForGroup, roomIdForActivity, type GroupDiscoveryProfile, type GroupPublicActivitySnapshot, type TogetherActivity, type TogetherApplication, type TogetherGroup, type TogetherMember, type TogetherMessage, type TogetherState } from './model.ts';
+import { isSafeTogetherImageUrl, isTogetherPhotoAttachments } from './contentMedia.ts';
+import { roomIdForGroup, roomIdForActivity, type GroupDiscoveryProfile, type GroupPublicActivitySnapshot, type TogetherActivity, type TogetherApplication, type TogetherGroup, type TogetherMember, type TogetherMessage, type TogetherPhotoAttachment, type TogetherPost, type TogetherState } from './model.ts';
 import { isTogetherState, type TogetherRepository } from './repository.ts';
 
 export type MoiminGroupAction = 'publish' | 'unpublish' | 'join' | 'withdraw' | 'approve' | 'decline' | 'block' | 'unblock' | 'send' | 'delete-message';
+export type MoiminWorkspaceAction = 'create-appointment' | 'edit-appointment' | 'appointment-status' | 'send' | 'message-reaction' | 'rsvp' | 'arrival' | 'post' | 'comment' | 'like';
+type RpcName = 'moimin_group_feed' | 'moimin_group_command' | 'moimin_workspace_feed' | 'moimin_workspace_command' | 'moimin_board_photos';
 
 export interface MoiminCloudRepository extends TogetherRepository {
-  refresh(groupId?: string): Promise<boolean>;
+  refresh(groupId?: string, activityId?: string): Promise<boolean>;
   command(groupId: string, action: MoiminGroupAction, data?: Record<string, unknown>): Promise<void>;
+  workspace(groupId: string, action: MoiminWorkspaceAction, data?: Record<string, unknown>): Promise<void>;
+  isSharedActivity(activityId: string): boolean;
+  isSharedPost(postId: string): boolean;
+  photoCount(postId: string): number;
+  loadPhotos(groupId: string, postId: string, signal: AbortSignal): Promise<TogetherPhotoAttachment[]>;
+  workspaceEnabled: boolean;
   revision(groupId: string): number;
 }
 
@@ -47,6 +57,10 @@ interface CloudGroup {
   activities: GroupPublicActivitySnapshot[];
   messages: TogetherMessage[];
 }
+
+interface WorkspacePost extends TogetherPost { photoCount: number }
+interface WorkspaceFeed { activities: TogetherActivity[]; posts: WorkspacePost[]; messages: TogetherMessage[] }
+const emptyWorkspace: WorkspaceFeed = { activities: [], posts: [], messages: [] };
 
 function publicImage(value: unknown): string {
   if (typeof value !== 'string' || value.length > 1000) return '';
@@ -92,9 +106,35 @@ function readMessage(value: unknown, roomId: string): TogetherMessage {
   if (value.deleted) return { ...message, body: '' };
   const stickerId = isChatStickerId(value.stickerId) ? value.stickerId : undefined;
   const body = !value.body && value.stickerId && !stickerId ? '이 스티커를 표시할 수 없어요.' : value.body;
+  const reactions: Record<string, string[]> = {};
+  if (object(value.reactions)) for (const [emoji, actors] of Object.entries(value.reactions)) {
+    if (ALLOWED_MESSAGE_REACTIONS.some(value => value === emoji) && Array.isArray(actors) && actors.every(uuid)) reactions[emoji] = actors;
+  }
   return { ...message, body, ...(stickerId ? { stickerId } : {}),
     ...(value.replyToMessageId ? { replyToMessageId: value.replyToMessageId } : {}),
+    ...(Object.keys(reactions).length ? { reactions } : {}),
     ...(isChatMemberMentions(body, value.mentions, roomId) ? { mentions: value.mentions } : {}) };
+}
+
+function readWorkspace(value: unknown, activityId?: string): WorkspaceFeed {
+  if (!object(value) || !Array.isArray(value.activities) || value.activities.length > 150 || !Array.isArray(value.posts)
+    || value.posts.length > 80 || !Array.isArray(value.messages) || value.messages.length > 180) return fail();
+  const activities = value.activities.map(item => {
+    if (!object(item) || !id(item.groupId) || !id(item.id) || !Array.isArray(item.editorIds) || !item.editorIds.every(uuid)
+      || !Array.isArray(item.arrivedIds) || !item.arrivedIds.every(uuid) || !object(item.participants)
+      || !uuid(item.leadId) && item.leadId !== 'former-member'
+      || typeof item.revision !== 'number' || !Number.isSafeInteger(item.revision) || item.revision < 1) return fail();
+    const result = { ...item } as unknown as TogetherActivity;
+    if (result.cover && !isSafeTogetherImageUrl(result.cover)) delete result.cover;
+    return result;
+  });
+  const posts = value.posts.map(post => {
+    if (!object(post) || !id(post.id) || !id(post.groupId) || post.activityId !== undefined && !id(post.activityId)
+      || typeof post.photoCount !== 'number' || !Number.isInteger(post.photoCount) || post.photoCount < 0 || post.photoCount > 4) return fail();
+    return post as unknown as WorkspacePost;
+  });
+  const messages = activityId ? value.messages.map(item => readMessage(item, roomIdForActivity(activityId))) : [];
+  return { activities, posts, messages };
 }
 
 function readFeed(data: unknown, actorId: string, groupId?: string): CloudGroup[] {
@@ -150,7 +190,7 @@ function rpcError(code?: string, status?: number): MoiminCloudError {
   return new MoiminCloudError(code || 'NETWORK');
 }
 
-async function rpc(actorId: string, name: 'moimin_group_feed' | 'moimin_group_command', args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+async function rpc(actorId: string, name: RpcName, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
   signal?.throwIfAborted();
   const client = getSpotlogSupabase();
   if (!client) throw new MoiminCloudError('UNCONFIGURED');
@@ -162,13 +202,13 @@ async function rpc(actorId: string, name: 'moimin_group_feed' | 'moimin_group_co
   };
   const publicSettings = actorId ? null : parseSpotlogSupabasePublicSettings(import.meta.env?.VITE_SUPABASE_URL ?? '', import.meta.env?.VITE_SUPABASE_ANON_KEY ?? '');
   const token = actorId ? await verifiedActorToken() : publicSettings?.anonKey;
-  if (!token || !actorId && name === 'moimin_group_command') throw sessionMismatch();
+  if (!token || !actorId && name !== 'moimin_group_feed') throw sessionMismatch();
   // Pin the current token to this request. Supabase still verifies the JWT and assigns authority in the RPC.
   const request = client.rpc(name, args).setHeader('Authorization', `Bearer ${token}`);
   const { data, error, status } = await (signal ? request.abortSignal(signal) : request);
   signal?.throwIfAborted();
   if (error) throw rpcError(error.code, status);
-  if (actorId && name === 'moimin_group_feed') await verifiedActorToken();
+  if (actorId && name !== 'moimin_group_command' && name !== 'moimin_workspace_command') await verifiedActorToken();
   return data;
 }
 
@@ -185,7 +225,7 @@ function ownedServerGroupIds(base: TogetherState, rows: Iterable<CloudGroup>, ac
   return new Set(base.groups.filter(group => eligible.has(group.id) && group.ownerId === actorId && group.spaceType !== 'ACTIVITY').map(group => group.id));
 }
 
-function project(base: TogetherState, rows: Iterable<CloudGroup>, knownGroupIds: ReadonlySet<string>, actorId: string): TogetherState {
+function project(base: TogetherState, rows: Iterable<CloudGroup>, knownGroupIds: ReadonlySet<string>, actorId: string, workspace: WorkspaceFeed, knownActivityIds: ReadonlySet<string>): TogetherState {
   const selected = [...rows];
   const localOwnedIds = ownedServerGroupIds(base, selected, actorId);
   const retained = (groupId: string) => !knownGroupIds.has(groupId) || localOwnedIds.has(groupId);
@@ -194,13 +234,17 @@ function project(base: TogetherState, rows: Iterable<CloudGroup>, knownGroupIds:
     if (!members.has(member.id)) members.set(member.id, row.group.memberPresentations ? { id: member.id, name: '모임원' } : member);
   }
   const ownedById = new Map(base.groups.filter(group => localOwnedIds.has(group.id)).map(group => [group.id, group]));
-  const activitiesById = new Map(base.activities.filter(activity => retained(activity.groupId)).map(activity => [activity.id, activity]));
+  const activitiesById = new Map(base.activities.filter(activity => retained(activity.groupId) && !knownActivityIds.has(activity.id)).map(activity => [activity.id, activity]));
   for (const row of selected) for (const activity of row.activities) {
     const local = activitiesById.get(activity.id);
     if (local && local.groupId !== activity.groupId) continue;
     const placeholder: TogetherActivity = { ...activity, leadId: row.group.ownerId, meetingPoint: '', editorIds: [], participants: {}, arrivedIds: [], revision: 1 };
     activitiesById.set(activity.id, local ? { ...local, ...activity } : placeholder);
   }
+  const memberGroups = new Set(selected.filter(row => row.group.memberIds.includes(actorId)).map(row => row.group.id));
+  const activities = workspace.activities.filter(activity => memberGroups.has(activity.groupId));
+  const sharedRooms = new Set(activities.map(activity => roomIdForActivity(activity.id)));
+  activities.forEach(activity => activitiesById.set(activity.id, activity));
   return { ...base,
     groups: [...base.groups.filter(group => !knownGroupIds.has(group.id)),
       ...selected.map(({ group }) => {
@@ -211,11 +255,13 @@ function project(base: TogetherState, rows: Iterable<CloudGroup>, knownGroupIds:
     members: [...members.values()],
     activities: [...activitiesById.values()],
     applications: [...base.applications.filter(item => !knownGroupIds.has(item.groupId)), ...selected.flatMap(row => row.applications)],
-    messages: [...base.messages.filter(item => !item.roomId.startsWith('group:') || !knownGroupIds.has(item.roomId.slice(6))), ...selected.flatMap(row => row.messages)],
+    messages: [...base.messages.filter(item => !(item.roomId.startsWith('group:') && knownGroupIds.has(item.roomId.slice(6)))
+      && !(item.roomId.startsWith('activity:') && knownActivityIds.has(item.roomId.slice(9)))), ...selected.flatMap(row => row.messages),
+      ...workspace.messages.filter(message => sharedRooms.has(message.roomId))],
     notices: base.notices.filter(item => retained(item.groupId)),
     tasks: base.tasks.filter(item => retained(item.groupId)),
     polls: base.polls.filter(item => retained(item.groupId)),
-    posts: base.posts.filter(item => retained(item.groupId)),
+    posts: [...base.posts.filter(item => retained(item.groupId)), ...workspace.posts.filter(post => memberGroups.has(post.groupId))],
     media: base.media.filter(item => retained(item.groupId)),
     invites: base.invites.filter(item => !item.groupId || retained(item.groupId)),
     sharedJournals: base.sharedJournals.filter(item => retained(item.groupId)),
@@ -234,24 +280,27 @@ function keepLocalRows<T>(local: readonly T[], before: readonly T[], edited: rea
   return [...edited.filter(item => !protect(item)), ...local.filter(protect)];
 }
 
-export function createMoiminCloudRepository(base: TogetherRepository, actorId: string, transport = rpc): MoiminCloudRepository {
+export function createMoiminCloudRepository(base: TogetherRepository, actorId: string, transport = rpc, workspaceEnabled = import.meta.env?.VITE_MOIMIN_CLOUD_WORKSPACE === '1'): MoiminCloudRepository {
   let rows = new Map<string, CloudGroup>();
+  let workspace = emptyWorkspace;
   const knownGroupIds = new Set<string>();
+  const knownActivityIds = new Set<string>();
   const listeners = new Set<() => void>();
   let snapshot = base.getSnapshot();
   let baseSnapshot = snapshot;
   let error: string | null = null;
   let active: AbortController | null = null;
   let roomScope: string | undefined;
+  let appointmentScope: string | undefined;
   let unsubscribeBase: (() => void) | null = null;
   let fingerprint = '';
 
   const notify = () => listeners.forEach(listener => listener());
   const publish = (force = false) => {
     const latest = base.getSnapshot();
-    const nextFingerprint = JSON.stringify([...rows.values()]);
+    const nextFingerprint = JSON.stringify([[...rows.values()], workspace]);
     if (!force && latest === baseSnapshot && nextFingerprint === fingerprint) return;
-    const next = project(latest, rows.values(), knownGroupIds, actorId);
+    const next = project(latest, rows.values(), knownGroupIds, actorId, workspace, knownActivityIds);
     if (!isTogetherState(next)) return fail();
     snapshot = frozen(next);
     baseSnapshot = latest;
@@ -260,6 +309,7 @@ export function createMoiminCloudRepository(base: TogetherRepository, actorId: s
   };
 
   const revokePrivate = (groupId?: string) => {
+    workspace = emptyWorkspace;
     const result = new Map<string, CloudGroup>();
     for (const row of rows.values()) {
       if (groupId && row.group.id !== groupId) { result.set(row.group.id, row); continue; }
@@ -269,26 +319,35 @@ export function createMoiminCloudRepository(base: TogetherRepository, actorId: s
     rows = result;
   };
 
-  const refresh = async (groupId?: string): Promise<boolean> => {
-    if (groupId !== undefined && !id(groupId)) return false;
+  const refresh = async (groupId?: string, activityId?: string): Promise<boolean> => {
+    if (groupId !== undefined && !id(groupId) || activityId !== undefined && !id(activityId)) return false;
     active?.abort();
-    if (roomScope !== groupId) {
+    if (roomScope !== groupId || appointmentScope !== activityId) {
       roomScope = groupId;
-      rows = new Map([...rows].map(([key, row]) => [key, key === roomScope ? row : { ...row, messages: [] }]));
+      appointmentScope = activityId;
+      workspace = { ...workspace, messages: [] };
+      rows = new Map([...rows].map(([key, row]) => [key, key === roomScope && !activityId ? row : { ...row, messages: [] }]));
       publish();
     }
     const request = new AbortController();
     active = request;
     try {
-      const result = readFeed(await transport(actorId, 'moimin_group_feed', { p_group_id: groupId ?? null }, request.signal), actorId, groupId);
+      const nextWorkspace = actorId && workspaceEnabled
+        ? await transport(actorId, 'moimin_workspace_feed', { p_group_id: groupId ?? null, p_activity_id: activityId ?? null }, request.signal).then(raw => readWorkspace(raw, activityId))
+        : emptyWorkspace;
+      const targetGroup = groupId || nextWorkspace.activities.find(item => item.id === activityId)?.groupId;
+      const result = readFeed(await transport(actorId, 'moimin_group_feed', { p_group_id: targetGroup ?? null }, request.signal), actorId, targetGroup);
       request.signal.throwIfAborted();
-      const next = groupId ? new Map([...rows].map(([key, row]) => [key, { ...row, messages: [] }])) : new Map<string, CloudGroup>();
-      if (groupId) next.delete(groupId);
+      const next = targetGroup ? new Map([...rows].map(([key, row]) => [key, { ...row, messages: [] }])) : new Map<string, CloudGroup>();
+      if (targetGroup) next.delete(targetGroup);
       result.forEach(row => next.set(row.group.id, row));
       const checkedIds = new Set([...knownGroupIds, ...result.map(row => row.group.id)]);
-      if (!isTogetherState(project(base.getSnapshot(), next.values(), checkedIds, actorId))) return fail();
+      const checkedActivities = new Set([...knownActivityIds, ...nextWorkspace.activities.map(item => item.id)]);
+      if (!isTogetherState(project(base.getSnapshot(), next.values(), checkedIds, actorId, nextWorkspace, checkedActivities))) return fail();
       result.forEach(row => knownGroupIds.add(row.group.id));
+      nextWorkspace.activities.forEach(activity => knownActivityIds.add(activity.id));
       rows = next;
+      workspace = nextWorkspace;
       const hadError = error !== null;
       error = null;
       publish(hadError);
@@ -309,6 +368,15 @@ export function createMoiminCloudRepository(base: TogetherRepository, actorId: s
     getSnapshot: () => snapshot,
     getError: () => error || base.getError(),
     revision: groupId => rows.get(groupId)?.revision ?? 0,
+    workspaceEnabled,
+    isSharedActivity: activityId => knownActivityIds.has(activityId),
+    isSharedPost: postId => workspace.posts.some(post => post.id === postId),
+    photoCount: postId => workspace.posts.find(post => post.id === postId)?.photoCount ?? 0,
+    async loadPhotos(groupId, postId, signal) {
+      const photos = await transport(actorId, 'moimin_board_photos', { p_group_id: groupId, p_post_id: postId }, signal);
+      if (!isTogetherPhotoAttachments(photos)) return fail();
+      return photos;
+    },
     refresh,
     subscribe(listener) {
       listeners.add(listener);
@@ -329,12 +397,13 @@ export function createMoiminCloudRepository(base: TogetherRepository, actorId: s
       const local = base.getSnapshot();
       const edited = structuredClone(before);
       const projectedMembers = new Set(before.members.filter(member => !local.members.some(item => item.id === member.id)).map(member => member.id));
-      const publicActivityIds = new Set([...rows.values()].flatMap(row => row.activities.map(item => item.id)));
+      const publicActivityIds = new Set([...knownActivityIds, ...[...rows.values()].flatMap(row => row.activities.map(item => item.id))]);
       const localOwnedIds = ownedServerGroupIds(local, rows.values(), actorId);
       const protectedGroup = (groupId: string) => knownGroupIds.has(groupId);
       const protectedLocalContent = (item: { groupId?: string }) => Boolean(item.groupId && protectedGroup(item.groupId) && !localOwnedIds.has(item.groupId));
       const protectedActivity = (activity: TogetherActivity) => publicActivityIds.has(activity.id) || protectedLocalContent(activity);
       const protectedRooms = new Set([...Array.from(knownGroupIds, roomIdForGroup), ...Array.from(publicActivityIds, roomIdForActivity)]);
+      const protectedPostIds = new Set(workspace.posts.map(post => post.id));
       const protectedMessage = (message: TogetherMessage) => protectedRooms.has(message.roomId);
       const result = base.update(draft => {
         recipe(edited);
@@ -347,7 +416,8 @@ export function createMoiminCloudRepository(base: TogetherRepository, actorId: s
         const messages = keepLocalRows(draft.messages, before.messages, edited.messages, protectedMessage);
         const preserved = Object.fromEntries(localCollections.flatMap(field => {
           if (draft[field] === undefined && edited[field] === undefined) return [];
-          return [[field, keepLocalRows<{ groupId?: string }>(draft[field] || [], before[field] || [], edited[field] || [], protectedLocalContent)]];
+          return [[field, keepLocalRows<{ groupId?: string; id?: string }>(draft[field] || [], before[field] || [], edited[field] || [],
+            item => protectedLocalContent(item) || field === 'posts' && Boolean(item.id && protectedPostIds.has(item.id)))]];
         }));
         Object.assign(draft, edited, preserved, { groups, members, activities, applications, messages });
       });
@@ -363,10 +433,23 @@ export function createMoiminCloudRepository(base: TogetherRepository, actorId: s
       } catch (cause) {
         const reason = cause instanceof MoiminCloudError ? cause : new MoiminCloudError('NETWORK');
         if (reason.code === 'ACCOUNT_CHANGED') { active?.abort(); revokePrivate(); publish(true); }
-        if (['42501', 'P0002', '40001'].includes(reason.code)) await refresh(groupId);
+        if (['42501', 'P0002', '40001'].includes(reason.code)) await refresh(groupId, appointmentScope);
         throw reason;
       }
-      await refresh(groupId);
+      await refresh(groupId, appointmentScope);
+    },
+    async workspace(groupId, action, data = {}) {
+      if (!actorId || !workspaceEnabled) throw sessionMismatch();
+      if (!id(groupId)) throw new MoiminCloudError('INVALID_GROUP', '모임을 다시 선택해 주세요.');
+      try {
+        await transport(actorId, 'moimin_workspace_command', { p_group_id: groupId, p_action: action, p_data: data });
+      } catch (cause) {
+        const reason = cause instanceof MoiminCloudError ? cause : new MoiminCloudError('NETWORK');
+        if (reason.code === 'ACCOUNT_CHANGED') { active?.abort(); revokePrivate(); publish(true); }
+        if (['42501', 'P0002', '40001'].includes(reason.code)) await refresh(groupId, appointmentScope);
+        throw reason;
+      }
+      await refresh(groupId, appointmentScope);
     },
   };
 }

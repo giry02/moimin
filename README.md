@@ -54,4 +54,14 @@ npm run preview
 
 Supabase 프로젝트에서 [`202612140001_moimin_groups.sql`](supabase/migrations/202612140001_moimin_groups.sql)을 적용한 다음 저장소의 GitHub Actions 변수 `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`(공개용 publishable 키), `VITE_MOIMIN_CLOUD_GROUPS=1`을 설정하고 Pages를 배포합니다. 앱에는 비공개 키가 필요하지 않습니다.
 
-일반 주소에서 확인된 이메일 계정으로 로그인한 뒤 모임을 만들고 **모임 알리기**에서 공개 모집을 게시합니다. 직접 가입이나 운영진 승인 방식을 선택할 수 있고, 가입한 계정은 내 모임과 모임 전체 대화에 접근할 수 있습니다. 약속별 대화·게시판과 개인 저장 기능은 브라우저에 기록됩니다. 운영 초기 계정은 Supabase Authentication에서 발급하며, 외부 사용자 셀프 가입과 소셜 로그인은 별도 연결이 필요합니다.
+일반 주소에서 확인된 계정으로 로그인한 뒤 모임을 만들고 **공개 모집·홍보**에서 게시합니다. 가입한 계정은 내 모임과 모임 전체 대화에 접근할 수 있습니다. `202612140002_moimin_rooms_board.sql`을 적용하고 `VITE_MOIMIN_CLOUD_WORKSPACE=1`을 설정하면 공개 모집을 올린 모임의 새 약속, 약속 채팅, 게시글·사진·댓글·답글이 계정 간에 공유됩니다. 기존 기기 전용 기록과 개인 보관함은 브라우저에 남습니다.
+
+탭을 닫은 뒤에도 알림을 받으려면 `202612140003_moimin_push.sql`과 `moimin-web-push` Edge Function을 배포합니다. Edge Function에는 `MOIMIN_WEB_PUSH_VAPID_JWK`, `MOIMIN_WEB_PUSH_DISPATCH_SECRET`을 등록하고 Vault의 `moimin_push_dispatch_secret`에 같은 서명 비밀을 넣습니다. Vault의 `moimin_push_project_url`에는 이 프로젝트의 HTTPS API 주소를 넣습니다. 공개 키만 GitHub Actions의 `VITE_MOIMIN_PUSH_PUBLIC_KEY`에 저장합니다. 사용자는 **대화함 → 알림 → 브라우저 알림 켜기**에서 허용할 수 있습니다. 알림에는 대화 본문과 작성자 이름을 보내지 않습니다.
+
+### 이메일 가입과 소셜 로그인 구성
+
+1. 기존 모임 스키마 이후 [`202612140004_moimin_account_enrollment.sql`](supabase/migrations/202612140004_moimin_account_enrollment.sql)을 적용합니다. 적용 전에 확인된 초기 계정은 그대로 로그인합니다. 이후 새 계정은 서버에 가입 동의를 저장한 뒤 모임을 이용합니다.
+2. Supabase Authentication의 Site URL을 `https://giry02.github.io/moimin/`으로 설정하고 `https://giry02.github.io/moimin/?auth_callback=1`을 허용 목록에 추가합니다. 소셜 제공자 콘솔의 콜백은 `https://<project-ref>.supabase.co/auth/v1/callback`입니다.
+3. 이메일로 가입을 열려면 Confirm email을 사용하고 운영용 SMTP를 연결합니다. Confirm Signup 템플릿에서 `{{ .Token }}`으로 가입 인증번호를 보냅니다. Supabase 내장 SMTP는 프로젝트 팀 주소로만 발송합니다. [SMTP 설정](https://supabase.com/docs/guides/auth/auth-smtp) · [이메일 템플릿](https://supabase.com/docs/guides/auth/auth-email-templates)
+4. 카카오·Google·Apple은 Supabase에 각 제공자의 웹 OAuth 설정을 등록합니다. 네이버는 Custom OAuth Providers에서 `custom:naver`로 등록하고, 유형 OIDC, Issuer `https://nid.naver.com`, scope `openid`, 이메일 선택 제공으로 설정합니다. [Supabase 소셜 인증](https://supabase.com/docs/guides/auth/social-sign-in) · [사용자 지정 OIDC](https://supabase.com/docs/guides/auth/custom-oauth-providers) · [네이버 OIDC 설정](https://nid.naver.com/.well-known/openid-configuration)
+5. `public.moimin_account_configuration`의 `policy`에 운영자 정보, 최소 가입 연령과 실제 정책 문서 다섯 개를 포함한 `PUBLISHED` 번들을 저장합니다. 형식은 `web/src/accountPolicies.ts`의 `PolicyBundle`을 따릅니다. `methods`는 연결과 검증을 마친 `EMAIL`, `KAKAO`, `NAVER`, `GOOGLE`, `APPLE`만 추가합니다. GitHub Actions 변수 `VITE_MOIMIN_AUTH_ENROLLMENT=1`을 설정하고 배포합니다.

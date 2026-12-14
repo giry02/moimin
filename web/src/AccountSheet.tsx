@@ -5,7 +5,7 @@ import { Button, Field } from './ui';
 import { PasswordField } from './PasswordField';
 import { PolicyLink } from './PolicyDocumentView';
 import { draftPolicies, emptySignupChoices, requiredSignupAccepted, type PolicyBundle, type PolicyId, type SignupChoices } from './accountPolicies';
-import { validEmail, validSignupPassword, type AccountIntent, type LoginProvider, type SocialAccountAdapter, type SocialAccountUser, type SocialSession } from './socialAccountService';
+import { isLoginProvider, validEmail, validSignupPassword, type AccountIntent, type AccountProvider, type LoginProvider, type SocialAccountAdapter, type SocialAccountUser, type SocialSession } from './socialAccountService';
 import { defaultAccountAdapter as defaultAdapter } from './defaultAccountAdapter';
 import { ACCOUNT_METHODS, accountProviderName as providerName } from './accountMethods';
 import { initialEmailLoginCredentials } from './accountEntry';
@@ -24,6 +24,7 @@ export function AccountSheet({ onClose, adapter: suppliedAdapter, initialView = 
   const reviewAccount = adapter.reviewAccount;
   const [session, setSession] = useState<SocialSession>(account?.session ?? { state: 'GUEST' });
   const [bundle, setBundle] = useState<PolicyBundle>(draftPolicies);
+  const [signupMethods, setSignupMethods] = useState<ReadonlySet<AccountProvider> | undefined>();
   const [view, setView] = useState<SheetView>(() => initialEntry === 'reset' ? 'reset' : initialEntry === 'email' && account?.session.state !== 'SIGNED_IN' ? 'email-login' : initialEntry === 'delete' && account?.session.state === 'SIGNED_IN' && !reviewAccount ? 'delete' : (initialView === 'manage' || initialEntry === 'logout' || initialEntry === 'delete') && account?.session.state !== 'SIGNED_IN' ? 'login' : initialView);
   const [intent, setIntent] = useState<AccountIntent>(initialView === 'signup' ? 'signup' : 'login');
   const [selected, setSelected] = useState<LoginProvider>('GOOGLE');
@@ -51,10 +52,14 @@ export function AccountSheet({ onClose, adapter: suppliedAdapter, initialView = 
     if (signal.aborted) return;
     updateSession(next);
     if (next.state === 'SIGNED_IN' && initialView !== 'manage' && !['logout', 'delete', 'reset'].includes(initialEntry ?? '')) { onSignedIn?.(next.user); onClose(); return; }
-    const policies = await adapter.policies(signal);
+    const [policies, methods] = await Promise.all([adapter.policies(signal), adapter.signupMethods?.(signal)]);
     if (signal.aborted) return;
     setBundle(policies);
-    if (next.state === 'PENDING_SIGNUP') { setSelected(next.provider); setIntent('signup'); setView('consent'); }
+    setSignupMethods(methods);
+    if (next.state === 'PENDING_SIGNUP') {
+      if (isLoginProvider(next.provider)) setSelected(next.provider);
+      setIntent('signup'); setView('consent');
+    }
   };
   useEffect(() => {
     const c = new AbortController(); pending.current = c; const v = ++version.current;
@@ -71,10 +76,14 @@ export function AccountSheet({ onClose, adapter: suppliedAdapter, initialView = 
       if (c.signal.aborted || v !== version.current) return;
       if (socialProvider) {
         if (e instanceof ServiceError && e.status === 401) updateSession({ state: 'GUEST' });
-        setSocialNotice(e instanceof ServiceError && e.status === 429 ? '요청이 많아요. 잠시 후 다시 시도해 주세요.' : providerName(socialProvider) + ' 인증을 시작하지 못했어요. 다시 시도하거나 다른 방식을 선택해 주세요.');
+        setSocialNotice(e instanceof ServiceError && e.message === 'signup-method-unavailable' ? '아직 사용할 수 없는 인증 방식이에요. 이메일이나 다른 방식을 선택해 주세요.'
+          : e instanceof ServiceError && e.status === 429 ? '요청이 많아요. 잠시 후 다시 시도해 주세요.' : providerName(socialProvider) + ' 인증을 시작하지 못했어요. 다시 시도하거나 다른 방식을 선택해 주세요.');
         return;
       }
-      if (e instanceof ServiceError && e.status === 401) {
+      if (e instanceof ServiceError && e.message === 'signup-consent-required') {
+        try { await load(c.signal); } catch { if (!c.signal.aborted) setError('가입 정보를 다시 확인해 주세요.'); }
+      } else if (e instanceof ServiceError && e.message === 'email-delivery-not-enabled') setError('이 이메일로 인증번호를 보낼 수 없어요. 다른 방법을 선택해 주세요.');
+      else if (e instanceof ServiceError && e.status === 401) {
         updateSession({ state: 'GUEST' });
         setError(member ? '로그인이 만료됐어요. 다시 로그인해 주세요. 작성하던 내용은 유지돼요.' : '이메일과 비밀번호를 다시 확인해 주세요.');
         if (member) setView('login');
@@ -102,7 +111,10 @@ export function AccountSheet({ onClose, adapter: suppliedAdapter, initialView = 
     void run(async signal => { const url = await adapter.beginSignIn(p, window.location.pathname + '#profile', signal, nextIntent); if (!signal.aborted) navigate(url); }, p);
   };
   const agree = (key: keyof SignupChoices, value: boolean) => { clearVerification(); setChoices(current => ({ ...current, [key]: value })); };
-  const signupReady = connected && bundle.status === 'PUBLISHED' && requiredSignupAccepted(choices) && (view === 'consent' ? session.state === 'PENDING_SIGNUP' && session.provider === selected : validEmail(email) && validSignupPassword(password) && password === confirmation && Boolean(name.trim()) && name.trim().length <= 40);
+  const consentProvider = session.state === 'PENDING_SIGNUP' ? session.provider : undefined;
+  const isSignupAvailable = (provider: AccountProvider) => connected && bundle.status === 'PUBLISHED' && (!signupMethods || signupMethods.has(provider));
+  const signupReady = requiredSignupAccepted(choices) && (view === 'consent' ? Boolean(consentProvider && isSignupAvailable(consentProvider))
+    : isSignupAvailable('EMAIL') && validEmail(email) && validSignupPassword(password) && password === confirmation && Boolean(name.trim()) && name.trim().length <= 40);
   const requestSignupCode = () => {
     if (!signupReady || verificationEmail) return;
     void run(async signal => { const result = await adapter.signUpEmail({ email, password, displayName: name }, bundle, choices, signal); if (!signal.aborted) { setEmail(result.email); setVerificationEmail(result.email); setCode(''); setNotice(result.email + '로 인증번호를 보냈어요. 아래에서 인증을 완료해 주세요.'); } });
@@ -160,7 +172,7 @@ export function AccountSheet({ onClose, adapter: suppliedAdapter, initialView = 
         <Button variant="ghost" size="compact" disabled={busy} onClick={close}>둘러보기 계속</Button>
       </>}
       {(view === 'signup-terms' || view === 'consent') && <>
-        {view === 'consent' && <div className="signup-provider-summary"><ShieldCheck size={20} aria-hidden="true" /><div><strong>{providerName(selected)}로 가입</strong><p>처음 가입할 때만 필수 약관을 확인해요.</p></div></div>}
+        {view === 'consent' && consentProvider && <div className="signup-provider-summary"><ShieldCheck size={20} aria-hidden="true" /><div><strong>{providerName(consentProvider)}로 가입</strong><p>처음 가입할 때만 필수 약관을 확인해요.</p></div></div>}
         {bundle.status === 'DRAFT' && <p className="account-notice">약관 검수 초안이에요. 운영자 정보와 정식 약관이 준비되면 가입할 수 있어요. 지금 체크는 실제 동의로 저장되지 않아요.</p>}
         <div className="account-email-form">
           <Button variant="secondary" disabled={busy} onClick={() => { clearVerification(); setChoices({ terms: true, collection: true, age: true, marketing: false }); }}>필수 항목만 동의</Button>
@@ -172,7 +184,7 @@ export function AccountSheet({ onClose, adapter: suppliedAdapter, initialView = 
           </div>
           <div className="signup-policy-notice"><p>보관·삭제와 외부 연결 범위도 확인해 주세요.</p><PolicyLink id="privacy" bundle={bundle} /></div>
           <section className="privacy-summary"><MapPin size={20} aria-hidden="true" /><div><h3>위치는 필요할 때 선택</h3><p>내 위치 주변 찾기를 사용할 때 별도로 동의해요. 위치·소식 수신에 동의하지 않아도 가입할 수 있어요.</p><PolicyLink id="location" bundle={bundle} label="위치 이용 안내" /></div></section>
-          <div className="account-submit">{view === 'signup-terms' ? <Button disabled={!requiredSignupAccepted(choices) || busy} onClick={() => { setView('signup-details'); setError(''); setNotice(''); }}>동의하고 다음</Button> : <Button disabled={!signupReady} loading={busy} onClick={() => void run(async signal => { const user = await adapter.completeSignup(bundle, choices, signal, selected); if (!signal.aborted) signedIn(user); })}>동의하고 가입하기</Button>}</div>
+          <div className="account-submit">{view === 'signup-terms' ? <Button disabled={!isSignupAvailable('EMAIL') || !requiredSignupAccepted(choices) || busy} onClick={() => { setView('signup-details'); setError(''); setNotice(''); }}>동의하고 다음</Button> : <Button disabled={!signupReady} loading={busy} onClick={() => void run(async signal => { const user = await adapter.completeSignup(bundle, choices, signal, consentProvider); if (!signal.aborted) signedIn(user); })}>동의하고 가입하기</Button>}</div>
         </div>
       </>}
       {view === 'signup-details' && <>

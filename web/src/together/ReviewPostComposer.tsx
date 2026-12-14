@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ImagePlus, MapPin, PenLine, Search, Sparkles, Star, Trash2, X } from 'lucide-react';
 import type { Place } from '../data';
+import type { MoiminCloudRepository } from './moiminCloudGroups';
 import { togetherId, type TogetherPhotoAttachment, type TogetherPost, type TogetherState } from './model';
 import { discoveryProfile, isDiscoverableGroup } from './discovery';
 import { createFactualReviewDraft, type GroupPostInput, type ReviewDraftFacts } from './groupContent';
@@ -35,16 +36,47 @@ export function PostPhotoGallery({ attachments }: { attachments?: TogetherPhotoA
   return photos.length ? <div className="tg-post-photos">{photos.map(photo => <PostPhoto key={photo.id} photo={photo}/>)}</div> : null;
 }
 
+export function SharedBoardPhotos({ repository, groupId, postId, count }: { repository: MoiminCloudRepository; groupId: string; postId: string; count: number }) {
+  const node = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [photos, setPhotos] = useState<TogetherPhotoAttachment[]>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!count || !node.current) return;
+    if (!('IntersectionObserver' in window)) { setVisible(true); return; }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) { setVisible(true); observer.disconnect(); }
+    }, { rootMargin: '160px' });
+    observer.observe(node.current);
+    return () => observer.disconnect();
+  }, [count]);
+  useEffect(() => {
+    if (!visible || !count) return;
+    const request = new AbortController();
+    void repository.loadPhotos(groupId, postId, request.signal).then(result => {
+      if (!request.signal.aborted) { setPhotos(result); setFailed(result.length !== count); }
+    }).catch(() => { if (!request.signal.aborted) setFailed(true); });
+    return () => request.abort();
+  }, [repository, groupId, postId, count, visible, attempt]);
+  if (!count) return null;
+  return <div ref={node}>{failed ? <button type="button" className="tg-text-button" onClick={() => { setFailed(false); setAttempt(value => value + 1); }}>사진 다시 불러오기</button>
+    : photos ? <PostPhotoGallery attachments={photos}/> : <small>사진 {count}장</small>}</div>;
+}
+
 export interface ReviewPostComposerProps {
   state: TogetherState; viewerId: string; groupId: string; activityId?: string; initialCategory?: TogetherPost['category'];
-  initialTitle?: string; initialBody?: string; onSubmit: (input: GroupPostInput, experiences?: ReviewPlaceExperienceDraft[]) => boolean;
+  initialTitle?: string; initialBody?: string; onSubmit: (input: GroupPostInput, experiences?: ReviewPlaceExperienceDraft[]) => boolean | Promise<boolean>;
+  allowPublicExcerpt?: boolean; deviceOnly?: boolean;
   places?: Place[];
   onGenerateDraft?: (facts: ReviewDraftFacts, signal: AbortSignal) => Promise<{ title: string; body: string }>;
   onCancel?: () => void;
 }
-export default function ReviewPostComposer({ state, viewerId, groupId, activityId, initialCategory = 'FREE', initialTitle = '', initialBody = '', onSubmit, places, onGenerateDraft, onCancel }: ReviewPostComposerProps) {
+export default function ReviewPostComposer({ state, viewerId, groupId, activityId, initialCategory = 'FREE', initialTitle = '', initialBody = '', onSubmit, allowPublicExcerpt = true, deviceOnly = false, places, onGenerateDraft, onCancel }: ReviewPostComposerProps) {
   const [category, setCategory] = useState(initialCategory), [title, setTitle] = useState(initialTitle), [body, setBody] = useState(initialBody);
   const [photos, setPhotos] = useState<TogetherPhotoAttachment[]>([]), [error, setError] = useState(''), [publicReview, setPublicReview] = useState(false), [excerpt, setExcerpt] = useState('');
+  const [posting, setPosting] = useState(false);
+  const postingRef = useRef(false);
   const [suggestion, setSuggestion] = useState<{ title: string; body: string; origin: string; capture: ReviewDraftCapture } | null>(null), [generating, setGenerating] = useState(false);
   const experienceOwner = JSON.stringify([viewerId, groupId, activityId || null]);
   const [experienceSelection, setExperienceSelection] = useState<{ owner: string; drafts: ReviewPlaceExperienceDraft[] }>(() => ({ owner: experienceOwner, drafts: [] }));
@@ -109,15 +141,20 @@ export default function ReviewPostComposer({ state, viewerId, groupId, activityI
     } catch (reason) { if (!request.signal.aborted && live.current && token === generation.current) setError(reason instanceof Error ? reason.message : '초안을 만들지 못했어요. 직접 작성할 수 있어요.'); }
     finally { if (live.current && token === generation.current) { pendingCapture.current = null; controller.current = null; setGenerating(false); } }
   };
-  return <form className="tg-form tg-review-composer" onSubmit={event => { event.preventDefault(); setError('');
+  return <form className="tg-form tg-review-composer" onSubmit={async event => { event.preventDefault(); if (postingRef.current) return; setError('');
     if (!isTogetherPhotoAttachments(photos)) return setError('사진은 4장까지, 저장 용량 합계 2MB 이내로 올려 주세요.');
-    if (publicReview && category === 'REVIEW' && !excerpt.trim()) return setError('모임 소개에 공개할 짧은 후기를 적어 주세요.');
-    const input = { title, body, category, attachments: photos, ...(publicReview && category === 'REVIEW' && isDiscoverableGroup(group) ? { publicExcerpt: excerpt } : {}) };
+    if (allowPublicExcerpt && publicReview && category === 'REVIEW' && !excerpt.trim()) return setError('모임 소개에 공개할 짧은 후기를 적어 주세요.');
+    const input = { title, body, category, attachments: photos, ...(allowPublicExcerpt && publicReview && category === 'REVIEW' && isDiscoverableGroup(group) ? { publicExcerpt: excerpt } : {}) };
     const selected = category === 'REVIEW' ? experiences : [];
-    try { validateReviewPlaceExperiences(state, viewerId, groupId, input, selected, places || [], activityId); onSubmit(input, selected); }
+    try {
+      validateReviewPlaceExperiences(state, viewerId, groupId, input, selected, places || [], activityId);
+      postingRef.current = true; setPosting(true);
+      await onSubmit(input, selected);
+    }
     catch (reason) { setError(reason instanceof Error ? reason.message : '장소 경험과 작성 공간을 다시 확인해 주세요. 입력은 유지돼요.'); }
+    finally { postingRef.current = false; if (live.current) setPosting(false); }
   }}>
-    <div className="tg-content-scope"><strong>{scopeName}</strong><small>{activity ? '이 약속의 모임원에게 공유해요' : '모임 전체에 공유해요'}</small></div>
+    <div className="tg-content-scope"><strong>{scopeName}</strong><small>{deviceOnly ? '이 기기의 게시판에 저장해요' : activity ? '이 약속의 모임원에게 공유해요' : '모임 전체에 공유해요'}</small></div>
     <label>글 종류<select value={category} onChange={event => { cancelGeneration(); setCategory(event.target.value as TogetherPost['category']); setSuggestion(null); }}><option value="FREE">일상·자유글</option><option value="QUESTION">질문</option><option value="REVIEW">모임·약속 후기</option>{canNotice && <option value="NOTICE">공지</option>}</select></label>
     {category === 'REVIEW' && <section className="tg-review-assist"><div><PenLine size={19}/><strong>후기, 편하게 시작해요</strong></div><p>약속 정보를 불러오거나 직접 작성할 수 있어요. 초안을 적용한 뒤 내용을 고칠 수 있어요.</p><div className="tg-row"><button type="button" onClick={fillFromFacts}>약속 정보로 작성 틀 만들기</button><button type="button" disabled={!onGenerateDraft || generating} onClick={generate}><Sparkles size={16}/>{generating ? '초안 만드는 중…' : 'AI 후기 초안'}</button></div>{!onGenerateDraft && <small>AI 서버 연결 후 사용할 수 있어요.</small>}</section>}
     {visibleSuggestion && <section className="tg-review-suggestion"><div className="tg-between"><strong>{visibleSuggestion.origin}</strong><button type="button" aria-label="초안 닫기" onClick={() => setSuggestion(null)}><X size={17}/></button></div><h3>{visibleSuggestion.title}</h3><p>{visibleSuggestion.body}</p><small>참석 여부·느낀 점·사진은 직접 확인해서 더해 주세요.</small><button type="button" onClick={() => {
@@ -159,8 +196,8 @@ export default function ReviewPostComposer({ state, viewerId, groupId, activityI
         <small>장소 경험은 최대 {MAX_REVIEW_PLACE_EXPERIENCES}곳이에요. 선택하지 않으면 기존 후기만 등록해요.</small>
       </div>
     </details>}
-    {category === 'REVIEW' && isDiscoverableGroup(group) && <section className="tg-review-public"><label className="tg-check"><input type="checkbox" checked={publicReview} onChange={event => setPublicReview(event.target.checked)}/><span>모임 소개에 짧은 후기를 공개하기</span></label><small>제목과 아래에 적은 요약만 가입 전에도 보여요. 본문·사진·내 프로필은 공개하지 않아요.</small>{publicReview && <label>공개할 짧은 후기<textarea required maxLength={240} rows={3} value={excerpt} onChange={event => setExcerpt(event.target.value)} placeholder="누구나 볼 수 있는 소개용 후기를 직접 적어 주세요."/><small>{excerpt.length}/240자 · {discoveryProfile(group).recruitment === 'OPEN' ? '공개 모집 중인 모임 소개' : '공개된 모임 소개'}에 표시</small></label>}</section>}
+    {category === 'REVIEW' && allowPublicExcerpt && isDiscoverableGroup(group) && <section className="tg-review-public"><label className="tg-check"><input type="checkbox" checked={publicReview} onChange={event => setPublicReview(event.target.checked)}/><span>모임 소개에 짧은 후기를 공개하기</span></label><small>제목과 아래에 적은 요약만 가입 전에도 보여요. 본문·사진·내 프로필은 공개하지 않아요.</small>{publicReview && <label>공개할 짧은 후기<textarea required maxLength={240} rows={3} value={excerpt} onChange={event => setExcerpt(event.target.value)} placeholder="누구나 볼 수 있는 소개용 후기를 직접 적어 주세요."/><small>{excerpt.length}/240자 · {discoveryProfile(group).recruitment === 'OPEN' ? '공개 모집 중인 모임 소개' : '공개된 모임 소개'}에 표시</small></label>}</section>}
     {error && <p className="tg-error" role="alert">{error}</p>}
-    <div className="tg-row">{onCancel && <button type="button" onClick={onCancel}>취소</button>}<button className="tg-primary" type="submit">{category === 'REVIEW' ? '후기 등록' : '게시글 등록'}</button></div>
+    <div className="tg-row">{onCancel && <button type="button" onClick={onCancel}>취소</button>}<button className="tg-primary" type="submit" disabled={posting}>{category === 'REVIEW' ? '후기 등록' : '게시글 등록'}</button></div>
   </form>;
 }

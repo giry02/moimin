@@ -7,17 +7,18 @@ export type AccountProvider = 'EMAIL' | LoginProvider;
 export type AccountIntent = 'login' | 'signup';
 export interface SocialAccountUser { id: string; displayName: string; email: string | null; provider: AccountProvider }
 export interface EmailSignup { email: string; password: string; displayName: string }
-export type SocialSession = { state: 'GUEST' } | { state: 'PENDING_SIGNUP'; provider: LoginProvider } | { state: 'SIGNED_IN'; user: SocialAccountUser };
+export type SocialSession = { state: 'GUEST' } | { state: 'PENDING_SIGNUP'; provider: AccountProvider } | { state: 'SIGNED_IN'; user: SocialAccountUser };
 export interface SocialAccountAdapter {
   configured: boolean;
   /** Explicit local QA identity only; real API adapters never supply credentials. */
   reviewAccount?: { email: string; password: string };
   /** Signals a change only; consumers re-verify the server session before use. */
   subscribeSession?(listener: () => void): () => void;
+  signupMethods?(signal: AbortSignal): Promise<ReadonlySet<AccountProvider>>;
   session(signal: AbortSignal): Promise<SocialSession>;
   policies(signal: AbortSignal): Promise<PolicyBundle>;
   beginSignIn(provider: LoginProvider, returnTo: string, signal: AbortSignal, intent?: AccountIntent): Promise<string>;
-  completeSignup(bundle: PolicyBundle, choices: SignupChoices, signal: AbortSignal, expectedProvider?: LoginProvider): Promise<SocialAccountUser>;
+  completeSignup(bundle: PolicyBundle, choices: SignupChoices, signal: AbortSignal, expectedProvider?: AccountProvider): Promise<SocialAccountUser>;
   signInEmail(email: string, password: string, signal: AbortSignal): Promise<SocialAccountUser>;
   signUpEmail(input: EmailSignup, bundle: PolicyBundle, choices: SignupChoices, signal: AbortSignal): Promise<{ state: 'VERIFICATION_REQUIRED'; email: string }>;
   verifyEmail(email: string, code: string, signal: AbortSignal): Promise<SocialAccountUser>;

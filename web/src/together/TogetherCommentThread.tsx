@@ -10,7 +10,7 @@ type Props = {
   authorName: (id: string) => string;
   maxLength: number;
   label: string;
-  onSubmit: (body: string, parentId?: string) => boolean;
+  onSubmit: (body: string, parentId?: string) => boolean | Promise<boolean>;
   onReport?: (comment: TogetherComment) => void;
   viewerId?: string;
   postId?: string;
@@ -24,6 +24,8 @@ const dateFormat = new Intl.DateTimeFormat('ko-KR', {
 export default function TogetherCommentThread({ comments, canWrite, authorName, maxLength, label, onSubmit, onReport, viewerId, postId, highlightedId }: Props) {
   const [draft, setDraft] = useState('');
   const [reply, setReply] = useState<{ parentId: string; body: string } | null>(null);
+  const [posting, setPosting] = useState(false);
+  const postingRef = useRef(false);
   const replyFormId = useId();
   const replyField = useRef<HTMLTextAreaElement>(null);
   const parentId = reply?.parentId;
@@ -32,14 +34,16 @@ export default function TogetherCommentThread({ comments, canWrite, authorName, 
   }, [canWrite, parentId]);
   const threads = getTogetherCommentGroups(comments);
 
-  function submitRoot(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>, value: string, replyTo?: string) {
     event.preventDefault();
-    if (canWrite && draft.trim() && onSubmit(draft)) setDraft('');
-  }
-
-  function submitReply(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (canWrite && reply?.body.trim() && onSubmit(reply.body, reply.parentId)) setReply(null);
+    if (!canWrite || !value.trim() || postingRef.current) return;
+    postingRef.current = true;
+    setPosting(true);
+    try {
+      if (!await onSubmit(value, replyTo)) return;
+      if (replyTo) setReply(current => current?.parentId === replyTo && current.body === value ? null : current);
+      else setDraft(current => current === value ? '' : current);
+    } finally { postingRef.current = false; setPosting(false); }
   }
 
   function renderComment(comment: TogetherComment, isReply = false) {
@@ -72,7 +76,7 @@ export default function TogetherCommentThread({ comments, canWrite, authorName, 
       {replies.length > 0 && <ul className="tg-comment-threads__replies" aria-label={`${authorName(root.authorId)} 댓글의 답글`}>
         {replies.map(comment => <li key={comment.id}>{renderComment(comment, true)}</li>)}
       </ul>}
-      {canWrite && reply?.parentId === root.id && <form id={replyFormId} className="tg-comment-threads__reply-form" onSubmit={submitReply}>
+      {canWrite && reply?.parentId === root.id && <form id={replyFormId} className="tg-comment-threads__reply-form" onSubmit={event => void submit(event, reply.body, reply.parentId)}>
         <div className="tg-comment-threads__reply-target">
           <span>{authorName(root.authorId)}님에게 답글</span>
           <button type="button" onClick={() => setReply(null)}>취소</button>
@@ -80,14 +84,14 @@ export default function TogetherCommentThread({ comments, canWrite, authorName, 
         <div className="tg-comment-threads__composer">
           <textarea ref={replyField} aria-label="답글 작성" rows={2} maxLength={maxLength} placeholder="답글을 남겨보세요"
             value={reply.body} onChange={event => setReply({ parentId: root.id, body: event.target.value })}/>
-          <button className="tg-primary" type="submit" aria-label="답글 등록" disabled={!reply.body.trim()}>등록</button>
+          <button className="tg-primary" type="submit" aria-label="답글 등록" disabled={posting || !reply.body.trim()}>등록</button>
         </div>
       </form>}
     </li>)}</ul> : <p className="tg-muted">아직 댓글이 없어요.</p>}
-    {canWrite && <form className="tg-comment-threads__composer" onSubmit={submitRoot}>
+    {canWrite && <form className="tg-comment-threads__composer" onSubmit={event => void submit(event, draft)}>
       <textarea aria-label={label} rows={2} maxLength={maxLength} placeholder="댓글을 남겨보세요"
         value={draft} onChange={event => setDraft(event.target.value)}/>
-      <button className="tg-primary" type="submit" aria-label="댓글 등록" disabled={!draft.trim()}>등록</button>
+      <button className="tg-primary" type="submit" aria-label="댓글 등록" disabled={posting || !draft.trim()}>등록</button>
     </form>}
   </div>;
 }

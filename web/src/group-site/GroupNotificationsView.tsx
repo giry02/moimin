@@ -22,7 +22,7 @@ interface Props {
   onReadAll: () => void;
   onShowChats: () => void;
   onLogin: () => void;
-  browserControls?: { enabled: boolean; busy: boolean; description: string; action?: () => void };
+  browserControls?: { enabled: boolean; busy: boolean; description: string; action?: () => void; upgrade?: () => void };
 }
 
 export default function GroupNotificationsView({ items, readIds, signedIn, onOpen, onReadAll, onShowChats, onLogin, browserControls }: Props) {
@@ -36,7 +36,13 @@ export default function GroupNotificationsView({ items, readIds, signedIn, onOpe
     <ConversationInboxSections alertsOpen unread={unread} onChange={showAlerts => { if (!showAlerts) onShowChats(); }}/>
     <div className="conversation-inbox__body group-notifications__body">
       {!signedIn ? <section className="conversation-inbox__empty"><Bell size={27}/><h2>나를 태그한 대화와 공지</h2><p>로그인하면 내 모임과 약속의 알림을 볼 수 있어요.</p><button type="button" onClick={onLogin}>로그인</button></section> : <>
-        {settingsOpen && browserControls && <section className="group-notifications__settings" aria-label="브라우저 알림 설정"><p>{browserControls.description}</p>{browserControls.action && <button type="button" disabled={browserControls.busy} onClick={browserControls.action}>{browserControls.busy ? '설정 확인 중…' : browserControls.enabled ? '브라우저 알림 끄기' : '브라우저 알림 켜기'}</button>}</section>}
+        {settingsOpen && browserControls && <section className="group-notifications__settings" aria-label="브라우저 알림 설정">
+          <p>{browserControls.description}</p>
+          <div className="group-notifications__settings-actions">
+            {browserControls.upgrade && <button type="button" disabled={browserControls.busy} onClick={browserControls.upgrade}>앱을 닫아도 알림 받기</button>}
+            {browserControls.action && <button type="button" disabled={browserControls.busy} onClick={browserControls.action}>{browserControls.busy ? '설정 확인 중…' : browserControls.enabled ? '브라우저 알림 끄기' : '브라우저 알림 켜기'}</button>}
+          </div>
+        </section>}
         <div className="group-notifications__toolbar">
           <div className="conversation-inbox__filters" role="group" aria-label="알림 종류">{([['ALL', '전체'], ['MENTION', '@ 멘션'], ['UNREAD', '안 읽음']] as const).map(([id, label]) => <button type="button" key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>)}</div>
           {unread > 0 && <button type="button" className="group-notifications__read" onClick={onReadAll}>모두 읽음</button>}

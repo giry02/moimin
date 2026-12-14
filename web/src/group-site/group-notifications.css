@@ -24,3 +24,4 @@
 .group-notifications__settings { margin-top:12px; padding:12px; border:1px solid var(--line); border-radius:10px; }
 .group-notifications__settings p { margin:0 0 8px; color:var(--muted); }
 .group-notifications__settings button { min-height:44px; border:1px solid var(--line); border-radius:10px; padding:0 12px; background:var(--surface,#fff); color:var(--ink); }
+.group-notifications__settings-actions { display:flex; flex-wrap:wrap; gap:8px; }

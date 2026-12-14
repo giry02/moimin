@@ -1,12 +1,21 @@
 import type { SupabaseClient, User } from '@supabase/supabase-js';
-import { draftPolicies } from './accountPolicies.ts';
-import { ServiceError } from './serviceRequest.ts';
-import { validEmail, validateSocialUser, type AccountProvider, type SocialAccountAdapter, type SocialAccountUser } from './socialAccountService.ts';
+import { draftPolicies, signupConsentPayload, type PolicyBundle } from './accountPolicies.ts';
+import { isRecord, ServiceError } from './serviceRequest.ts';
+import { isLoginProvider, validEmail, validSignupPassword, validatePolicies, validateReturnTo, validateSocialUser, type AccountProvider, type SocialAccountAdapter, type SocialAccountUser } from './socialAccountService.ts';
 
-type AuthClient = Pick<SupabaseClient, 'auth'>;
-const providerNames: Record<string, AccountProvider> = { email: 'EMAIL', kakao: 'KAKAO', naver: 'NAVER', google: 'GOOGLE', apple: 'APPLE' };
+type AuthClient = Pick<SupabaseClient, 'auth' | 'rpc'>;
+type EnrollmentConsent = ReturnType<typeof signupConsentPayload>;
+type AuthOptions = { projectOrigin?: string; clearNotificationSubscription?: () => Promise<void> };
+const oauthProviders = { KAKAO: 'kakao', NAVER: 'custom:naver', GOOGLE: 'google', APPLE: 'apple' } as const;
+const providerNames: Record<string, AccountProvider> = { email: 'EMAIL', kakao: 'KAKAO', 'custom:naver': 'NAVER', google: 'GOOGLE', apple: 'APPLE' };
+const callbackMarker = 'auth_callback';
+const signupRequired = () => new ServiceError(412, 'signup-consent-required');
+
 function authFailure(error: { status?: number; code?: string; name?: string }): ServiceError {
   if (error.code === 'email_not_confirmed') return new ServiceError(409, 'email-verification-required');
+  if (error.code === 'otp_expired') return new ServiceError(410, 'invalid-verification-code');
+  if (error.code === 'email_address_not_authorized') return new ServiceError(503, 'email-delivery-not-enabled');
+  if (error.code === 'signup_disabled' || error.code === 'provider_disabled') return new ServiceError(503, 'signup-method-unavailable');
   if (error.code === 'invalid_credentials' || error.code === 'session_not_found' || error.code === 'user_not_found' || error.name === 'AuthSessionMissingError' || error.status === 401 || error.status === 403) return new ServiceError(401, 'account-authentication-failed');
   return new ServiceError(error.status && error.status >= 400 ? error.status : 503, 'account-service-unavailable');
 }
@@ -16,12 +25,23 @@ function verifiedMember(user: User | null, emailLogin = false): SocialAccountUse
   if (!provider || (provider === 'EMAIL' && !user.email_confirmed_at)) throw new ServiceError(401, 'verified-member-required');
   const metadata = user.user_metadata ?? {};
   const displayName = [metadata.display_name, metadata.displayName, metadata.full_name, metadata.name].find(value => typeof value === 'string' && value.trim());
-  return validateSocialUser({ id: user.id, displayName: typeof displayName === 'string' ? displayName.trim().slice(0, 40) : user.email?.split('@')[0]?.slice(0, 40) || '여행자', email: user.email ?? null, provider });
+  const email = user.email?.trim() || null;
+  return validateSocialUser({ id: user.id, displayName: typeof displayName === 'string' ? displayName.trim().slice(0, 40) : email?.split('@')[0]?.slice(0, 40) || '모임 멤버', email, provider });
 }
 
-/** Existing real accounts only; published signup policies remain a separate gate. */
-export function createSupabaseAccountAdapter(client: AuthClient | null, requested = Boolean(client)): SocialAccountAdapter {
+function signupCallback(returnTo: string): URL {
+  const current = new URL(window.location.href);
+  const target = new URL(validateReturnTo(returnTo), current.origin);
+  if (target.origin !== current.origin || target.pathname !== current.pathname) throw new ServiceError(0, 'invalid-return-route');
+  const callbackUrl = new URL(current.pathname, current.origin);
+  callbackUrl.searchParams.set(callbackMarker, '1');
+  return callbackUrl;
+}
+
+/** Email verification and the OAuth PKCE exchange run through the configured Supabase project. */
+export function createSupabaseAccountAdapter(client: AuthClient | null, requested = Boolean(client), options: AuthOptions = {}): SocialAccountAdapter {
   const requireClient = () => { if (!client) throw new ServiceError(503, 'supabase-configuration-required'); return client; };
+  const enroll = Boolean(options.projectOrigin);
   // Serialize SDK writes so an aborted login can discard its own late session
   // before a later login begins. No password or customer data enters this queue.
   let mutation: Promise<unknown> = Promise.resolve();
@@ -37,20 +57,97 @@ export function createSupabaseAccountAdapter(client: AuthClient | null, requeste
     return operation;
   };
   const unavailable = async (signal: AbortSignal, reason: string): Promise<never> => { signal.throwIfAborted(); throw new ServiceError(503, reason); };
+  const rpc = async (name: string, signal: AbortSignal, input?: Record<string, unknown>, token?: string): Promise<unknown> => {
+    signal.throwIfAborted();
+    if (!enroll) return unavailable(signal, 'signup-method-unavailable');
+    const request = requireClient().rpc(name, input).abortSignal(signal);
+    if (token) request.setHeader('Authorization', `Bearer ${token}`);
+    const result = await request;
+    signal.throwIfAborted();
+    if (result.error) {
+      if (result.error.code === '40001') throw new ServiceError(412, 'signup-policy-changed');
+      if (result.error.code === '42501') throw new ServiceError(403, 'signup-method-unavailable');
+      throw new ServiceError(503, 'account-service-unavailable');
+    }
+    return result.data;
+  };
+  const startupConfiguration = async (signal: AbortSignal): Promise<{ policy: PolicyBundle; methods: Set<AccountProvider> }> => {
+    const response = await rpc('moimin_account_signup_configuration', signal);
+    if (response == null) return { policy: structuredClone(draftPolicies), methods: new Set() };
+    if (!isRecord(response) || !Array.isArray(response.methods)) throw new ServiceError(502, 'invalid-signup-configuration');
+    const policy = validatePolicies(response.policy);
+    const methods = new Set<AccountProvider>(response.methods.filter(method => method === 'EMAIL' || isLoginProvider(method)));
+    return { policy, methods: policy.status === 'PUBLISHED' ? methods : new Set() };
+  };
+  const requireMethod = async (provider: AccountProvider, signal: AbortSignal) => {
+    const { methods } = await startupConfiguration(signal);
+    if (!methods.has(provider)) throw new ServiceError(503, 'signup-method-unavailable');
+  };
+  const isEnrolled = async (signal: AbortSignal, token: string) => {
+    if (!enroll) return true;
+    const result = await rpc('moimin_account_is_enrolled', signal, undefined, token);
+    if (typeof result !== 'boolean') throw new ServiceError(502, 'invalid-enrollment-status');
+    return result;
+  };
+  const recordConsent = async (consent: EnrollmentConsent, signal: AbortSignal, token: string) => {
+    if (await rpc('moimin_account_complete_signup', signal, { p_consent: consent }, token) !== true) throw new ServiceError(502, 'invalid-enrollment-status');
+  };
+  const discardSession = async (issuedToken: string | undefined) => {
+    if (!issuedToken) return;
+    const auth = requireClient().auth;
+    if ((await auth.getSession()).data.session?.access_token === issuedToken) await auth.signOut({ scope: 'local' });
+  };
+  const checkedUser = async (issuedToken: string, expectedId: string, signal: AbortSignal, emailLogin = false) => {
+    const verified = await requireClient().auth.getUser(issuedToken);
+    signal.throwIfAborted();
+    if (verified.error) throw authFailure(verified.error);
+    if (verified.data.user?.id !== expectedId) throw new ServiceError(502, 'account-identity-changed');
+    return verifiedMember(verified.data.user, emailLogin);
+  };
+  let attemptedConsent: { email: string; consent: EnrollmentConsent; expiresAt: number } | undefined;
+  // Only exchange a callback intended for this app. Keep the request alive across component remounts.
+  let callbackExchange: Promise<void> | undefined;
+  function resolveCallback(): Promise<void> | undefined {
+    if (!enroll || typeof window === 'undefined') return;
+    if (callbackExchange) return callbackExchange;
+    const current = new URL(window.location.href);
+    if (current.searchParams.get(callbackMarker) !== '1') return;
+    const code = current.searchParams.get('code');
+    const cleanUrl = `${current.pathname}#profile`;
+    window.history.replaceState(window.history.state, '', cleanUrl);
+    window.dispatchEvent(new Event('hashchange'));
+    const signal = new AbortController().signal;
+    callbackExchange = write(signal, async () => {
+      if (!code || !/^[\w-]{20,512}$/.test(code) || current.searchParams.has('error') || current.searchParams.has('error_code')) throw new ServiceError(400, 'oauth-callback-failed');
+      const result = await requireClient().auth.exchangeCodeForSession(code);
+      if (result.error) throw authFailure(result.error);
+      if (!result.data.session || !result.data.user) throw new ServiceError(502, 'invalid-authentication-response');
+      try { await checkedUser(result.data.session.access_token, result.data.user.id, signal); }
+      catch (error) { await discardSession(result.data.session.access_token); throw error; }
+    });
+    const exchange = callbackExchange;
+    const release = () => { if (callbackExchange === exchange) callbackExchange = undefined; };
+    exchange.then(release, release);
+    return exchange;
+  }
   return {
     configured: Boolean(client) || requested,
+    ...(enroll ? { signupMethods: async (signal: AbortSignal) => (await startupConfiguration(signal)).methods } : {}),
     async session(signal) {
       signal.throwIfAborted();
+      await resolveCallback(); signal.throwIfAborted();
       const auth = requireClient().auth;
       const stored = await auth.getSession(); signal.throwIfAborted();
       if (stored.error) { const failure = authFailure(stored.error); if (failure.status === 401) return { state: 'GUEST' }; throw failure; }
       if (!stored.data.session) return { state: 'GUEST' };
       // getSession supplies tokens only. Never trust its locally stored user ID.
-      const verified = await auth.getUser(); signal.throwIfAborted();
+      const token = stored.data.session.access_token;
+      const verified = await auth.getUser(token); signal.throwIfAborted();
       if (verified.error) { const failure = authFailure(verified.error); if (failure.status === 401) return { state: 'GUEST' }; throw failure; }
-      return { state: 'SIGNED_IN', user: verifiedMember(verified.data.user) };
+      const user = verifiedMember(verified.data.user);
+      return await isEnrolled(signal, token) ? { state: 'SIGNED_IN', user } : { state: 'PENDING_SIGNUP', provider: user.provider };
     },
-    async policies(signal) { signal.throwIfAborted(); return structuredClone(draftPolicies); },
+    async policies(signal) { signal.throwIfAborted(); return enroll ? (await startupConfiguration(signal)).policy : structuredClone(draftPolicies); },
     async signInEmail(email, password, signal) {
       if (!validEmail(email) || !password || password.length > 128) throw new ServiceError(0, 'invalid-email-input');
       return write(signal, async () => {
@@ -62,24 +159,22 @@ export function createSupabaseAccountAdapter(client: AuthClient | null, requeste
           if (result.error) throw authFailure(result.error);
           signal.throwIfAborted();
           if (!issuedToken || !result.data.user) throw new ServiceError(502, 'invalid-authentication-response');
-          const verified = await auth.getUser(issuedToken); signal.throwIfAborted();
-          if (verified.error) throw authFailure(verified.error);
-          if (verified.data.user?.id !== result.data.user.id) throw new ServiceError(502, 'account-identity-changed');
-          return verifiedMember(verified.data.user, true);
+          const user = await checkedUser(issuedToken, result.data.user.id, signal, true);
+          if (!(await isEnrolled(signal, issuedToken))) throw signupRequired();
+          return user;
         } catch (error) {
           // SDK sign-in persists a session before resolving. If the caller left
           // or verification failed, remove only this attempt's session.
-          if (issuedToken) {
-            const current = await auth.getSession();
-            if (current.data.session?.access_token === issuedToken) await auth.signOut({ scope: 'local' });
-          }
+          if (!(error instanceof ServiceError && error.message === 'signup-consent-required') || signal.aborted) await discardSession(issuedToken);
           throw error;
         }
       });
     },
     async signOut(signal) {
       return write(signal, async () => {
+        await options.clearNotificationSubscription?.(); signal.throwIfAborted();
         const result = await requireClient().auth.signOut({ scope: 'local' }); signal.throwIfAborted();
+        attemptedConsent = undefined;
         if (result.error) throw authFailure(result.error);
       });
     },
@@ -103,11 +198,90 @@ export function createSupabaseAccountAdapter(client: AuthClient | null, requeste
       });
       return () => { data.subscription.unsubscribe(); afterAuthentication.delete(release); timers.forEach(timer => clearTimeout(timer)); timers.clear(); };
     },
-    beginSignIn: (_provider, _returnTo, signal) => unavailable(signal, 'supabase-social-authentication-not-enabled'),
-    completeSignup: (_bundle, _choices, signal) => unavailable(signal, 'published-signup-service-required'),
-    signUpEmail: (_input, _bundle, _choices, signal) => unavailable(signal, 'published-signup-service-required'),
-    verifyEmail: (_email, _code, signal) => unavailable(signal, 'published-signup-service-required'),
-    resendVerification: (_email, signal) => unavailable(signal, 'published-signup-service-required'),
+    async beginSignIn(provider, returnTo, signal) {
+      if (!isLoginProvider(provider)) throw new ServiceError(0, 'invalid-provider');
+      await requireMethod(provider, signal);
+      const redirectTo = signupCallback(returnTo).href;
+      return write(signal, async () => {
+        const result = await requireClient().auth.signInWithOAuth({ provider: oauthProviders[provider], options: { redirectTo, skipBrowserRedirect: true } });
+        signal.throwIfAborted();
+        if (result.error) throw authFailure(result.error);
+        let authorize: URL;
+        try { authorize = new URL(result.data.url); } catch { throw new ServiceError(502, 'invalid-authorize-url'); }
+        if (authorize.origin !== options.projectOrigin || authorize.username || authorize.password || authorize.pathname !== '/auth/v1/authorize'
+          || authorize.searchParams.get('provider') !== oauthProviders[provider] || authorize.searchParams.get('redirect_to') !== redirectTo
+          || authorize.searchParams.get('code_challenge_method') !== 's256' || !authorize.searchParams.get('code_challenge')) throw new ServiceError(502, 'invalid-authorize-url');
+        return authorize.href;
+      });
+    },
+    async completeSignup(bundle, choices, signal, expectedProvider) {
+      const consent = signupConsentPayload(validatePolicies(bundle), choices);
+      return write(signal, async () => {
+        const { data: { session }, error } = await requireClient().auth.getSession(); signal.throwIfAborted();
+        if (error) throw authFailure(error);
+        if (!session?.access_token) throw new ServiceError(401, 'verified-member-required');
+        const user = await checkedUser(session.access_token, session.user.id, signal);
+        if (expectedProvider && expectedProvider !== user.provider) throw new ServiceError(409, 'unexpected-provider');
+        await recordConsent(consent, signal, session.access_token);
+        return user;
+      });
+    },
+    async signUpEmail(input, bundle, choices, signal) {
+      const email = input.email.trim();
+      const displayName = input.displayName.trim();
+      if (!validEmail(email) || !validSignupPassword(input.password) || !displayName || displayName.length > 40) throw new ServiceError(0, 'invalid-signup-input');
+      const consent = signupConsentPayload(validatePolicies(bundle), choices);
+      await requireMethod('EMAIL', signal);
+      return write(signal, async () => {
+        const auth = requireClient().auth;
+        attemptedConsent = undefined;
+        const emailRedirectTo = signupCallback(window.location.pathname).href;
+        const result = await auth.signUp({ email, password: input.password, options: { emailRedirectTo, data: { display_name: displayName } } });
+        if (result.data.session) {
+          await discardSession(result.data.session.access_token);
+          throw new ServiceError(503, 'email-confirmation-not-enabled');
+        }
+        signal.throwIfAborted();
+        if (result.error) throw authFailure(result.error);
+        if (!result.data.user) throw new ServiceError(502, 'invalid-authentication-response');
+        attemptedConsent = { email: email.toLowerCase(), consent, expiresAt: Date.now() + 60 * 60 * 1000 };
+        return { state: 'VERIFICATION_REQUIRED', email };
+      });
+    },
+    async verifyEmail(email, code, signal) {
+      if (!validEmail(email) || !/^\d{6}$/.test(code)) throw new ServiceError(0, 'invalid-verification-code');
+      await requireMethod('EMAIL', signal);
+      return write(signal, async () => {
+        let issuedToken: string | undefined;
+        try {
+          const result = await requireClient().auth.verifyOtp({ email: email.trim(), token: code, type: 'email' });
+          issuedToken = result.data.session?.access_token; signal.throwIfAborted();
+          if (result.error) throw authFailure(result.error);
+          if (!issuedToken || !result.data.user) throw new ServiceError(502, 'invalid-authentication-response');
+          const user = await checkedUser(issuedToken, result.data.user.id, signal, true);
+          if (user.email?.toLowerCase() !== email.trim().toLowerCase()) throw new ServiceError(502, 'account-identity-changed');
+          if (!(await isEnrolled(signal, issuedToken))) {
+            if (!attemptedConsent || attemptedConsent.email !== user.email.toLowerCase() || attemptedConsent.expiresAt < Date.now()) throw signupRequired();
+            try { await recordConsent(attemptedConsent.consent, signal, issuedToken); }
+            catch (error) {
+              if (error instanceof ServiceError && error.status === 412) throw signupRequired();
+              throw error;
+            }
+          }
+          return user;
+        } catch (error) {
+          if (!(error instanceof ServiceError && error.message === 'signup-consent-required') || signal.aborted) await discardSession(issuedToken);
+          throw error;
+        } finally { if (issuedToken) attemptedConsent = undefined; }
+      });
+    },
+    async resendVerification(email, signal) {
+      if (!validEmail(email)) throw new ServiceError(0, 'invalid-email-input');
+      await requireMethod('EMAIL', signal);
+      const result = await requireClient().auth.resend({ email: email.trim(), type: 'signup', options: { emailRedirectTo: signupCallback(window.location.pathname).href } });
+      signal.throwIfAborted();
+      if (result.error) throw authFailure(result.error);
+    },
     resetPassword: (_email, signal) => unavailable(signal, 'password-recovery-service-required'),
     removeAccount: signal => unavailable(signal, 'account-removal-service-required'),
   };

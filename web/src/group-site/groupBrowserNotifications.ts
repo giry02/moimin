@@ -8,15 +8,14 @@ export interface GroupBrowserNotificationStatus {
   supported: boolean;
   permission: NotificationPermission | 'unsupported';
   enabled: boolean;
-  /** A local browser permission is not a subscription to a remote push server. */
-  remotePushConnected: false;
+  remotePushConnected: boolean;
 }
 export interface GroupBrowserNotificationResult {
   ok: boolean;
   status: GroupBrowserNotificationStatus;
   message?: string;
 }
-export interface GroupBrowserNotificationOptions { signal?: AbortSignal; test?: boolean }
+export interface GroupBrowserNotificationOptions { signal?: AbortSignal; test?: boolean; mutedRooms?: readonly string[] }
 
 function validActor(actorId: string) { return typeof actorId === 'string' && actorId.trim().length > 0 && actorId.length <= 200; }
 function preferenceKey(actorId: string) { return preferencePrefix + encodeURIComponent(actorId); }
@@ -49,7 +48,11 @@ export function readGroupBrowserNotificationStatus(actorId: string): GroupBrowse
   if (supported && permission === 'granted' && validActor(actorId) && !disabledInThisPage.has(actorId)) {
     try { enabled = window.localStorage.getItem(preferenceKey(actorId)) === '1'; } catch { /* Unreadable storage never opts in. */ }
   }
-  return { supported, permission, enabled, remotePushConnected: false };
+  return { supported, permission, enabled, remotePushConnected: enabled && hasMoiminPushBinding(actorId) };
+}
+export async function refreshGroupBrowserNotificationStatus(actorId: string) {
+  await refreshMoiminWebPushBinding(actorId);
+  return readGroupBrowserNotificationStatus(actorId);
 }
 function result(actorId: string, ok: boolean, message?: string): GroupBrowserNotificationResult {
   return { ok, status: readGroupBrowserNotificationStatus(actorId), ...(message ? { message } : {}) };
@@ -103,13 +106,24 @@ export async function enableGroupBrowserNotifications(actorId: string, options: 
     abortIfStale(actorId, version, options.signal);
     if (permission !== 'granted') return result(actorId, false, permission === 'denied'
       ? '브라우저 알림이 차단되어 있어요. 주소창의 사이트 설정에서 알림을 허용해 주세요.' : '알림 권한을 허용한 뒤 다시 켤 수 있어요.');
-    await registrationForNotifications(options.signal);
+    const registration = await registrationForNotifications(options.signal);
     abortIfStale(actorId, version, options.signal);
-    window.localStorage.setItem(preferenceKey(actorId), '1');
+    const remoteRequested = moiminWebPushConfigured() && moiminWebPushSupported();
+    if (remoteRequested) await connectMoiminWebPush(actorId, registration, options.mutedRooms ?? [], options.signal);
+    try {
+      abortIfStale(actorId, version, options.signal);
+      window.localStorage.setItem(preferenceKey(actorId), '1');
+    } catch (error) {
+      if (remoteRequested) await disconnectMoiminWebPush(actorId, registration);
+      throw error;
+    }
     disabledInThisPage.delete(actorId);
     return result(actorId, true);
   } catch (error) {
     if (options.signal?.aborted || operationVersions.get(actorId) !== version) return result(actorId, false, '알림 설정을 적용하지 않았어요.');
+    if (error instanceof DOMException) return result(actorId, false, error.name === 'NotAllowedError'
+      ? '일반 브라우저 창에서 이 사이트의 알림을 허용한 뒤 다시 켜 주세요.'
+      : '이 브라우저에서 백그라운드 알림을 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요.');
     return result(actorId, false, error instanceof Error && error.message ? error.message : '알림 설정을 저장하지 못했어요. 다시 시도해 주세요.');
   }
 }
@@ -118,16 +132,19 @@ export async function disableGroupBrowserNotifications(actorId: string): Promise
   if (!validActor(actorId)) return result(actorId, false, '로그인한 계정을 확인해 주세요.');
   bumpOperation(actorId); disabledInThisPage.add(actorId);
   let saved = true;
+  let disconnected = true;
   try { window.localStorage.removeItem(preferenceKey(actorId)); } catch { saved = false; }
   try {
     if (!supportIssue()) {
       const registration = await navigator.serviceWorker.getRegistration(targets().base.href);
       if (registration && ownsRegistration(registration)) {
+        disconnected = await disconnectMoiminWebPush(actorId, registration);
         const notifications = await registration.getNotifications({ tag: notificationTag });
         for (const notification of notifications) notification.close();
       }
     }
   } catch { /* Turning off the local preference still succeeds if browser cleanup is unavailable. */ }
+  if (!disconnected) return result(actorId, false, '서버 알림을 해제하지 못했어요. 연결을 확인하거나 이 사이트의 알림 권한을 꺼 주세요.');
   return result(actorId, saved, saved ? undefined : '이 화면의 알림은 껐지만 설정을 저장하지 못했어요. 다시 시도해 주세요.');
 }
 
@@ -149,15 +166,16 @@ export async function showGroupBrowserNotification(actorId: string, options: Gro
 }
 
 /** Keeps an existing tab's in-memory drafts intact instead of reloading it on notification click. */
-export function subscribeGroupBrowserNotificationClicks(onOpen: () => void): () => void {
+export function subscribeGroupBrowserNotificationClicks(onOpen: (route: 'chat-alerts' | 'chats') => void): () => void {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return () => {};
   const receive = (event: MessageEvent) => {
     const source = event.source;
     if (event.origin !== window.location.origin || !source || !('scriptURL' in source)
-        || source.scriptURL !== targets().worker.href || event.data?.type !== 'SPOTLOG_GROUP_OPEN_ALERTS'
-        || event.data.schemaVersion !== 1) return;
-    onOpen();
+        || source.scriptURL !== targets().worker.href || event.data?.schemaVersion !== 1) return;
+    if (event.data.type === 'SPOTLOG_GROUP_OPEN_ALERTS') onOpen('chat-alerts');
+    if (event.data.type === 'SPOTLOG_GROUP_OPEN_CHATS') onOpen('chats');
   };
   navigator.serviceWorker.addEventListener('message', receive);
   return () => navigator.serviceWorker.removeEventListener('message', receive);
 }
+import { connectMoiminWebPush, disconnectMoiminWebPush, hasMoiminPushBinding, moiminWebPushConfigured, moiminWebPushSupported, refreshMoiminWebPushBinding } from './moiminWebPush.ts';
