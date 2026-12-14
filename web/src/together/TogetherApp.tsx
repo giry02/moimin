@@ -514,15 +514,15 @@ export default function TogetherApp({ repository: suppliedRepository, showDirect
   }, [modal, planningPicker]);
   const openParticipation = (tool: 'poll' | 'games' | 'challenges', id?: string) => open(tool, id ? { id, mode: 'list' } : tool === 'poll' ? { mode: 'list' } : {});
   const joinForm = (target: TogetherGroup, intent?: PublicActivityIntent): Record<string, string> => ({ joinMode: discoveryProfile(target).joinMode || 'APPROVAL', joinVersion: publicGroupJoinVersion(target), ...(intent ? { intentGroupId: intent.groupId, intentActivityId: intent.activityId, intentDate: intent.date } : {}) });
-  const openPublicJoin = (id: string) => {
+  const openPublicJoin = (id: string, intent?: PublicActivityIntent) => {
     const target = repository.getSnapshot().groups.find(item => item.id === id);
     if (!target || !isDiscoverableGroup(target) || discoveryProfile(target).recruitment !== 'OPEN') return setToast('현재 가입을 받을 수 없는 모임이에요.');
-    const intent = intentForGroup(id);
     const selectedIntent = intent && resolvePublicActivityIntent(repository.getSnapshot(), intent, uid) ? intent : undefined;
-    if (!viewer) { pendingGuestJoin = { groupId: id, intent: selectedIntent, expiresAt: Date.now() + 5 * 60_000 }; if (route !== `group-${id}`) nav(`group-${id}`); onLogin(); return; }
+    const groupFilters = !selectedIntent && discoveryFilters?.publicActivityIntent ? { ...discoveryFilters, publicActivityIntent: undefined } : undefined;
+    if (!viewer) { pendingGuestJoin = { groupId: id, intent: selectedIntent, expiresAt: Date.now() + 5 * 60_000 }; if (route !== `group-${id}`) nav(`group-${id}`, groupFilters); onLogin(); return; }
     if (target.blockedMemberIds?.includes(uid)) return setToast('가입이 제한된 모임이에요.');
-    if (target.memberIds.includes(uid)) { if (route !== `group-${id}`) nav(`group-${id}`); return; }
-    if (group?.id !== id) { pendingJoin.current = { groupId: id, intent: selectedIntent }; nav(`group-${id}`); return; }
+    if (target.memberIds.includes(uid)) { if (route !== `group-${id}`) nav(`group-${id}`, groupFilters); return; }
+    if (group?.id !== id) { pendingJoin.current = { groupId: id, intent: selectedIntent }; nav(`group-${id}`, groupFilters); return; }
     open('apply', joinForm(target, selectedIntent));
   };
   useEffect(() => {
@@ -967,7 +967,7 @@ export default function TogetherApp({ repository: suppliedRepository, showDirect
     const selectedIntent = intentForGroup(item.id);
     const otherUpcoming = selectedIntent ? upcoming.filter(value => value.id !== selectedIntent.activityId) : upcoming.slice(1);
     const preview = <>{selectedPublicActivity(item.id)}{!selectedIntent && upcoming.length > 0 && <section className="tg-public-intro__section"><h3>다가오는 번개·정모</h3>{renderEvent(upcoming[0])}</section>}{otherUpcoming.length > 0 && <details className="tg-public-intro__section"><summary>다른 일정 {otherUpcoming.length}개 보기<ChevronDown size={15}/></summary>{otherUpcoming.map(value => renderEvent(value))}</details>}</>;
-    return <>{header(item.name, '가입 전 모임 소개', 'together-find')}<div className="tg-pad tg-public-introduction-page"><PublicGroupIntroduction state={state} groupId={item.id} viewerId={uid} onJoin={() => openPublicJoin(item.id)} joinLabel={joinLabel} joinDisabled={blocked || pending && profile.joinMode !== 'DIRECT'} activityPreview={preview}
+    return <>{header(item.name, '가입 전 모임 소개', 'together-find')}<div className="tg-pad tg-public-introduction-page"><PublicGroupIntroduction state={state} groupId={item.id} viewerId={uid} onJoin={() => openPublicJoin(item.id, selectedIntent)} joinLabel={joinLabel} joinDisabled={blocked || pending && profile.joinMode !== 'DIRECT'} activityPreview={preview}
       shareAction={canSharePublicGroup(item) && <button type="button" className="tg-inline-tool" onClick={() => sharePublicGroup(item)}><Share2 size={17}/><span>친구에게 모임 보내기</span><ChevronRight size={16}/></button>}>
       {undated.length > 0 && <details className="tg-public-intro__section"><summary>날짜를 함께 정할 만남 {undated.length}개<ChevronDown size={15}/></summary>{undated.map(value => <article key={value.id}><h4>{value.title}</h4><p>{value.description}</p></article>)}</details>}
       {past.length > 0 && <details className="tg-public-intro__section"><summary>지난 활동 {past.length}개 보기<ChevronDown size={15}/></summary>{past.map(value => renderEvent(value, false))}</details>}
