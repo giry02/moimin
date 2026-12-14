@@ -1,12 +1,12 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { CalendarDays, Car, Check, ChevronLeft, ClipboardList, Copy, DoorOpen, Link, LockKeyhole, MapPin, Pencil, Route, ShieldCheck } from 'lucide-react';
 import type { Place } from '../data';
+import { LazyInterestPlacesMap as GuideMap } from '../LazyMaps';
 import type { TogetherState } from './model';
 import { previewVisitGuide, selectVisitGuide } from './visitGuides';
 import type { VisitGuideFields, VisitGuideInput, VisitGuidePreview, VisitGuideProjection, VisitGuidePublication } from './visitGuideTypes';
 import './visit-guide.css';
 
-const GuideMap = lazy(() => import('../InterestPlacesMap'));
 const labels = { LANDMARK: '명소', FOOD: '음식점', CAFE: '카페', STAY: '숙소', SHOP: '쇼핑', LEISURE: '레저' };
 export interface VisitGuidePanelProps {
   state: TogetherState; userId: string; groupId: string; activityId: string; places: Place[];

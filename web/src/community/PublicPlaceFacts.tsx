@@ -1,10 +1,9 @@
-import { lazy, Suspense, useState } from 'react';
+import { Suspense, useState } from 'react';
 import { ChevronDown, MapPin } from 'lucide-react';
 import type { Place } from '../data';
 import GoogleDirectionsButton from '../GoogleDirectionsButton';
+import { LazyInterestPlacesMap as InterestPlacesMap } from '../LazyMaps';
 import './public-place-facts.css';
-
-const InterestPlacesMap = lazy(() => import('../InterestPlacesMap'));
 
 /** Public catalogue facts only. Room experiences and private saved notes stay in their own scope. */
 export default function PublicPlaceFacts({ place }: { place: Place }) {

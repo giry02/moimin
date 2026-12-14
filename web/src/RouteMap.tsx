@@ -10,6 +10,7 @@ import { OfflineRouteMap } from './OfflineRouteMap';
 import type { PolicyBundle } from './accountPolicies';
 import { adjacentRouteLeg, routeWarnings, type RouteWarning } from './routeWarnings';
 import { createRouteMotion, playRouteMotion, type RouteCoordinate, type RouteMotion } from './routeMotion';
+import { canCreateWebGl2Context } from './webGlSupport';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './route-motion.css';
 import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
@@ -87,6 +88,10 @@ export default function RouteMap({ places, selectedVisitId, onSelectVisit, onRes
 
   useEffect(() => {
     if (offlineMode || mapError || !containerRef.current || !mappablePlaces.length || naverClientId) return;
+    if (!canCreateWebGl2Context()) {
+      setMapError(true);
+      return;
+    }
     const container = containerRef.current;
     markerNodes.current.clear();
     let disposed = false;
@@ -115,6 +120,12 @@ export default function RouteMap({ places, selectedVisitId, onSelectVisit, onRes
         zoom: 11,
         attributionControl: false,
       });
+      // MapLibre may return a partial map if WebGL initialization fails.
+      // Its remove() method requires a painter and cannot clean up that instance.
+      if (!instance.painter) {
+        setMapError(true);
+        return;
+      }
       map = instance;
       instance.on('error', () => { if (!disposed) setMapError(true); });
       instance.addControl(new AttributionControl({ compact: true }), 'bottom-right');

@@ -16,11 +16,18 @@ import './group-site.css';
 
 const publicPlaces = placeCatalog.map(place => ({ ...place, photos: getPlacePhotos(place, true) }));
 
+function reloadGroupPage(home = false) {
+  const url = new URL(window.location.href);
+  if (home) url.hash = 'home';
+  url.searchParams.set('_retry', String(Date.now()));
+  window.location.replace(url.href);
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <LocaleProvider>
       <AccountProvider>
-        <CustomerErrorBoundary onHome={() => window.location.assign(import.meta.env.BASE_URL)}>
+        <CustomerErrorBoundary onHome={() => reloadGroupPage(true)} onRetry={() => reloadGroupPage()}>
           <PublicReviewProvider baseline={publicPlaces}><GroupSite/></PublicReviewProvider>
         </CustomerErrorBoundary>
       </AccountProvider>

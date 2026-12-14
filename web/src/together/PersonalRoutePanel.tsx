@@ -1,6 +1,7 @@
-import { lazy, Suspense, useRef, useState, type ReactNode } from 'react';
+import { Suspense, useRef, useState, type ReactNode } from 'react';
 import { AlertCircle, ArrowLeft, ArrowRight, Check, CheckCheck, ChevronRight, Clock3, MapPin, Route, Search, ShieldCheck } from 'lucide-react';
 import type { Place } from '../data';
+import { LazyRouteMap as RouteMap } from '../LazyMaps';
 import { ActivityPlaceDetail } from './ActivityPlacesRoute';
 import { MemberAvatar } from './GroupMembersPanel';
 import { memberName, type TogetherState } from './model';
@@ -9,7 +10,6 @@ import { selectPlanningPlaceCatalogue } from './planningPlaces';
 import { previewPersonalRouteAcknowledgement, selectPersonalRoutes, type savePersonalRoute, type removePersonalRoute } from './personalRoutes';
 import './personal-route-panel.css';
 
-const RouteMap = lazy(() => import('../RouteMap'));
 type ActionResult = boolean | Promise<boolean>;
 type SaveInput = Parameters<typeof savePersonalRoute>[3];
 type WithdrawInput = Parameters<typeof removePersonalRoute>[3];

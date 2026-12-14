@@ -2,6 +2,7 @@ import { lazy, Suspense, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Map as MapIcon, MapPin, MapPinCheck, MapPinPlus, MoreHorizontal, Plus, Route, Search, Sparkles, Trash2, X } from 'lucide-react';
 import type { Place, PlaceKind } from '../data';
 import GoogleDirectionsButton from '../GoogleDirectionsButton';
+import { LazyInterestPlacesMap as InterestPlacesMap, LazyRouteMap as RouteMap } from '../LazyMaps';
 import { BottomSheet } from '../BottomSheet';
 import { getPlacePhotos } from '../PhotoPlaceCard';
 import { PhotoCredit } from '../PublicTourismCredit';
@@ -11,8 +12,6 @@ import { activityDayKey, activityMeetingPlaceSearchContext, selectActivityPlaces
 import { placeSearchAiAvailable } from '../planningAiAvailability';
 import './activity-places-route.css';
 
-const RouteMap = lazy(() => import('../RouteMap'));
-const InterestPlacesMap = lazy(() => import('../InterestPlacesMap'));
 const MeetingPlaceAssistant = lazy(() => import('../PlaceAssistantSheet'));
 const kindNames: Record<PlaceKind, string> = { LANDMARK: '명소', FOOD: '음식점', CAFE: '카페', STAY: '숙소', SHOP: '쇼핑', LEISURE: '레저' };
 export interface ActivityPlacesRouteProps {

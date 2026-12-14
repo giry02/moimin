@@ -9,6 +9,7 @@ import { TOGETHER_REVIEW_MEMBER_ID } from './seed';
 import { getPlacePhotos } from '../PhotoPlaceCard';
 import { PhotoCredit } from '../PublicTourismCredit';
 import GoogleDirectionsButton from '../GoogleDirectionsButton';
+import { LazyInterestPlacesMap as TogetherInterestMap } from '../LazyMaps';
 import { addPlanDay, appendPlanPlace, canDragPlanVisit, movePlanVisitBefore, planVisitGroups, removePlanVisit, setPlanDates, setPlanStay } from '../tripPlan';
 import { createTogetherRepository, type TogetherRepository } from './repository';
 import { resolveConversationNotification } from './conversationNotifications';
@@ -155,7 +156,6 @@ interface Props {
   calendarView?: CalendarView; onCalendarViewChange?: (view: CalendarView) => void;
 }
 type Modal = 'repeat-activity' | 'personal-route' | 'visit-guide' | 'decide' | 'taste-map' | 'taste-place' | 'temporary-manage' | 'businesses' | 'create-group' | 'create-activity' | 'creation' | 'planning' | 'poll-apply' | 'members' | 'managers' | 'group-introduction' | 'place-detail' | 'chat-place-proposal' | 'member-records' | 'member-profile-edit' | 'share-record' | 'applications' | 'review-application' | 'apply' | 'manage' | 'promotion' | 'invite' | 'post' | 'task' | 'poll' | 'games' | 'challenges' | 'notice' | 'ai' | 'assistant' | 'places' | 'edit-activity' | 'upload' | 'album-media' | 'report' | 'share' | 'itinerary' | 'remove-member' | 'restore-member' | 'withdraw-shares' | 'resources' | 'room-tasks' | 'notice-view' | 'recent-groups' | 'join-settings' | 'edit-group';
-const TogetherInterestMap = lazy(() => import('../InterestPlacesMap'));
 const CustomerSettlement = lazy(() => import('../CustomerSettlement'));
 const activitySettlementPrefix = 'activitysettlement-';
 const kindNames: Record<GroupKind, string> = { FAMILY: '가족', FRIENDS: '친구', HOBBY: '취미·지역', GUIDE: '가이드' };

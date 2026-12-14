@@ -22,7 +22,7 @@ function mapsFixture(){
 }
 function fixture({key='a'.repeat(32),places=[place('카페')],load,onSelectPlace=()=>{}}={}){
  const{maps,calls}=mapsFixture(),states=[],refs=[],effects=[];let stateCursor=0,refCursor=0,effectCursor=0,tree,queued=[],props={places,onSelectPlace};
- const react={lazy:()=> 'FallbackMap',Suspense:'Suspense',useMemo:callback=>callback(),
+ const react={Suspense:'Suspense',useMemo:callback=>callback(),
   useState(initial){const index=stateCursor++;if(!(index in states))states[index]=typeof initial==='function'?initial():initial;return[states[index],value=>states[index]=typeof value==='function'?value(states[index]):value];},
   useRef(initial){return refs[refCursor++]??(refs[refCursor-1]={current:initial});},
   useEffect(callback,dependencies){const index=effectCursor++,old=effects[index];if(!old||dependencies.some((value,n)=>!Object.is(value,old.dependencies[n])))queued.push(()=>{old?.cleanup?.();effects[index]={dependencies,cleanup:callback()};});},
@@ -30,7 +30,7 @@ function fixture({key='a'.repeat(32),places=[place('카페')],load,onSelectPlace
  const jsx=(type,props)=>({type,props});const module={exports:{}};
  const source=readFileSync(new URL('../src/together/GroupBusinessMap.tsx',import.meta.url),'utf8').replaceAll('import.meta.env.VITE_KAKAO_MAP_JAVASCRIPT_KEY',JSON.stringify(key));
  const code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
- const deps={react,'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':{ChevronRight:'ChevronRight',MapPin:'MapPin'},'../KakaoDirectionsMap':{loadKakaoMaps:()=>{calls.loads++;return load?load():Promise.resolve(maps);}},'../tripPlan':{hasLocation},'../interestCollectionStore':{interestKindLabels}};
+ const deps={react,'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':{ChevronRight:'ChevronRight',MapPin:'MapPin'},'../KakaoDirectionsMap':{loadKakaoMaps:()=>{calls.loads++;return load?load():Promise.resolve(maps);}},'../LazyMaps':{LazyInterestPlacesMap:'FallbackMap'},'../tripPlan':{hasLocation},'../interestCollectionStore':{interestKindLabels}};
  vm.runInNewContext(`(function(require,module,exports){${code}\n})`,{window:new EventTarget(),requestAnimationFrame:callback=>{callback();return 1;},cancelAnimationFrame(){}})(name=>name.endsWith('.css')?{}:deps[name]??(()=>{throw Error('Unexpected dependency '+name);})(),module,module.exports);
  return{calls,render(patch={}){props={...props,...patch};stateCursor=refCursor=effectCursor=0;tree=module.exports.default(props);while(typeof tree.type==='function')tree=tree.type(tree.props);for(const node of nodes(tree))if(node.props?.ref&&!node.props.ref.current)node.props.ref.current={replaceChildren(){}};const pending=queued;queued=[];pending.forEach(run=>run());return tree;},all:predicate=>nodes(tree).filter(predicate),text:()=>text(tree),unmount:()=>effects.forEach(effect=>effect?.cleanup?.())};
 }

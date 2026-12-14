@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from 're
 import { ArrowUpRight, Car, LocateFixed, Navigation, TrainFront, Footprints } from 'lucide-react';
 import { ROUTE_DIRECTIONS_CONSENT_VERSION } from '../../shared/hybridBridge.ts';
 import { BottomSheet, useBottomSheetDetail } from './BottomSheet';
+import { LazyRouteMap as RouteMap } from './LazyMaps';
 import { isSkCRouteDemo, SEOUL_FOREST_ROUTE_DESTINATION, SK_C_ROUTE_ORIGIN, SK_C_TRANSIT_EMBED } from './directionsDemo';
 import { isNativeShell, openExternal } from './nativeBridge';
 import { isNativeCurrentLocationAvailable, requestNativeCurrentPosition } from './nativeLocationBridge';
@@ -11,7 +12,6 @@ import {
 } from './placeDirections';
 import './google-directions.css';
 
-const RouteMap = lazy(() => import('./RouteMap'));
 const KakaoDirectionsMap = lazy(() => import('./KakaoDirectionsMap'));
 const kakaoMapKey = import.meta.env.VITE_KAKAO_MAP_JAVASCRIPT_KEY?.trim();
 const kakaoEndpoint = typeof window !== 'undefined'

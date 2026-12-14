@@ -1,7 +1,8 @@
-import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Suspense, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ArrowDownWideNarrow, Bookmark, Check, ChevronDown, ChevronRight, List, Map, MapPin, Search, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { BottomSheet } from './BottomSheet';
 import type { Place } from './data';
+import { LazyInterestPlacesMap as PlacesMap } from './LazyMaps';
 import { publicPlaceRegion, type HomeRegionReference } from './homeDiscovery';
 import { interestKindLabels } from './interestCollectionStore';
 import { requestPlaceAi } from './planningAiService';
@@ -32,7 +33,6 @@ type SearchRun = { type: 'idle' | 'busy' } | { type: 'error'; message: string }
 const emptyReferences: ReadonlyArray<HomeRegionReference> = [];
 const pageSize = 8;
 const sorts: Array<[PlaceSearchSort, string]> = [['RECOMMENDED', '추천순'], ['MATCH', '조건 맞는순'], ['DISTANCE', '가까운순'], ['NAME', '이름순']];
-const PlacesMap = lazy(() => import('./InterestPlacesMap'));
 
 export default function PlaceAssistantSheet({ active, inline, autoSearch = false, places, references = emptyReferences, initialRegion, initialDistrict, initialPrompt, initialOriginId, initialKind='ALL', savedIds = [], onToggleSave, savedPlaceHint, onOpenPlace, onClose, selection }: PlaceAssistantSheetProps) {
   const promptId = useId();

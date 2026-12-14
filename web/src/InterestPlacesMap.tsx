@@ -4,6 +4,7 @@ import type { Map as MapInstance, Marker as MapMarker } from 'maplibre-gl';
 import type { Place } from './data';
 import { hasLocation } from './tripPlan';
 import { interestKindLabels } from './interestCollectionStore';
+import { canCreateWebGl2Context } from './webGlSupport';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import './interest-places-map.css';
@@ -32,6 +33,10 @@ export default function InterestPlacesMap({ places, onSelectPlace, heading = 'ì 
   }, []);
   useEffect(() => {
     if (!online || error || !mappable.length || !container.current) return;
+    if (!canCreateWebGl2Context()) {
+      setError(true);
+      return;
+    }
     let disposed = false, instance: MapInstance | null = null;
     const markers: MapMarker[] = [];
     let observer: ResizeObserver | null = null, frame: number | null = null;
@@ -54,6 +59,11 @@ export default function InterestPlacesMap({ places, onSelectPlace, heading = 'ì 
         },
         center: [mappable[0].lng, mappable[0].lat], zoom: 12, attributionControl: false,
       });
+      // A map returned without a painter cannot render or be removed safely.
+      if (!map.painter) {
+        fail();
+        return;
+      }
       instance = map;
       map.addControl(new AttributionControl({ compact: true }), 'bottom-right');
       map.on('error', fail);

@@ -1,12 +1,12 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, MapPin } from 'lucide-react';
 import { loadKakaoMaps } from '../KakaoDirectionsMap';
 import type { InterestPlacesMapProps } from '../InterestPlacesMap';
+import { LazyInterestPlacesMap as FallbackMap } from '../LazyMaps';
 import { hasLocation } from '../tripPlan';
 import { interestKindLabels } from '../interestCollectionStore';
 import '../interest-places-map.css';
 
-const FallbackMap = lazy(() => import('../InterestPlacesMap'));
 const configuredKey = import.meta.env.VITE_KAKAO_MAP_JAVASCRIPT_KEY?.trim() || '';
 const sdkKey = /^[a-f\d]{32}$/i.test(configuredKey) ? configuredKey : '';
 

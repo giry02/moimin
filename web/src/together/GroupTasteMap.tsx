@@ -1,13 +1,13 @@
-import { lazy, Suspense, useState } from 'react';
+import { Suspense, useState } from 'react';
 import { ChevronRight, List, Map, MapPin, SlidersHorizontal, Star, ThumbsUp } from 'lucide-react';
 import type { Place, PlaceKind } from '../data';
+import { LazyInterestPlacesMap as TasteMap } from '../LazyMaps';
 import { getPlacePhotos } from '../PhotoPlaceCard';
 import type { TogetherState } from './model';
 import { businessPurposes, placeExperienceTags, type BusinessPurpose, type PlaceExperienceTag } from './businessAssessments';
 import { resolveGroupTasteSource, selectGroupTasteMemory, type GroupTasteFilters, type GroupTasteRecord, type GroupTasteSource } from './groupTasteMemory';
 import './group-taste-map.css';
 
-const TasteMap = lazy(() => import('../InterestPlacesMap'));
 const kindNames: Record<PlaceKind, string> = { LANDMARK: '명소', FOOD: '음식점', CAFE: '카페', STAY: '숙소', SHOP: '쇼핑', LEISURE: '레저' };
 export interface GroupTasteMapProps {
   state: TogetherState; userId: string; groupId: string; places: Place[];

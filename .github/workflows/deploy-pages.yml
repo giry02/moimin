@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
   pages: write
   id-token: write
@@ -39,6 +40,42 @@ jobs:
           VITE_PLANNING_AI_ENDPOINT: ${{ vars.VITE_PLANNING_AI_ENDPOINT }}
           VITE_CHAT_AI_ENDPOINT: ${{ vars.VITE_CHAT_AI_ENDPOINT }}
         run: npm run build
+      - name: Archive this build's scripts and styles
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: moimin-route-assets
+          retention-days: 7
+          path: |
+            web/group-site/dist/assets/*.js
+            web/group-site/dist/assets/*.css
+      - name: Keep scripts and styles for recently opened tabs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if ! previous_runs=$(gh run list --workflow deploy-pages.yml --branch main --status success --limit 2 --json databaseId --jq '.[].databaseId'); then
+            echo '::warning::Could not look up recent Pages builds.'
+            exit 0
+          fi
+          for run in $previous_runs; do
+            archive_dir=$(mktemp -d)
+            if ! gh run download "$run" --name moimin-route-assets --dir "$archive_dir"; then
+              # Earlier builds only published the complete Pages artifact.
+              if ! gh run download "$run" --name github-pages --dir "$archive_dir"; then
+                echo "::warning::No available assets for Pages build $run."
+                continue
+              fi
+              if ! tar -xf "$archive_dir/artifact.tar" -C "$archive_dir" --wildcards './assets/*.js' './assets/*.css'; then
+                echo "::warning::Could not extract scripts and styles from Pages build $run."
+                continue
+              fi
+            fi
+            while IFS= read -r -d '' file; do
+              target="web/group-site/dist/assets/${file##*/}"
+              if [[ ! -e "$target" ]]; then cp -- "$file" "$target"; fi
+            done < <(find "$archive_dir" -type f \( -name '*.js' -o -name '*.css' \) -print0)
+          done
       - name: Include the model license
         run: |
           mkdir -p web/group-site/dist/model-license
