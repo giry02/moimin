@@ -203,8 +203,7 @@
 .group-site .group-site-saved { display:grid; gap:16px; min-width:0; padding:16px 16px 28px; }
 .group-site .group-site-saved>p { margin:0; color:var(--muted); font-size:14px; line-height:21px; }
 
-/* Four stable roots; the app owns whether the tabbar is rendered on a detail route. */
-.group-site .group-site-tabbar { grid-template-columns:repeat(4,minmax(0,1fr)); }
+.group-site .group-site-tabbar { grid-template-columns:none; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); }
 .group-site .group-site-tabbar>button { min-width:0; min-height:44px; padding:4px; gap:4px; }
 .group-site .group-site-tabbar>button>svg { flex:none; width:23px; height:23px; }
 .group-site .group-site-tabbar>button>span { font-size:12px; line-height:16px; font-weight:600; white-space:nowrap; }

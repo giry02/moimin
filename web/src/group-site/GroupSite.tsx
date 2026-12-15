@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ArrowLeft, ArrowRight, Bookmark, CalendarDays, ChevronRight, CircleUserRound, House, ListChecks, LogIn, MapPin, MessageCircle, Plus, Sparkles, Users } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bookmark, CalendarDays, ChevronRight, CircleUserRound, Compass, House, ListChecks, LogIn, MapPin, MessageCircle, Plus, Sparkles, Users } from 'lucide-react';
 import { AppMenuButton, AppMenuContext } from '../AppMenu';
 import { BottomSheet, replaceBottomSheetHistoryEntry } from '../BottomSheet';
 import MyRegionSheet from '../MyRegionSheet';
@@ -40,6 +40,7 @@ const PlaceDetail = lazy(() => import('../together/ActivityPlacesRoute').then(mo
 const noPersonalJourneys: Journey[] = [];
 const tabs = [
   { route: 'home', label: '홈', Icon: House },
+  { route: 'together-find', label: '모임 찾기', Icon: Compass },
   { route: 'together', label: '내 모임', Icon: Users },
   { route: 'chats', label: '대화함', Icon: MessageCircle },
   { route: 'profile', label: '마이', Icon: CircleUserRound },
@@ -54,7 +55,7 @@ const shortcuts = [
   { route: 'saved', label: '저장한 장소', Icon: MapPin },
 ] as const;
 
-const rootRoutes = new Set<string>([...tabs.map(tab => tab.route), 'chat-alerts', 'together-find', 'together-oneoff']);
+const rootRoutes = new Set<string>([...tabs.map(tab => tab.route), 'chat-alerts', 'together-oneoff']);
 const siteRoute = /^(?:home|chats|chat-alerts|profile|saved|ai-places|together(?:-find|-oneoff|-plan-group|-picks|-calendar|-invites|-tasks|-shares)?|(?:group|groupboard|groupalbum|groupchat|groupsummary|activity|activitychat|activitysummary|activitysettlement)-[a-z0-9_-]+|visit-guide-[a-f0-9]{64})$/i;
 const groupLink = /^group-[a-z0-9_-]+$/i;
 const readRoute = () => {
@@ -330,7 +331,7 @@ export default function GroupSite() {
   const signedInAction = (target: string) => { if (account.requireMember('로그인하고 내 모임 자료를 확인해 주세요.')) navigate(target); };
   const createLabel = planningAiAvailable ? 'AI로 모임 만들기' : '모임 만들기';
   const showTabs = rootRoutes.has(route);
-  const activeTab = route === 'together-find' ? 'home' : route === 'together-oneoff' ? 'together' : route === 'chat-alerts' ? 'chats' : route;
+  const activeTab = route === 'together-oneoff' ? 'together' : route === 'chat-alerts' ? 'chats' : route;
   const isGroupRoute = !['home', 'profile', 'saved', 'chats', 'chat-alerts', 'ai-places'].includes(route);
   const backgroundAvailable = moiminWebPushConfigured() && moiminWebPushSupported();
   const browserDescription = !browserSettings.supported ? '이 브라우저에서는 시스템 알림을 사용할 수 없어요.'
