@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fetchKakaoDirections, googleDirectionsUrl, googleTransitEmbedUrl, kakaoDirectionsUrl, naverDirectionsUrl, placeDirectionsEndpoint } from '../src/placeDirections.ts';
+import { fetchKakaoCarDirections, fetchKakaoDirections, googleDirectionsUrl, googleTransitEmbedUrl, kakaoDirectionsUrl, naverDirectionsUrl, placeDirectionsEndpoint } from '../src/placeDirections.ts';
 
 test('Google directions request the selected mode and let Maps resolve the starting location', () => {
   const place = { name: '부산 가족여행', address: '부산 동구', lat: 35.1151, lng: 129.0415 };
@@ -35,6 +35,61 @@ test('Kakao transit does not show driving-shaped or invalid step responses as a 
   const replies=[base,{...base,mode:'transit',steps:[{mode:'BUS',guidance:'버스',distanceMeters:1000,durationSeconds:600,geometry:[[129,95],[129.1,35]]}]}];
   t.mock.method(globalThis,'fetch',async()=>Response.json(replies.shift()));
   for(let index=0;index<2;index++)await assert.rejects(fetchKakaoDirections(new URL('https://directions.example.test/api/place-directions'),'transit',{lat:35.15,lng:129.12},{lat:35.16,lng:129.13},new AbortController().signal),/Invalid Kakao/);
+});
+
+test('walking steps and optional transit fare ranges are validated without changing the selected mode', async t => {
+  const endpoint = new URL('https://directions.example.test/api/place-directions');
+  const origin = { lat: 35.15, lng: 129.12 }, destination = { lat: 35.16, lng: 129.13 };
+  const geometry = [[129.12, 35.15], [129.13, 35.16]];
+  const base = { provider: 'kakao', distanceMeters: 1000, durationSeconds: 600, geometry };
+  const walking = { mode: 'WALKING', guidance: '횡단보도를 건너세요', distanceMeters: 100, durationSeconds: 60, geometry };
+  const subway = { ...walking, mode: 'SUBWAY', vehicles: ['2호선'] };
+  const replies = [
+    { ...base, mode: 'walking', steps: [walking] },
+    { ...base, mode: 'transit', steps: [walking, subway], fareRangeKrw: { min: 1800, max: 2200 } },
+    { ...base, mode: 'walking', steps: [subway] },
+    { ...base, mode: 'transit', steps: [subway], fareRangeKrw: { min: 2200, max: 1800 } },
+  ];
+  t.mock.method(globalThis, 'fetch', async () => Response.json(replies.shift()));
+  const load = mode => fetchKakaoDirections(endpoint, mode, origin, destination, new AbortController().signal);
+  assert.equal((await load('walking')).steps[0].guidance, '횡단보도를 건너세요');
+  assert.deepEqual((await load('transit')).fareRangeKrw, { min: 1800, max: 2200 });
+  await assert.rejects(load('walking'), /Invalid Kakao/);
+  await assert.rejects(load('transit'), /Invalid Kakao/);
+});
+
+test('Kakao car lookup maps the ordered current-location pair to the automobile server and returns its road geometry', async t => {
+  const origin = { lat: 35.15, lng: 129.12 }, destination = { lat: 35.16, lng: 129.13 };
+  const endpoint = new URL('https://directions.example.test/functions/v1/moimin-day-route');
+  const geometry = [[129.12, 35.15], [129.125, 35.151], [129.13, 35.16]];
+  const fetch = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, endpoint);
+    assert.equal(options.method, 'POST');
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.cache, 'no-store');
+    assert.deepEqual(JSON.parse(options.body), { stops: [{ id: 'origin', ...origin }, { id: 'destination', ...destination }] });
+    return Response.json({ provider: 'KAKAO', coordinates: geometry, distanceKm: 1.414,
+      legs: [{ fromId: 'origin', toId: 'destination', distanceKm: 1.414, minutes: 1.25 }] });
+  });
+  const signal = new AbortController().signal;
+  assert.deepEqual(await fetchKakaoCarDirections(endpoint, origin, destination, signal),
+    { provider: 'kakao', geometry, distanceMeters: 1414, durationSeconds: 75 });
+  fetch.mock.mockImplementation(async () => new Response(null, { status: 404 }));
+  assert.equal(await fetchKakaoCarDirections(endpoint, origin, destination, signal), null);
+  fetch.mock.mockImplementation(async () => new Response(null, { status: 503 }));
+  await assert.rejects(fetchKakaoCarDirections(endpoint, origin, destination, signal), { status: 503 });
+});
+
+test('closing a car lookup cancels the HTTP request without requiring AbortSignal.any', async t => {
+  const endpoint = new URL('https://directions.example.test/functions/v1/moimin-day-route');
+  const controller = new AbortController();
+  t.mock.method(globalThis, 'fetch', (_url, options) => new Promise((_, reject) => {
+    options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+  }));
+  const pending = fetchKakaoCarDirections(endpoint, { lat: 35.15, lng: 129.12 }, { lat: 35.16, lng: 129.13 }, controller.signal);
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
 });
 
 test('Unverified, blank or out-of-bounds coordinates fall back to the destination text', () => {
@@ -102,8 +157,12 @@ test('GPS may go to an HTTPS directions gateway or the loopback development prox
   const path = '/api/place-directions';
   assert.equal(placeDirectionsEndpoint(`https://directions.example.test${path}`, origin).origin, 'https://directions.example.test');
   assert.equal(placeDirectionsEndpoint(path, 'http://localhost:5173').pathname, path);
+  const edgePath = '/functions/v1/moimin-place-directions';
+  const project = `https://qefqqfonuljtxocjewkf.supabase.co${edgePath}`;
+  assert.equal(placeDirectionsEndpoint(project, origin).href, project);
   for (const value of [undefined, '//malicious.invalid/api/place-directions', 'http://directions.example.test/api/place-directions',
-    '/api/../elsewhere', 'https://example.test/api/place-directions?token=abc', 'https://user@example.test/api/place-directions']) {
+    '/api/../elsewhere', 'https://example.test/api/place-directions?token=abc', 'https://user@example.test/api/place-directions',
+    `https://other-project.supabase.co${edgePath}`, `${project}?key=abc`]) {
     assert.equal(placeDirectionsEndpoint(value, origin), null);
   }
 });

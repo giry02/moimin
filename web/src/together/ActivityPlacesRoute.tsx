@@ -14,6 +14,9 @@ import './activity-places-route.css';
 
 const MeetingPlaceAssistant = lazy(() => import('../PlaceAssistantSheet'));
 const kindNames: Record<PlaceKind, string> = { LANDMARK: '명소', FOOD: '음식점', CAFE: '카페', STAY: '숙소', SHOP: '쇼핑', LEISURE: '레저' };
+// The family sample meets at the railway exit, distinct from Busan Metro Exit 2.
+// https://place.map.kakao.com/17491868
+const familyMeetingExit = { name: '부산역 2번 출구', address: '부산 동구 중앙대로 206', lat: 35.11500762086877, lng: 129.0410821453515 };
 export interface ActivityPlacesRouteProps {
   state: TogetherState; userId: string; groupId: string; activityId: string; places: Place[];
   onAction?: (action: ActivityPlaceAction) => boolean | Promise<boolean>;
@@ -62,8 +65,10 @@ function ActivityPlacesBody({ state, userId, groupId, activityId, places, onActi
   const meetingPoint = activity.meetingPoint.trim();
   const meetingPointName = meetingPoint.replace(/(?:^|\s*·\s*)(?:[01]?\d|2[0-3]):[0-5]\d$/, '').trim();
   const venueTitle = meetingPoint || '아직 정해지지 않았어요';
-  const directionsPlace = venue ?? (meetingPointName ? { name: meetingPointName, area: group.region } : undefined);
-  const venueHint = activity.venuePlaceId ? '선택한 장소의 현재 정보를 찾지 못했어요.' : '';
+  const familyRailwayExit = group.id === 'family-busan' && activity.id === 'family-next' && !activity.venuePlaceId
+    && meetingPointName === familyMeetingExit.name ? familyMeetingExit : undefined;
+  const directionsPlace = venue ?? familyRailwayExit ?? (meetingPointName ? { name: meetingPointName, area: group.region } : undefined);
+  const venueHint = activity.venuePlaceId ? '선택한 장소의 현재 정보를 찾지 못했어요.' : familyRailwayExit ? 'KTX 부산역 · 부산 동구 중앙대로 206' : '';
   const routeCount = days.reduce((count, day) => count + day.places.length, 0);
   const routeOnly = compactContext && routeCount > 0 && candidates.length === 0 && missingCandidateCount === 0;
   const activeView = routeCount ? routeOnly ? 'route' : view : 'candidates';

@@ -1,4 +1,6 @@
 import type { Place } from './data';
+import { fetchKakaoDrivingRoute } from './routeData.ts';
+import { ServiceError } from './serviceRequest.ts';
 
 export type DirectionsPlace = Pick<Place, 'name'> & Partial<Pick<Place, 'address' | 'lat' | 'lng' | 'area' | 'locationVerified'>>;
 export type GoogleTravelMode = 'walking' | 'driving' | 'transit';
@@ -76,10 +78,11 @@ export type KakaoRoute = {
   distanceMeters: number;
   durationSeconds: number;
   geometry: [number, number][];
-  mode?: 'transit';
+  mode?: 'transit' | 'walking';
   steps?: KakaoRouteStep[];
   transfers?: number;
   fareKrw?: number;
+  fareRangeKrw?: { min: number; max: number };
 };
 
 export function directionsCoordinates(place: DirectionsPlace): RouteCoordinates | null {
@@ -100,7 +103,9 @@ export function placeDirectionsEndpoint(value: string | undefined, siteOrigin: s
   try {
     if (value !== '/api/place-directions' && !value.startsWith('https://')) return null;
     const url = new URL(value, siteOrigin);
-    if (url.username || url.password || url.search || url.hash || url.pathname !== '/api/place-directions' ||
+    const pathAllowed = url.pathname === '/api/place-directions'
+      || url.origin === 'https://qefqqfonuljtxocjewkf.supabase.co' && url.pathname === '/functions/v1/moimin-place-directions';
+    if (url.username || url.password || url.search || url.hash || !pathAllowed ||
       (url.protocol !== 'https:' && (url.origin !== siteOrigin || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))) return null;
     return url;
   } catch { return null; }
@@ -116,9 +121,11 @@ function isKakaoRoute(value: unknown): value is KakaoRoute {
   return route.provider === 'kakao' && typeof route.distanceMeters === 'number' && Number.isFinite(route.distanceMeters) && route.distanceMeters > 0
     && typeof route.durationSeconds === 'number' && Number.isFinite(route.durationSeconds) && route.durationSeconds >= 0
     && geometry(route.geometry, 2)
-    && (route.mode === undefined || route.mode === 'transit')
+    && (route.mode === undefined || route.mode === 'transit' || route.mode === 'walking')
     && (route.transfers === undefined || Number.isInteger(route.transfers) && route.transfers >= 0)
     && (route.fareKrw === undefined || Number.isFinite(route.fareKrw) && route.fareKrw >= 0)
+    && (route.fareRangeKrw === undefined || route.fareRangeKrw && Number.isFinite(route.fareRangeKrw.min) && Number.isFinite(route.fareRangeKrw.max)
+      && route.fareRangeKrw.min >= 0 && route.fareRangeKrw.max >= route.fareRangeKrw.min)
     && (route.steps === undefined || Array.isArray(route.steps) && route.steps.length > 0 && route.steps.length <= 128
       && route.steps.every(step => step && ['WALKING', 'BUS', 'SUBWAY'].includes(step.mode) && typeof step.guidance === 'string' && step.guidance.length <= 2000
         && Number.isFinite(step.distanceMeters) && step.distanceMeters >= 0 && Number.isFinite(step.durationSeconds) && step.durationSeconds >= 0
@@ -126,20 +133,50 @@ function isKakaoRoute(value: unknown): value is KakaoRoute {
         && (step.vehicles === undefined || Array.isArray(step.vehicles) && step.vehicles.length <= 12 && step.vehicles.every(name => typeof name === 'string' && name.length <= 200))));
 }
 
-export async function fetchKakaoDirections(endpoint: URL, mode: KakaoRouteMode, origin: RouteCoordinates, destination: RouteCoordinates,
+async function directionsRequest<T>(signal: AbortSignal, request: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const lookup = new AbortController();
+  const cancel = () => lookup.abort(signal.reason);
+  if (signal.aborted) cancel();
+  else signal.addEventListener('abort', cancel, { once: true });
+  const timeout = setTimeout(() => lookup.abort(), 15_000);
+  try { return await request(lookup.signal); }
+  finally { clearTimeout(timeout); signal.removeEventListener('abort', cancel); }
+}
+
+export function fetchKakaoCarDirections(endpoint: URL, origin: RouteCoordinates, destination: RouteCoordinates,
   signal: AbortSignal): Promise<KakaoRoute | null> {
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    body: JSON.stringify({ mode, origin, destination }),
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'omit',
-    redirect: 'error',
-    cache: 'no-store',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+  return directionsRequest(signal, async requestSignal => {
+    try {
+      const route = await fetchKakaoDrivingRoute(endpoint, [{ id: 'origin', ...origin }, { id: 'destination', ...destination }], requestSignal);
+      return { provider: 'kakao', geometry: route.coordinates, distanceMeters: Math.round(route.distanceKm * 1000),
+        durationSeconds: Math.round(route.legs[0].minutes * 60) };
+    } catch (error) {
+      if (error instanceof ServiceError && error.status === 404) return null;
+      throw error;
+    }
   });
-  if (response.status === 404) return null;
-  if (!response.ok) throw new Error('Kakao directions request failed');
-  const value: unknown = await response.json();
-  if (!isKakaoRoute(value) || mode === 'transit' && (value.mode !== 'transit' || !value.steps?.length)) throw new Error('Invalid Kakao directions');
-  return value;
+}
+
+export function fetchKakaoDirections(endpoint: URL, mode: KakaoRouteMode, origin: RouteCoordinates, destination: RouteCoordinates,
+  signal: AbortSignal): Promise<KakaoRoute | null> {
+  return directionsRequest(signal, async requestSignal => {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      body: JSON.stringify({ mode, origin, destination }),
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'omit',
+      redirect: 'error',
+      cache: 'no-store',
+      signal: requestSignal,
+    });
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error('Kakao directions request failed');
+    const value: unknown = await response.json();
+    if (!isKakaoRoute(value)) throw new Error('Invalid Kakao directions');
+    const matchesMode = mode === 'transit' ? value.mode === 'transit' && value.steps?.some(step => step.mode === 'BUS' || step.mode === 'SUBWAY')
+      : mode === 'walking' ? (value.mode === undefined || value.mode === 'walking') && !value.steps?.some(step => step.mode !== 'WALKING')
+      : value.mode === undefined && !value.steps;
+    if (!matchesMode) throw new Error('Invalid Kakao directions');
+    return value;
+  });
 }
