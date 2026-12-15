@@ -50,6 +50,12 @@ npm run preview
 
 `?demo=report` 주소는 예시 약속과 후기를 보여주는 체험 모드입니다. 여기에 작성한 내용은 방문자의 브라우저에 저장됩니다. 대화 요약의 핵심 원문과 자연어 대화 검색에는 같은 한국어 모델을 사용합니다. 연결형 AI 서비스를 쓰려면 `/api/planning-ai`, `/api/chat-ai` 또는 해당 서비스의 HTTPS 주소를 구성합니다.
 
+## 카카오모빌리티 DAY 경로
+
+여행 지도는 `VITE_KAKAO_MAP_JAVASCRIPT_KEY`와 카카오 지도 JavaScript SDK에 등록한 웹 도메인을 사용합니다. 자동차 도로 경로는 `VITE_KAKAO_ROUTE_ENDPOINT`에 설정한 `moimin-day-route` Edge Function에서 계산합니다. 두 값은 로컬 `web/.env.local` 또는 GitHub Actions 변수에 설정합니다.
+
+`SPOTLOG_KAKAO_REST_API_KEY`는 Edge Function 서버 비밀값에만 등록합니다. 배포할 때 `supabase functions deploy moimin-day-route --project-ref <project-ref> --no-verify-jwt`를 사용하면 보고서 예시에서도 이 함수의 경로를 조회할 수 있습니다. 함수가 실제 도로 경로를 제공하지 못하면 화면에 추정 동선과 다시 조회 버튼이 표시됩니다.
+
 ## 공개 모임과 실제 계정
 
 Supabase 프로젝트에서 [`202612140001_moimin_groups.sql`](supabase/migrations/202612140001_moimin_groups.sql)을 적용한 다음 저장소의 GitHub Actions 변수 `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`(공개용 publishable 키), `VITE_MOIMIN_CLOUD_GROUPS=1`을 설정하고 Pages를 배포합니다. 앱에는 비공개 키가 필요하지 않습니다.

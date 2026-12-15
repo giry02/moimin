@@ -504,11 +504,6 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .route-map { position: relative; height: 245px; background: #ecebe6; }
 .route-map-overlay { position: absolute; z-index: 2; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .route-map-overlay path { fill: none; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-.route-overlay-casing { stroke: white; stroke-width: 10px; opacity: .98; }
-.route-overlay-line { stroke: #ff4f35; stroke-width: 5.5px; filter: drop-shadow(0 2px 2px rgba(35,26,22,.2)); }
-.route-marker { z-index: 5; width: 29px; height: 29px; display: grid; place-items: center; border: 3px solid white; border-radius: 50%; color: white; background: var(--accent); font-family: 'DM Sans', sans-serif; font-size: 10px; font-weight: 800; box-shadow: 0 3px 9px rgba(0,0,0,.25); }
-.route-traveler { z-index: 4; width: 37px; height: 37px; display: grid; place-items: center; border: 3px solid white; border-radius: 50%; color: white; background: #242422; box-shadow: 0 5px 18px rgba(26,22,20,.34), 0 0 0 7px rgba(255,79,53,.16); pointer-events: none; }
-.route-traveler span { display: block; font-size: 17px; font-weight: 900; line-height: 1; }
 .maplibregl-ctrl-attrib { font-size: 8px !important; }
 .route-leg-list { border-top: 1px solid #ecebe6; background: white; }
 .route-leg { min-height: 72px; padding: 12px 13px; display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 9px; border-bottom: 1px solid #efeee9; }
@@ -900,7 +895,6 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .day-heading p { font-size: var(--type-subhead); line-height: 1.65; }
 .map-label { height: 48px; }
 .map-label span, .map-label strong { font-size: var(--type-micro); }
-.route-marker { font-size: var(--type-micro); }
 .route-summary strong, .route-summary span { font-size: var(--type-caption); line-height: var(--leading-caption); }
 .route-summary span { white-space: normal; }
 .story-text-block h3 { font-size: var(--type-title); }

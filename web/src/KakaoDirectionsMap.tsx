@@ -9,8 +9,12 @@ export type KakaoMaps = {
   LatLng: new (lat: number, lng: number) => LatLng;
   LatLngBounds: new () => Bounds;
   Map: new (element: HTMLElement, options: { center: LatLng; level: number; scrollwheel: boolean }) => KakaoMap;
-  Polyline: new (options: { map: KakaoMap; path: LatLng[]; strokeWeight: number; strokeColor: string; strokeOpacity: number; strokeStyle?: string }) => { setMap: (map: null) => void };
+  Polyline: new (options: { map: KakaoMap; path: LatLng[]; strokeWeight: number; strokeColor: string; strokeOpacity: number; strokeStyle?: string; zIndex?: number }) => { setMap: (map: null) => void };
   Marker: new (options: { map: KakaoMap; position: LatLng; title: string }) => { setMap: (map: null) => void };
+  CustomOverlay?: new (options: { map: KakaoMap; position: LatLng; content: HTMLElement; clickable?: boolean; xAnchor?: number; yAnchor?: number; zIndex?: number }) => {
+    setMap: (map: null) => void;
+    setPosition: (point: LatLng) => void;
+  };
   event?: { addListener: (target: object, type: string, handler: () => void) => void; removeListener: (target: object, type: string, handler: () => void) => void };
 };
 const getMaps = () => (window as Window & { kakao?: { maps?: KakaoMaps } }).kakao?.maps;

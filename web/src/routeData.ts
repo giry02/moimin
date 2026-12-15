@@ -1,6 +1,5 @@
 import type { Place } from './data';
 import {isRecord,requestJson,ServiceError} from './serviceRequest.ts';
-type RouteSource = 'ROAD' | 'ESTIMATE';
 
 interface RouteLeg {
   from: Place;
@@ -10,13 +9,12 @@ interface RouteLeg {
   mode: 'WALK' | 'DRIVE';
 }
 
-export interface RouteResult {
-  source: RouteSource;
+export type RouteResult = {
   coordinates: Array<[number, number]>;
   distanceKm: number;
   minutes: number;
   legs: RouteLeg[];
-}
+} & ({ source: 'ROAD'; provider: 'KAKAO' | 'NAVER' | 'OSRM' } | { source: 'ESTIMATE'; provider?: never });
 
 interface OsrmRoutePayload {
   code?: string;
@@ -87,11 +85,69 @@ export function validateServiceRoute(value:unknown,places:Place[]):RouteResult {
     ||!Array.isArray(value.legs)||value.legs.length!==places.length-1
     ||value.legs.some(p=>!isRecord(p)||typeof p.distanceMeters!=='number'||!Number.isFinite(p.distanceMeters)||p.distanceMeters<0||typeof p.durationSeconds!=='number'||!Number.isFinite(p.durationSeconds)||p.durationSeconds<0))throw new ServiceError(502,'invalid-route');
   const legs=value.legs.map((p,index)=>({from:places[index],to:places[index+1],distanceKm:p.distanceMeters/1000,minutes:Math.ceil(p.durationSeconds/60),mode:routeMode(places[index+1])}));
-  return {source:'ROAD',coordinates:value.coordinates,distanceKm:legs.reduce((n,p)=>n+p.distanceKm,0),minutes:legs.reduce((n,p)=>n+p.minutes,0),legs};
+  return {source:'ROAD',provider:'NAVER',coordinates:value.coordinates,distanceKm:legs.reduce((n,p)=>n+p.distanceKm,0),minutes:legs.reduce((n,p)=>n+p.minutes,0),legs};
 }
 export async function fetchServiceRoute(endpoint:string,places:Place[],signal:AbortSignal):Promise<RouteResult>{
   const value=await requestJson(endpoint,{method:'POST',redirect:'error',signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:'DRIVE',visits:places.map(p=>({visitId:p.visitId??p.id,lat:p.lat,lng:p.lng}))})},8000);
   return validateServiceRoute(value,places);
+}
+
+export function kakaoDayRouteEndpoint(value: string, siteOrigin: string): URL | null {
+  const relative = value.startsWith('/api/');
+  if (!relative && !value.startsWith('https://')) return null;
+  try {
+    const endpoint = new URL(value, siteOrigin);
+    const local = endpoint.origin === siteOrigin && ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname);
+    if ((relative && !endpoint.pathname.startsWith('/api/')) || (endpoint.protocol !== 'https:' && !local)
+      || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) return null;
+    return endpoint;
+  } catch { return null; }
+}
+
+const kakaoMaxStops = 32;
+const kakaoMaxRoutePoints = 20_000;
+
+function kakaoDayStops(places: Place[]) {
+  const visitIds = places.map(place => place.visitId ?? place.id);
+  const idsValid = visitIds.every(id => /^[a-z\d][a-z\d._:-]{0,159}$/i.test(id)) && new Set(visitIds).size === places.length;
+  return places.map(({ lat, lng }, index) => ({ id: idsValid ? visitIds[index] : `stop-${index + 1}`, lat, lng }));
+}
+
+function isDistanceOrTime(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+/** Accept only Kakao driving geometry with legs in the requested visit order. */
+export function validateKakaoDayRoute(value: unknown, places: Place[]): RouteResult {
+  const stops = kakaoDayStops(places);
+  if (!isRecord(value) || value.provider !== 'KAKAO' || !isDistanceOrTime(value.distanceKm) || value.distanceKm === 0
+    || stops.length < 2 || stops.length > kakaoMaxStops
+    || !Array.isArray(value.coordinates) || value.coordinates.length < 2 || value.coordinates.length > kakaoMaxRoutePoints
+    || value.coordinates.some(point => !Array.isArray(point) || point.length !== 2 || !point.every(Number.isFinite)
+      || Math.abs(point[0]) > 180 || Math.abs(point[1]) > 90 || (point[0] === 0 && point[1] === 0))
+    || !Array.isArray(value.legs) || value.legs.length !== stops.length - 1
+    || value.legs.some((leg, index) => !isRecord(leg) || leg.fromId !== stops[index].id || leg.toId !== stops[index + 1].id
+      || !isDistanceOrTime(leg.distanceKm) || !isDistanceOrTime(leg.minutes))) {
+    throw new ServiceError(502, 'invalid-kakao-route');
+  }
+
+  const legs = value.legs.map((leg, index) => ({ from: places[index], to: places[index + 1],
+    distanceKm: leg.distanceKm, minutes: Math.ceil(leg.minutes), mode: routeMode(places[index + 1]) }));
+  return { source: 'ROAD', provider: 'KAKAO', coordinates: value.coordinates, distanceKm: value.distanceKm,
+    minutes: legs.reduce((total, leg) => total + leg.minutes, 0), legs };
+}
+
+export async function fetchKakaoDayRoute(endpoint: URL | null, places: Place[], signal: AbortSignal): Promise<RouteResult> {
+  if (!endpoint) throw new ServiceError(0, 'unconfigured');
+  const stops = kakaoDayStops(places);
+  if (stops.length < 2 || stops.length > kakaoMaxStops) throw new ServiceError(400, 'invalid-kakao-stops');
+  const response = await fetch(endpoint, {
+    method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ stops }),
+    credentials: 'omit', redirect: 'error', cache: 'no-store', signal,
+  });
+  if (!response.ok) throw new ServiceError(response.status, 'kakao-route-request-failed');
+  return validateKakaoDayRoute(await response.json(), places);
 }
 
 export const makeEstimatedRoute = (places: Place[]): RouteResult => {
@@ -130,6 +186,7 @@ export const fetchRoadRoute = async (places: Place[], signal: AbortSignal): Prom
   });
   return {
     source: 'ROAD',
+    provider: 'OSRM',
     coordinates: geometry,
     distanceKm: legs.reduce((sum, leg) => sum + leg.distanceKm, 0),
     minutes: legs.reduce((sum, leg) => sum + leg.minutes, 0),

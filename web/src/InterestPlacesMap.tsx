@@ -5,6 +5,7 @@ import type { Place } from './data';
 import { hasLocation } from './tripPlan';
 import { interestKindLabels } from './interestCollectionStore';
 import { canCreateWebGl2Context } from './webGlSupport';
+import { watchRasterMapStartup } from './rasterMapStartup';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import './interest-places-map.css';
@@ -40,14 +41,16 @@ export default function InterestPlacesMap({ places, onSelectPlace, heading = 'ì 
     let disposed = false, instance: MapInstance | null = null;
     const markers: MapMarker[] = [];
     let observer: ResizeObserver | null = null, frame: number | null = null;
+    let stopWatchingMap: (() => void) | undefined;
     setLoaded(false);
     const fail = () => { if (!disposed) setError(true); };
-    const deadline = window.setTimeout(fail, 12000);
+    const moduleDeadline = window.setTimeout(fail, 12_000);
     const resize = () => {
       if (frame !== null) cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => { frame = null; if (!disposed) instance?.resize(); });
     };
     void import('maplibre-gl').then(({ AttributionControl, LngLatBounds, Map: MapLibreMap, Marker, setWorkerUrl }) => {
+      window.clearTimeout(moduleDeadline);
       if (disposed || !container.current) return;
       setWorkerUrl(mapWorkerUrl);
       const map = new MapLibreMap({
@@ -65,8 +68,8 @@ export default function InterestPlacesMap({ places, onSelectPlace, heading = 'ì 
         return;
       }
       instance = map;
+      stopWatchingMap = watchRasterMapStartup(map, 'osm', fail, () => { if (!disposed) setLoaded(true); });
       map.addControl(new AttributionControl({ compact: true }), 'bottom-right');
-      map.on('error', fail);
       const bounds = new LngLatBounds();
       const samePosition = new Map<string, number>();
       for (const place of mappable) {
@@ -93,17 +96,13 @@ export default function InterestPlacesMap({ places, onSelectPlace, heading = 'ì 
         const offset: [number, number] = offsetIndex ? [offsetIndex % 2 ? 22 : -22, -Math.ceil(offsetIndex / 2) * 20] : [0, 0];
         markers.push(new Marker({ element: pin, anchor: 'bottom', offset }).setLngLat([place.lng, place.lat]).addTo(map));
       }
-      map.on('load', () => {
-        if (disposed) return;
-        window.clearTimeout(deadline);
-        map.fitBounds(bounds, { padding: 44, maxZoom: 14, duration: 0 });
-        map.resize(); setLoaded(true);
-      });
+      map.fitBounds(bounds, { padding: 44, maxZoom: 14, duration: 0 });
+      map.resize();
       if (typeof ResizeObserver !== 'undefined' && container.current) { observer = new ResizeObserver(resize); observer.observe(container.current); }
       window.addEventListener('resize', resize);
     }).catch(fail);
     return () => {
-      disposed = true; window.clearTimeout(deadline);
+      disposed = true; window.clearTimeout(moduleDeadline); stopWatchingMap?.();
       observer?.disconnect(); window.removeEventListener('resize', resize);
       if (frame !== null) cancelAnimationFrame(frame);
       markers.forEach(marker => marker.remove()); instance?.remove();
