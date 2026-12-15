@@ -1,0 +1,20 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="kr.moimin.android.preview" android:versionCode="3" android:versionName="1.0.2">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <application android:allowBackup="false" android:debuggable="false" android:label="스팟인모임"
+        android:theme="@style/Moimin" android:icon="@drawable/launcher" android:roundIcon="@drawable/launcher"
+        android:usesCleartextTraffic="false" android:enableOnBackInvokedCallback="false" android:supportsRtl="true">
+        <activity android:name="kr.moimin.android.MainActivity"
+            android:windowSoftInputMode="adjustResize|stateAlwaysHidden" android:exported="true"
+            android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <provider android:name="kr.moimin.android.CaptureProvider" android:authorities="kr.moimin.android.preview.capture" android:exported="false" android:grantUriPermissions="true"/>
+    </application>
+</manifest>

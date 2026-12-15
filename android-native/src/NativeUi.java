@@ -1,0 +1,168 @@
+package kr.moimin.android;
+
+import android.app.*;
+import android.content.*;
+import android.content.res.ColorStateList;
+import android.graphics.*;
+import android.graphics.drawable.*;
+import android.net.Uri;
+import android.os.*;
+import android.text.*;
+import android.util.LruCache;
+import android.view.*;
+import android.view.inputmethod.*;
+import android.widget.*;
+import java.io.*;
+import java.util.concurrent.*;
+
+abstract class NativeUi extends Activity {
+    static final int WHITE=0xffffffff,INK=0xff191b20, GRAY=0xff636971, LIGHT=0xfff5f6f7,
+        LINE=0xffe9eaec, CORAL=0xffea593e, RED=0xffb63b25, BLUSH=0xffffeee9, MID=0xff858991,
+        TEAL=0xff13715e, MATCH=-1, WRAP=-2;
+    LinearLayout header;
+    abstract void go(String target);
+    abstract void back();
+    abstract boolean showNav();
+    abstract String activeTab();
+    private final ExecutorService pictures=Executors.newFixedThreadPool(2);
+    private final LruCache<String,Bitmap> cache=new LruCache<String,Bitmap>(16*1024*1024){
+        @Override protected int sizeOf(String key, Bitmap value){return value.getAllocationByteCount();}
+    };
+    private Toast currentToast;
+    int dp(int unit){return Math.round(unit*getResources().getDisplayMetrics().density);}
+    void toast(String s){ if(currentToast!=null)currentToast.cancel();currentToast=Toast.makeText(this,s,Toast.LENGTH_SHORT);currentToast.show(); }
+    void dismissKeys(){
+        View f=getCurrentFocus();
+        if(f!=null){((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(f.getWindowToken(),0);f.clearFocus();}
+    }
+    LinearLayout col(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.VERTICAL);return v;}
+    LinearLayout row(){LinearLayout v=new LinearLayout(this);v.setGravity(Gravity.CENTER_VERTICAL);return v;}
+    void pad(View v,int x,int y){v.setPadding(dp(x),dp(y),dp(x),dp(y));}
+    LinearLayout.LayoutParams lp(int w,int h){return new LinearLayout.LayoutParams(w,h);}
+    LinearLayout.LayoutParams fill(){return new LinearLayout.LayoutParams(0,WRAP,1f);}
+    LinearLayout.LayoutParams rest(){return new LinearLayout.LayoutParams(MATCH,0,1f);}
+    void gap(LinearLayout v,int n){v.addView(new Space(this),v.getOrientation()==LinearLayout.VERTICAL?lp(1,dp(n)):lp(dp(n),1));}
+    void line(LinearLayout v){View sep=new View(this); sep.setBackgroundColor(LINE);v.addView(sep,MATCH,Math.max(1,dp(1)/2));}
+    GradientDrawable bg(int color,int radius){GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(radius));return g;}
+    GradientDrawable border(int color,int radius){GradientDrawable g=bg(color,radius);g.setStroke(dp(1),LINE);return g;}
+    void tappable(View v,Runnable r){
+        v.setOnClickListener(x->r.run());v.setFocusable(true);
+        v.setForeground(new RippleDrawable(ColorStateList.valueOf(0x1b7a7e86),null,bg(WHITE,12)));
+    }
+    TextView txt(String s,int size,int color,boolean bold){
+        TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(color);
+        v.setIncludeFontPadding(false);v.setLineSpacing(dp(3),1f);v.setLetterSpacing(-.015f);
+        if(bold) v.setTypeface(Typeface.create("sans-serif-medium",Typeface.BOLD));
+        return v;
+    }
+    TextView limit(TextView v,int lines){v.setMaxLines(lines);v.setEllipsize(TextUtils.TruncateAt.END);return v;}
+    TextView btn(String s,boolean dark,Runnable r){
+        TextView v=txt(s,15,dark?WHITE:INK,true);v.setGravity(Gravity.CENTER);v.setMinHeight(dp(49));
+        v.setBackground(dark?bg(INK,14):border(WHITE,14));pad(v,13,11);tappable(v,r);return v;
+    }
+    TextView chip(String s,boolean on,Runnable r){
+        TextView v=txt(s,13,on?WHITE:GRAY,true);v.setGravity(Gravity.CENTER);
+        v.setBackground(bg(on?INK:LIGHT,20));pad(v,14,9);v.setMinHeight(dp(37));v.setSelected(on);tappable(v,r);return v;
+    }
+    TextView link(String s,int color,Runnable r){
+        TextView v=txt(s,14,color,true);v.setGravity(Gravity.CENTER);v.setMinHeight(dp(44));pad(v,6,8);tappable(v,r);return v;
+    }
+    TextView badge(String s,int fg,int color){
+        TextView v=txt(s,12,fg,true);v.setBackground(bg(color,8));pad(v,9,5);v.setGravity(Gravity.CENTER);return v;
+    }
+    EditText input(String hint,String value,int max){
+        EditText v=new EditText(this);v.setSingleLine(true);v.setTextSize(15);v.setTextColor(INK);v.setHintTextColor(MID);v.setHint(hint);v.setText(value);
+        v.setBackground(bg(LIGHT,12));pad(v,14,12);v.setMinHeight(dp(50));v.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});
+        v.setImeOptions(EditorInfo.IME_ACTION_DONE|EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        return v;
+    }
+    Drawable iconDraw(String key,int color,int size){
+        int id=getResources().getIdentifier(key.equals("launcher")?key:"ic_"+key,"drawable",getPackageName());
+        Drawable d=getDrawable(id).mutate();if(color!=0)d.setTint(color);d.setBounds(0,0,dp(size),dp(size));return d;
+    }
+    ImageView icon(String key,int size,int color){
+        ImageView img=new ImageView(this);img.setImageDrawable(iconDraw(key,color,size));img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        img.setLayoutParams(lp(dp(size),dp(size)));img.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);return img;
+    }
+    ImageView action(String key,String label,Runnable r){
+        ImageView v=icon(key,22,INK);v.setContentDescription(label);v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        v.setLayoutParams(lp(dp(44),dp(44)));pad(v,11,11);tappable(v,r);return v;
+    }
+    void withIcon(TextView text,String key,int color,int size){
+        text.setCompoundDrawables(iconDraw(key,color,size),null,null,null);text.setCompoundDrawablePadding(dp(6));
+    }
+    LinearLayout section(LinearLayout parent,String title,String label,Runnable r){
+        LinearLayout row=row();row.setMinimumHeight(dp(50));row.addView(txt(title,18,INK,true),fill());
+        if(label!=null)row.addView(link(label,GRAY,r));parent.addView(row,MATCH,WRAP);return row;
+    }
+    void option(LinearLayout parent,String iconName,String title,String note,Runnable r){
+        LinearLayout v=row();v.setMinimumHeight(dp(56));pad(v,0,12);v.addView(icon(iconName,20,INK));gap(v,13);
+        LinearLayout c=col();c.addView(txt(title,15,INK,true)); if(!TextUtils.isEmpty(note)){gap(c,4);c.addView(txt(note,13,GRAY,false));}
+        v.addView(c,fill());gap(v,8);v.addView(icon("chevronright",17,MID));tappable(v,r);parent.addView(v,MATCH,WRAP);
+    }
+    LinearLayout strip(LinearLayout parent){
+        HorizontalScrollView scroll=new HorizontalScrollView(this);scroll.setHorizontalScrollBarEnabled(false);scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout v=row();scroll.addView(v,WRAP,WRAP);parent.addView(scroll,MATCH,WRAP);return v;
+    }
+    LinearLayout scroll(LinearLayout parent){
+        ScrollView sv=new ScrollView(this);sv.setVerticalScrollBarEnabled(false);sv.setFillViewport(true);
+        LinearLayout v=col();v.setPadding(dp(18),0,dp(18),dp(28));sv.addView(v,MATCH,WRAP);parent.addView(sv,rest());return v;
+    }
+    LinearLayout screen(String title,boolean leading){
+        dismissKeys();
+        LinearLayout root=col();root.setBackgroundColor(WHITE);root.setFocusableInTouchMode(true);
+        header=row();header.setPadding(dp(leading?4:18),dp(4),dp(10),dp(4));header.setMinimumHeight(dp(56));
+        if(leading)header.addView(action("arrowleft","뒤로",this::back));
+        if(!TextUtils.isEmpty(title)){
+            header.addView(limit(txt(title,leading?19:23,INK,true),2),fill());root.addView(header,MATCH,WRAP);
+        }
+        LinearLayout body=col();root.addView(body,rest());
+        if(showNav()){
+            line(root);LinearLayout nav=row();pad(nav,2,2);
+            String[] targets={"home","find","mine","chats","profile"};
+            String[] labels={"홈","모임 찾기","내 모임","대화함","마이"};
+            String[] icons={"house","compass","users","messagecircle","circleuserround"};
+            for(int i=0;i<targets.length;i++){
+                String target=targets[i];boolean active=target.equals(activeTab());int tint=active?INK:GRAY;
+                LinearLayout item=col();item.setGravity(Gravity.CENTER);item.setMinimumHeight(dp(59));pad(item,0,6);
+                item.addView(icon(icons[i],22,active?CORAL:tint));gap(item,4);
+                TextView t=txt(labels[i],11,tint,active);t.setGravity(Gravity.CENTER);item.addView(t);
+                item.setSelected(active);tappable(item,()->go(target));nav.addView(item,fill());
+            }
+            root.addView(nav,MATCH,WRAP);
+        }
+        setContentView(root);root.requestFocus();return body;
+    }
+    private InputStream imageStream(String path) throws Exception{
+        if(path.startsWith("content://"))return getContentResolver().openInputStream(Uri.parse(path));
+        return getAssets().open(path);
+    }
+    ImageView photo(String path,int size,int radius){
+        ImageView v=new ImageView(this);v.setScaleType(ImageView.ScaleType.CENTER_CROP);v.setLayoutParams(lp(dp(size),dp(size)));
+        v.setBackground(bg(0xffedece9,radius));v.setClipToOutline(true);
+        if(path==null||path.isEmpty()){
+            v.setImageDrawable(iconDraw("mappin",0xffafa99f,26));v.setScaleType(ImageView.ScaleType.CENTER);return v;
+        }
+        String key=path+"@"+size;Bitmap previous=cache.get(key);
+        if(previous!=null){v.setImageBitmap(previous);return v;}
+        int target=Math.min(1440,dp(size));
+        pictures.execute(()->{
+            if(isDestroyed())return;
+            Bitmap image=cache.get(key);
+            if(image==null){
+                BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;
+                try(InputStream in=imageStream(path)){BitmapFactory.decodeStream(in,null,o);}catch(Exception ignored){return;}
+                if(o.outWidth<=0||o.outHeight<=0)return;
+                o.inSampleSize=1;
+                while(Math.max(o.outWidth,o.outHeight)/o.inSampleSize>=target*2)o.inSampleSize*=2;
+                o.inJustDecodeBounds=false;
+                try(InputStream in=imageStream(path)){image=BitmapFactory.decodeStream(in,null,o);}catch(Exception ignored){return;}
+                if(image==null)return;
+                cache.put(key,image);
+            }
+            Bitmap ready=image;
+            runOnUiThread(()->{if(!isDestroyed())v.setImageBitmap(ready);});
+        });return v;
+    }
+    @Override protected void onDestroy(){pictures.shutdownNow();cache.evictAll();super.onDestroy();}
+}

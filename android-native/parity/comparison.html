@@ -1,0 +1,17 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>스팟인모임 · 웹과 Android 화면 비교</title>
+<style>
+*{box-sizing:border-box}body{background:#f8f8f6;color:#1e201f;margin:0;font:15px/1.5 system-ui,'Malgun Gothic',sans-serif;word-break:keep-all}main{max-width:980px;margin:auto;padding:22px clamp(12px,3vw,32px) 36px}h1{font-size:clamp(21px,3vw,27px);letter-spacing:-1px;margin:0 0 4px}header p{margin:0;color:#5e635f;font-size:13px}nav{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:18px 0 10px}button{appearance:none;cursor:pointer;font:inherit;font-size:13px;font-weight:600;padding:7px 11px;border:1px solid #dedfdb;color:inherit;border-radius:9px;background:white}button[aria-pressed=true]{background:#191a19;color:#fff;border-color:#191a19}button:focus-visible{outline:3px solid #548676;outline-offset:2px}section{display:grid;grid-template-columns:1fr 1fr;gap:clamp(8px,2vw,20px);max-width:min(100%,calc((100vh - 230px) * 1.13));margin:auto}figure{min-width:0;margin:0}figcaption{margin:6px 0 10px;font-size:14px;font-weight:650;text-align:center}img{display:block;width:100%;height:auto;border-radius:10px;border:1px solid #dedfdb}footer{display:flex;justify-content:center;gap:16px;align-items:center;margin:18px auto 0;font-size:13px}footer button{font-size:18px;padding:3px 16px}@media(max-width:740px),(max-height:650px){section{max-width:100%}header p{font-size:12px}figcaption{font-size:12px}button{font-size:12px}}
+</style></head>
+<body><main><header><h1>스팟인모임 화면 비교</h1><p>Android 14 에뮬레이터에서 같은 크기(412 × 732)로 열었습니다. 화면 이름을 누르거나 좌우 방향키로 이동하세요.</p></header>
+<nav aria-label="화면 선택"></nav>
+<section><figure><figcaption>GitHub 배포본</figcaption><a target="_blank"><img alt=""></a></figure><figure><figcaption>Android APK 1.0.2</figcaption><a target="_blank"><img alt=""></a></figure></section>
+<footer><button aria-label="이전 화면" id="prev">←</button><span aria-live="polite"></span><button aria-label="다음 화면" id="next">→</button></footer></main>
+<script>
+const samples=/* verified captures */[];
+const nav=document.querySelector('nav');let active=0;
+function choose(index){active=(samples.length+index)%samples.length;const pair=samples[active];[...nav.children].forEach((b,k)=>b.setAttribute('aria-pressed',k===active?'true':'false'));document.querySelectorAll('img').forEach((img,i)=>{img.src=pair.frames[i];img.alt=pair.name+(i?' 앱':' 웹');img.parentElement.removeAttribute('target');img.parentElement.removeAttribute('href')});document.querySelector('footer span').textContent=(active+1)+' / '+samples.length+'　'+pair.name;}
+samples.forEach((s,i)=>{let b=document.createElement('button');b.textContent=s.name;b.onclick=()=>choose(i);nav.appendChild(b)});
+document.querySelector('#prev').onclick=()=>choose(active-1);document.querySelector('#next').onclick=()=>choose(active+1);
+document.onkeydown=e=>{if(e.key==='ArrowLeft')choose(active-1);if(e.key==='ArrowRight')choose(active+1)};choose(0)
+</script></body></html>

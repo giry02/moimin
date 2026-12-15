@@ -1,0 +1,20 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="kr.moimin.android.preview" android:versionCode="1" android:versionName="1.0.0-preview">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <application android:allowBackup="false" android:debuggable="false" android:label="모이민"
+        android:theme="@style/Moimin" android:icon="@drawable/launcher" android:roundIcon="@drawable/launcher"
+        android:usesCleartextTraffic="false" android:enableOnBackInvokedCallback="false" android:supportsRtl="true">
+        <activity android:name="kr.moimin.android.MainActivity"
+            android:windowSoftInputMode="adjustResize|stateAlwaysHidden" android:exported="true"
+            android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <activity android:name="kr.moimin.android.MeetingMap" android:exported="false"/>
+    </application>
+</manifest>
