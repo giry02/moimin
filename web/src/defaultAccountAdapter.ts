@@ -4,7 +4,7 @@ import { createSocialAccountAdapter } from './socialAccountService.ts';
 import { createSupabaseAccountAdapter } from './supabaseAccountService.ts';
 import { getSpotlogSupabase, hasSpotlogSupabaseSettings, parseSpotlogSupabasePublicSettings } from './supabaseClient.ts';
 import { clearMoiminPushBeforeSignOut } from './group-site/moiminWebPush.ts';
-import { reportDataMode, reportSampleMode, reportSampleStorageKey } from './reportSample.ts';
+import { reportDataMode, reportLoginMode, reportSampleMode, reportSampleStorageKey } from './reportSample.ts';
 
 const endpoint = import.meta.env?.VITE_ACCOUNT_ENDPOINT ?? '';
 const supabaseRequested = hasSpotlogSupabaseSettings();
@@ -21,7 +21,7 @@ export const defaultAccountAdapter = mode === 'SERVICE' ? createSocialAccountAda
     clearNotificationSubscription: clearMoiminPushBeforeSignOut,
   })
   : mode === 'REVIEW' ? createReviewAccountAdapter(undefined, {
-    initiallySignedIn: shouldStartReportDemo({ reportSample: reportSampleMode, development: Boolean(import.meta.env?.DEV), reviewMode: import.meta.env?.VITE_ACCOUNT_REVIEW_MODE, endpoint, supabaseRequested: supabaseRequested && !isolatedMoiminDemo }),
-    ...(reportDataMode ? { sessionKey: reportSampleStorageKey('spotlog.review.account.session.v1') } : {}),
+    initiallySignedIn: shouldStartReportDemo({ reportSample: reportSampleMode && !reportLoginMode, development: Boolean(import.meta.env?.DEV), reviewMode: import.meta.env?.VITE_ACCOUNT_REVIEW_MODE, endpoint, supabaseRequested: supabaseRequested && !isolatedMoiminDemo }),
+    ...(reportDataMode ? { sessionKey: reportSampleStorageKey(reportLoginMode ? 'spotlog.review.explicit-login.session.v1' : 'spotlog.review.account.session.v1') } : {}),
   })
   : createSocialAccountAdapter('');

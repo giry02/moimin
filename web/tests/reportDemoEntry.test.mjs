@@ -26,6 +26,7 @@ test('only an explicit enabled report demo with no real account configuration st
   ]) assert.equal(shouldStartReportDemo(options), false);
   assert.equal(selectAccountAdapterMode({ endpoint: 'https://accounts.example.test', development: true, reportSample: true }), 'SERVICE');
   assert.equal(selectAccountAdapterMode({ endpoint: '', development: false, reviewMode: '1', supabaseRequested: true }), 'SUPABASE');
+  assert.equal(selectAccountAdapterMode({ endpoint: '', development: false, reviewMode: '1', supabaseRequested: true, reportSample: true }), 'REVIEW');
 });
 
 test('direct demo starts with an explicit review identity without reading or changing the ordinary account key', async () => {

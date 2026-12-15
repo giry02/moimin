@@ -17,6 +17,7 @@
 .account-review-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
 .account-review-heading>strong,.account-review-notice>p{font-size:var(--type-subhead);margin:0;line-height:1.6;}
 .account-review-notice .ui-button{justify-self:start;min-height:36px;font-size:var(--type-subhead);}
+.account-review-link{justify-self:stretch;text-decoration:none;}
 .social-login-buttons .ui-button{width:100%;min-height:48px;font-size:var(--type-subhead);border-radius:12px;}
 .social-login-google{background:white;color:var(--ink);border:1px solid #c7c7c2;}
 .social-login-apple{background:#171716;color:white;}

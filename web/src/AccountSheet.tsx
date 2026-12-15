@@ -9,6 +9,7 @@ import { isLoginProvider, validEmail, validSignupPassword, type AccountIntent, t
 import { defaultAccountAdapter as defaultAdapter } from './defaultAccountAdapter';
 import { ACCOUNT_METHODS, accountProviderName as providerName } from './accountMethods';
 import { initialEmailLoginCredentials } from './accountEntry';
+import { reportLoginHref } from './reportSample';
 import { useAccount, type AccountView, type AccountEntry } from './accountContext';
 import { ServiceError } from './serviceRequest';
 import { isNativeShell } from './nativeBridge';
@@ -127,6 +128,8 @@ export function AccountSheet({ onClose, adapter: suppliedAdapter, initialView = 
     else if (view === 'reset' && validEmail(email)) void run(async signal => { await adapter.resetPassword(email, signal); if (!signal.aborted) setNotice('사용 가능한 계정이면 재설정 안내가 발송돼요. 이메일을 확인해 주세요.'); });
   };
   const title = view === 'delete' ? '회원 탈퇴' : view === 'reset' ? '비밀번호 찾기' : member ? '내 계정' : view === 'signup' ? '회원가입' : view === 'signup-terms' ? '이메일 회원가입 · 약관 동의' : view === 'signup-details' ? '회원가입 · 정보 입력' : view === 'consent' ? '가입 약관 확인' : view === 'social' ? providerName(selected) + (intent === 'signup' ? ' 회원가입' : ' 로그인') : view === 'email-login' ? '이메일 로그인' : view === 'verify' ? '이메일 인증' : '로그인';
+  const reviewLink = reportLoginHref && !reviewAccount &&
+    <a className="ui-button ui-button--secondary ui-button--regular account-review-link" href={reportLoginHref}>검수 계정으로 체험하기</a>;
   const passwordBoundary = `${view}:${intent}:${selected}:${session.state}:${member?.id ?? ''}:${account?.session.state === 'SIGNED_IN' ? account.session.user.id : account?.session.state ?? ''}:${passwordResetVersion}`;
   return <BottomSheet title={title} onClose={close}><div className="account-form">
     {reason && !member && <p className="account-notice">{reason} 로그인 후 돌아와서 직접 완료해 주세요.</p>}
@@ -151,6 +154,7 @@ export function AccountSheet({ onClose, adapter: suppliedAdapter, initialView = 
         <div className="account-welcome"><strong>{view === 'signup' ? '어떤 방식으로 가입할까요?' : '어떤 계정으로 로그인할까요?'}</strong><p>{view === 'signup' ? '원하는 가입 방식을 선택해 주세요.' : '가입할 때 사용한 방식을 선택해 주세요.'}</p></div>
         <div className="account-method-buttons" aria-label={view === 'signup' ? '회원가입 방식' : '로그인 방식'}>{ACCOUNT_METHODS.map(provider => <Button key={provider} variant="secondary" className={'account-method account-method-' + provider.toLowerCase()} disabled={busy} onClick={() => provider === 'EMAIL' ? changeView(view === 'signup' ? 'signup-terms' : 'email-login') : begin(provider, view)}>{provider === 'EMAIL' ? <Mail size={20} aria-hidden="true" /> : <span className="account-method-symbol" aria-hidden="true">{provider === 'KAKAO' ? 'K' : provider === 'NAVER' ? 'N' : provider === 'GOOGLE' ? 'G' : 'A'}</span>}<span>{providerName(provider)}로 {view === 'signup' ? '회원가입' : '로그인'}</span><ChevronRight size={18} aria-hidden="true" /></Button>)}</div>
         <div className="account-method-switch"><span>{view === 'signup' ? '이미 계정이 있나요?' : '아직 계정이 없나요?'}</span><Button variant="ghost" size="compact" disabled={busy} onClick={() => changeView(view === 'signup' ? 'login' : 'signup')}>{view === 'signup' ? '로그인' : '회원가입'}</Button></div>
+        {view === 'login' && reviewLink}
         <div className="account-policy-links"><PolicyLink id="terms" bundle={bundle} label="이용약관" /><PolicyLink id="privacy" bundle={bundle} label="개인정보 처리방침" /></div>
         <Button variant="ghost" size="compact" onClick={close}>둘러보기 계속</Button>
       </>}
@@ -168,6 +172,7 @@ export function AccountSheet({ onClose, adapter: suppliedAdapter, initialView = 
           <Button type="submit" disabled={!connected || !validEmail(email) || !password} loading={busy}>이메일로 로그인</Button>
         </form>
         <div className="account-inline-actions"><Button variant="ghost" size="compact" disabled={busy} onClick={() => { setIntent('signup'); changeView('signup-terms'); }}>이메일 회원가입</Button><Button variant="ghost" size="compact" disabled={busy} onClick={() => changeView('reset')}>비밀번호 찾기</Button></div>
+        {reviewLink}
         <div className="account-policy-links"><PolicyLink id="terms" bundle={bundle} label="이용약관" /><PolicyLink id="privacy" bundle={bundle} label="개인정보 처리방침" /></div>
         <Button variant="ghost" size="compact" disabled={busy} onClick={close}>둘러보기 계속</Button>
       </>}

@@ -5,12 +5,15 @@ import { type SocialAccountAdapter, type SocialSession } from './socialAccountSe
 import { ACCOUNT_EXPIRED_EVENT } from './serviceRequest';
 import { errorKindForFailure, type ErrorKind } from './errorStates';
 import { defaultAccountAdapter as defaultAdapter } from './defaultAccountAdapter';
+import { reportLoginMode } from './reportSample';
 
 export function AccountProvider({ children, adapter = defaultAdapter }: { children: ReactNode; adapter?: SocialAccountAdapter }) {
+  const startReviewLogin = reportLoginMode && Boolean(adapter.reviewAccount);
   const [session, setSession] = useState<SocialSession>({ state: 'GUEST' });
   const [status, setStatus] = useState<'CHECKING' | 'READY' | 'ERROR'>(adapter.configured ? 'CHECKING' : 'READY');
-  const [sheet, setSheet] = useState<{ view: AccountView; reason?: string; entry?: AccountEntry; instance: number; continuation?: AccountContinuation } | null>(null);
-  const sheetInstance = useRef(0);
+  const [sheet, setSheet] = useState<{ view: AccountView; reason?: string; entry?: AccountEntry; instance: number; continuation?: AccountContinuation } | null>(
+    () => startReviewLogin ? { view: 'login', entry: 'email', instance: 1 } : null);
+  const sheetInstance = useRef(startReviewLogin ? 1 : 0);
   const completedSheet = useRef(0);
   const [generation, setGeneration] = useState(0);
   const [failureKind, setFailureKind] = useState<ErrorKind | null>(null);
