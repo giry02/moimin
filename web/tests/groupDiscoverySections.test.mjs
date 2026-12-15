@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createEmptyState } from '../src/together/model.ts';
 import { selectGroupDiscovery } from '../src/together/groupDiscoveryModel.ts';
 import { buildGroupDiscoverySections, groupDiscoveryMoreFilters, resolveGroupDiscoveryList, selectGroupDiscoverySectionPreviews } from '../src/together/groupDiscoverySections.ts';
+import { createDiscoveryCatalog, hydrateDiscoveryCatalog, selectPublicExampleMeetingPlace } from '../src/together/discoveryExamples.ts';
 
 const at = new Date('2026-11-08T12:00:00+09:00');
 const group = (id, changes = {}, profile = {}) => ({ id, name: `${id} 러닝`, kind: 'HOBBY', region: '부산', cover: '', introduction: '공개 소개',
@@ -19,6 +20,66 @@ function fixture() {
 }
 const project = (state, filters = {}, actor = 'me') => selectGroupDiscovery(state, filters, actor, at);
 const ids = rows => rows.map(row => row.id);
+
+const seoulPlaces = [
+  { id:'seoul-forest-visitor-center', name:'서울숲 방문자센터', area:'서울 성동구', lat:37.54299459, lng:127.04169066 },
+  { id:'seoul-mmca', name:'국립현대미술관 서울', area:'서울 종로구', lat:37.57862749, lng:126.98009796 },
+  { id:'seoul-mangwon-market-entry', name:'망원시장 입구', area:'서울 마포구', lat:37.55741817, lng:126.90578071 },
+];
+const seoulGroups = ['discovery-seoul-forest', 'discovery-seoul-culture', 'discovery-seoul-mangwon'];
+
+function seoulDiscoveryState(places = seoulPlaces) {
+  const state = createEmptyState('me', '나');
+  const catalogue = createDiscoveryCatalog(places, at);
+  state.groups.push(...catalogue.groups);
+  state.activities.push(...catalogue.activities);
+  state.members.push(...catalogue.members);
+  return state;
+}
+
+test('Seoul public example meetings resolve the verified catalogue place without joining', () => {
+  const state = seoulDiscoveryState();
+  for (const [index, groupId] of seoulGroups.entries()) {
+    const item = state.groups.find(row => row.id === groupId);
+    const venue = seoulPlaces[index];
+    const next = state.activities.find(activity => activity.id === groupId + '-next');
+    assert.equal(next.venuePlaceId, venue.id);
+    assert.equal(next.meetingPoint, venue.name);
+    assert.equal(selectPublicExampleMeetingPlace(state, item, seoulPlaces), venue);
+    assert.equal(selectPublicExampleMeetingPlace(state, item, [{ ...venue, locationVerified:false }]), undefined);
+    assert.equal(selectPublicExampleMeetingPlace(state, item, [{ ...venue, personal:true }]), undefined);
+    item.promotionActivityIds = [];
+    assert.equal(selectPublicExampleMeetingPlace(state, item, seoulPlaces), undefined);
+  }
+});
+
+test('Seoul upgrade adds the market once and leaves edited places, hidden meetings, and memberships intact', () => {
+  const state = seoulDiscoveryState([]);
+  state.discoveryCatalogVersion = 5;
+  state.groups = state.groups.filter(item => item.id !== seoulGroups[2]);
+  state.activities = state.activities.filter(item => item.groupId !== seoulGroups[2]);
+  const forestGroup = state.groups.find(item => item.id === seoulGroups[0]);
+  forestGroup.memberIds.push('me');
+  const forest = state.activities.find(item => item.id === seoulGroups[0] + '-next');
+  forest.date = forest.endDate = '2026-11-01';
+  const culture = state.activities.find(item => item.id === seoulGroups[1] + '-next');
+  culture.meetingPoint = '사용자가 정한 위치';
+  culture.venuePlaceId = 'custom-place';
+  culture.revision += 1;
+  const next = hydrateDiscoveryCatalog(state, seoulPlaces, at);
+  assert.equal(next.discoveryCatalogVersion, 6);
+  assert.equal(next.groups.filter(item => item.id === seoulGroups[2]).length, 1);
+  const nextForest = next.activities.find(item => item.id === forest.id);
+  assert.equal(nextForest.venuePlaceId, seoulPlaces[0].id);
+  assert.equal(nextForest.date, '2026-11-09');
+  assert.deepEqual(next.groups.find(item => item.id === forestGroup.id).memberIds, forestGroup.memberIds);
+  assert.deepEqual(next.activities.find(item => item.id === culture.id), culture);
+  assert.equal(selectPublicExampleMeetingPlace(next, next.groups.find(item => item.id === culture.groupId), seoulPlaces), undefined);
+  assert.equal(hydrateDiscoveryCatalog(next, seoulPlaces, at), next);
+
+  state.activities = state.activities.filter(item => item.id !== forest.id);
+  assert.equal(hydrateDiscoveryCatalog(state, seoulPlaces, at).activities.some(item => item.id === forest.id), false);
+});
 
 test('direct-join and first-welcome sections use only explicit public facts and retain distinct membership policies', () => {
   const state = fixture(), filters = { region: '부산', district: '수영구', topic: 'SPORTS', subtopic: 'SPORTS_RUNNING', style: 'NEIGHBORHOOD' };

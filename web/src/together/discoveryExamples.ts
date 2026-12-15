@@ -1,9 +1,11 @@
 import type { Place } from '../data';
 import type { GroupTopic, TogetherActivity, TogetherGroup, TogetherMember, TogetherState } from './model';
-import { koreaDay, shiftDay } from './discovery.ts';
+import { koreaDay, publicActivities, shiftDay } from './discovery.ts';
 import { exampleGroupPhoto } from './groupPhotoAssets.ts';
+import { directionsCoordinates } from '../placeDirections.ts';
 
-export const DISCOVERY_CATALOG_VERSION = 5;
+export const DISCOVERY_CATALOG_VERSION = 6;
+const seoulMarketGroupId = 'discovery-seoul-mangwon';
 const legacyExampleIds = new Set(['public-busan-food', 'public-busan-guide']);
 const legacyOwners: Record<string, string> = { 'public-busan-food': 'example-walker', 'public-busan-guide': 'example-guide' };
 const needsLegacyOrigin = (group: TogetherGroup) => group.sourceKind === undefined && legacyOwners[group.id] === group.ownerId;
@@ -11,7 +13,7 @@ type ExampleSpec = {
   id: string; name: string; kind: TogetherGroup['kind']; region: string; district: string; topics: GroupTopic[];
   style: 'NEIGHBORHOOD' | 'DESTINATION'; introduction: string; welcome: string; joinGuide: string; scene: string;
   next: string; past: string; offset: number; paused?: boolean; ownerId?: string; ownerName: string;
-  general?: boolean; startTime?: string; capacity?: number; joinMode?: 'DIRECT' | 'APPROVAL';
+  general?: boolean; startTime?: string; capacity?: number; joinMode?: 'DIRECT' | 'APPROVAL'; venuePlaceId?: string;
 };
 const specs: ExampleSpec[] = [
   { id: 'public-busan-food', name: '남포 한 끼, 골목 한 바퀴', kind: 'HOBBY', region: '부산', district: '중구', topics: ['FOOD', 'WALK'], style: 'NEIGHBORHOOD', scene: '남포', ownerId: 'example-walker', ownerName: '느린 산책', introduction: '식사 한 번으로 가볍게 시작하는 동네 모임. 식당 후보를 함께 고르고 무리 없는 골목 산책을 이어가요.', welcome: '혼자 오는 분도, 부산이 처음인 분도 환영해요.', joinGuide: '좋아하는 음식과 피하고 싶은 메뉴를 가입 인사에 남겨 주세요. 식사비는 각자 부담하는 예시예요.', next: '남포에서 점심 먹고 골목 산책', past: '지난 한 끼와 시장 구경', offset: 0 },
@@ -20,8 +22,9 @@ const specs: ExampleSpec[] = [
   { id: 'discovery-yeongdo-photo', name: '영도 한 장 산책', kind: 'HOBBY', region: '부산', district: '영도구', topics: ['PHOTO', 'WALK'], style: 'NEIGHBORHOOD', scene: '영도', ownerName: '한 장 기록자', introduction: '장비보다 함께 바라보는 장면을 중요하게 생각해요. 촬영 후 각자가 고른 사진을 앨범에 나눠요.', welcome: '휴대폰 카메라로 시작하는 분도 환영.', joinGuide: '주민과 다른 방문객의 생활을 배려해요. 얼굴이 나온 사진은 동의 후 공유해 주세요.', next: '영도 풍경을 천천히 담는 날', past: '지난 골목 사진 모아 보기', offset: 4 },
   { id: 'discovery-gijang-outdoor', joinMode: 'APPROVAL', name: '기장 바깥 하루', kind: 'HOBBY', region: '부산', district: '기장군', topics: ['OUTDOOR', 'TRAVEL'], style: 'DESTINATION', scene: '기장', ownerName: '바깥 하루', introduction: '바다를 보고 야외에서 쉬는 주말을 준비해요. 활동 강도와 준비물을 확인한 뒤 참가를 선택해요.', welcome: '활동보다 여유로운 야외 시간을 좋아하는 분.', joinGuide: '장비·이동수단은 일정별로 확인해요. 날씨에 따른 변경은 공지에서 확정해요.', next: '기장 해안에서 보내는 하루', past: '해안 풍경과 야외 휴식 기록', offset: 5 },
   { id: 'discovery-seomyeon-culture', name: '서면 문화 한 조각', kind: 'HOBBY', region: '부산', district: '부산진구', topics: ['CULTURE', 'FOOD'], style: 'NEIGHBORHOOD', scene: '서면', ownerName: '문화 기록자', introduction: '전시나 동네 구경 뒤 한 끼로 이야기를 이어가요. 다음 모집을 준비하는 동안 지난 활동을 살펴볼 수 있어요.', welcome: '취향이 다른 사람과 감상을 나누고 싶은 분.', joinGuide: '현재 신규 모집을 쉬고 있어요. 공개 소개와 활동 기록만 확인할 수 있어요.', next: '다음 문화 나들이 후보 모으기', past: '문화 산책 뒤 나눈 이야기', offset: 8, paused: true },
-  { id: 'discovery-seoul-forest', name: '서울숲 퇴근 산책', kind: 'HOBBY', region: '서울', district: '성동구', topics: ['WALK', 'PHOTO'], style: 'NEIGHBORHOOD', scene: '서울숲', ownerName: '초록 퇴근길', introduction: '하루를 마친 뒤 짧게 걷고 돌아가는 모임. 부담 없는 시간과 동선을 먼저 공유해요.', welcome: '오래 걷지 않고 기분 전환하고 싶은 분.', joinGuide: '매번 참가할 필요 없어요. 가능한 일정만 골라 참가 상태를 남겨 주세요.', next: '서울숲에서 짧은 저녁 산책', past: '퇴근 뒤 초록 한 바퀴', offset: 0 },
-  { id: 'discovery-seoul-culture', name: '서울 전시와 한 잔', kind: 'HOBBY', region: '서울', district: '종로구', topics: ['CULTURE', 'CAFE'], style: 'NEIGHBORHOOD', scene: '서울', ownerName: '감상 나누기', introduction: '같은 전시를 보고 서로 다른 감상을 나눠요. 관람 후보와 티켓 확인 항목을 준비 목록에 정리해요.', welcome: '전시를 잘 몰라도 편하게 이야기할 분.', joinGuide: '전시·티켓은 일정 확정 후 각자 확인해요. 이 화면의 일정은 실제 관람 예약이 아닌 예시예요.', next: '전시 후보 고르고 카페에서 이야기', past: '주말 문화 나들이 돌아보기', offset: 2 },
+  { id: 'discovery-seoul-forest', name: '서울숲 퇴근 산책', kind: 'HOBBY', region: '서울', district: '성동구', topics: ['WALK', 'PHOTO'], style: 'NEIGHBORHOOD', scene: '서울숲', ownerName: '초록 퇴근길', introduction: '하루를 마친 뒤 짧게 걷고 돌아가는 모임. 부담 없는 시간과 동선을 먼저 공유해요.', welcome: '오래 걷지 않고 기분 전환하고 싶은 분.', joinGuide: '매번 참가할 필요 없어요. 가능한 일정만 골라 참가 상태를 남겨 주세요.', next: '서울숲에서 짧은 저녁 산책', past: '퇴근 뒤 초록 한 바퀴', offset: 1, venuePlaceId: 'seoul-forest-visitor-center' },
+  { id: 'discovery-seoul-culture', name: '서울 전시와 한 잔', kind: 'HOBBY', region: '서울', district: '종로구', topics: ['CULTURE', 'CAFE'], style: 'NEIGHBORHOOD', scene: '서울', ownerName: '감상 나누기', introduction: '같은 전시를 보고 서로 다른 감상을 나눠요. 관람 후보와 티켓 확인 항목을 준비 목록에 정리해요.', welcome: '전시를 잘 몰라도 편하게 이야기할 분.', joinGuide: '전시·티켓은 일정 확정 후 각자 확인해요. 이 화면의 일정은 실제 관람 예약이 아닌 예시예요.', next: '전시 후보 고르고 카페에서 이야기', past: '주말 문화 나들이 돌아보기', offset: 2, venuePlaceId: 'seoul-mmca' },
+  { id: seoulMarketGroupId, name: '망원시장 한 끼 산책', kind: 'HOBBY', region: '서울', district: '마포구', topics: ['FOOD', 'WALK'], style: 'NEIGHBORHOOD', scene: '망원', ownerName: '망원 한 끼', introduction: '시장 입구에서 만나 먹고 싶은 간식을 골라요. 식사 뒤에는 동네를 가볍게 걸어요.', welcome: '혼자 오거나 망원이 처음인 분도 환영해요.', joinGuide: '먹고 싶은 메뉴를 나눠요. 식사와 간식은 각자 주문하는 예시 모임이에요.', next: '망원시장에서 만나 골목 한 바퀴', past: '시장 간식과 동네 산책', offset: 3, venuePlaceId: 'seoul-mangwon-market-entry' },
   { id: 'discovery-jeju-slow', name: '제주 쉬엄쉬엄 여행', kind: 'GUIDE', region: '제주', district: '제주시', topics: ['TRAVEL', 'CAFE'], style: 'DESTINATION', scene: '협재', ownerName: '제주 느린 안내', introduction: '많은 장소를 채우기보다 바다와 카페에서 쉬어 가는 여행을 함께 준비해요.', welcome: '걷는 양과 휴식을 중요하게 생각하는 분.', joinGuide: '여행 날짜와 이동수단을 먼저 알려 주세요. 숙소와 식사 예약은 확정된 것으로 간주하지 않아요.', next: '제주 서쪽 바다와 카페 하루', past: '바람을 피해 쉬었던 여행', offset: 6 },
   { id: 'discovery-gangneung-photo', name: '강릉 바다 기록 모임', kind: 'HOBBY', region: '강원', district: '강릉시', topics: ['PHOTO', 'TRAVEL'], style: 'DESTINATION', scene: '강릉', ownerName: '동해 한 장', introduction: '강릉으로 여행 오는 날을 맞춰 바다를 보고 사진을 남겨요. 출발 지역과 관계없이 함께할 수 있어요.', welcome: '여행 중 잠깐 합류하고 싶은 분.', joinGuide: '집합 시간과 촬영 구간은 해당 일정 공지에서 확인해요. 원본 사진 공개는 작성자가 선택해요.', next: '강릉 바다를 바라보는 주말', past: '해변에서 고른 한 장', offset: 3 },
   { id: 'discovery-family-weekend', name: '속초 가족 주말 나들이', kind: 'FAMILY', region: '강원', district: '속초시', topics: ['FAMILY', 'WALK'], style: 'DESTINATION', scene: '속초', ownerName: '가족 주말 기록', introduction: '가족과 쉬어 갈 장소를 서로 추천하고 나들이를 준비하는 공개 모집 예시. 개인 가족 모임과는 별도예요.', welcome: '부모님·아이와 무리 없는 여행을 고민하는 분.', joinGuide: '공개 소개만 먼저 확인해 주세요. 자녀의 개인정보나 얼굴 사진을 가입 조건으로 요구하지 않아요.', next: '가족과 쉬어 가는 속초 하루', past: '함께 골랐던 쉬운 산책', offset: 4 },
@@ -42,6 +45,7 @@ const exampleSubtopics: Record<string, string[]> = {
   'discovery-gwangan-cafe': ['CAFE_COFFEE', 'PHOTO_LANDSCAPE'], 'discovery-yeongdo-photo': ['PHOTO_SNAP', 'WALK_CITY'],
   'discovery-gijang-outdoor': ['OUTDOOR_PICNIC', 'TRAVEL_DAY'], 'discovery-seomyeon-culture': ['CULTURE_EXHIBITION', 'FOOD_GLOBAL'],
   'discovery-seoul-forest': ['WALK_PARK', 'PHOTO_SNAP'], 'discovery-seoul-culture': ['CULTURE_EXHIBITION', 'CAFE_CHAT'],
+  [seoulMarketGroupId]: ['FOOD_MARKET', 'WALK_NEIGHBORHOOD'],
   'discovery-jeju-slow': ['TRAVEL_SLOW', 'CAFE_COFFEE'], 'discovery-gangneung-photo': ['PHOTO_LANDSCAPE', 'TRAVEL_DOMESTIC'],
   'discovery-family-weekend': ['FAMILY_OUTING', 'WALK_COAST'], 'discovery-incheon-taste': ['FOOD_MARKET', 'CULTURE_HISTORY'],
   'discovery-busan-books': ['BOOK_FREE', 'SOCIAL_AFTERWORK'], 'discovery-busan-boardgame': ['GAME_BOARD', 'SOCIAL_WELCOME'],
@@ -58,6 +62,7 @@ const activityDescriptions: Record<string, { next: string; past: string }> = {
   'discovery-seomyeon-culture': { next: '관심 있는 전시·문화 공간을 제안하고 다음 모임 날짜를 투표해요. 관람과 식사 비용은 각자 확인해요.', past: '함께 본 장면과 서로 다른 감상을 나눴어요. 다음에 가 보고 싶은 문화 공간을 후보로 저장해요.' },
   'discovery-seoul-forest': { next: '퇴근 후 가능한 시간에 만나 가볍게 걸어요. 오래 걷지 않아도 되고, 각자 편한 지점에서 돌아가요.', past: '퇴근 뒤 짧게 걸으며 하루를 정리했어요. 함께 고른 사진과 다음 산책 시간을 남겨요.' },
   'discovery-seoul-culture': { next: '보고 싶은 전시 후보를 고르고 관람 후 카페에서 감상을 나눠요. 티켓은 확정 안내를 확인한 뒤 각자 준비해요.', past: '기억에 남은 작품과 감상을 기록했어요. 다른 해석을 듣고 다음 관람 후보를 함께 골랐어요.' },
+  [seoulMarketGroupId]: { next: '망원시장 입구에서 만나 간식을 고르고 시장 골목을 가볍게 둘러봐요.', past: '장 보기 편했던 동선과 다음에 먹고 싶은 간식을 골랐어요.' },
   'discovery-jeju-slow': { next: '제주 서쪽에서 바다와 카페를 여유롭게 잇는 하루를 준비해요. 걷는 양·휴식·이동수단을 먼저 맞춰요.', past: '바람을 피해 쉬었던 곳과 여유로웠던 동선을 나눴어요. 다음 제주 여행에 필요한 휴식 팁을 모아요.' },
   'discovery-gangneung-photo': { next: '여행 오는 날짜를 맞춰 바다를 보고 사진을 남겨요. 촬영 장비는 자유, 사진 공개도 각자가 선택해요.', past: '강릉에서 각자가 고른 바다 사진을 나눴어요. 잠깐 합류해도 좋았던 동선과 만남을 기록해요.' },
   'discovery-family-weekend': { next: '부모님·아이와 쉬어 갈 곳을 고르고 무리 없는 하루 동선을 정해요. 가족별 이동과 준비 항목은 참가 후 확인해요.', past: '쉬는 시간을 충분히 넣었던 나들이를 돌아봤어요. 가족마다 좋았던 점과 다음에 조정할 부분을 나눠요.' },
@@ -72,11 +77,28 @@ const activityDescriptions: Record<string, { next: string; past: string }> = {
   'discovery-busan-pets': { next: '동반 여부와 성향을 확인한 뒤 무리 없는 산책을 준비해요. 목줄·배변 용품을 챙기고 서로의 간격을 존중해요.', past: '편안했던 거리와 쉬어 갈 구간을 기록했어요. 보호자와 반려동물이 모두 괜찮았는지 의견을 나눠요.' },
 };
 
+function exampleVenue(spec: ExampleSpec, places: readonly Place[]): Place | undefined {
+  return places.find(place => place.id === spec.venuePlaceId && !place.personal && directionsCoordinates(place));
+}
+
+/** Public group previews may show the catalogue's verified meeting places only. */
+export function selectPublicExampleMeetingPlace(state: TogetherState, group: TogetherGroup, places: readonly Place[]): Place | undefined {
+  if (group.sourceKind !== 'EXAMPLE') return;
+  const spec = specs.find(candidate => candidate.id === group.id && candidate.venuePlaceId);
+  if (!spec || group.ownerId !== (spec.ownerId ?? 'discovery-host-' + spec.id)) return;
+  const activityId = group.id + '-next';
+  if (!publicActivities(state, group).some(activity => activity.id === activityId)) return;
+  const activity = state.activities.find(item => item.id === activityId && item.groupId === group.id);
+  if (activity?.venuePlaceId !== spec.venuePlaceId) return;
+  return exampleVenue(spec, places);
+}
+
 export function createDiscoveryCatalog(places: Place[], at = new Date()): { groups: TogetherGroup[]; members: TogetherMember[]; activities: TogetherActivity[] } {
   const today = koreaDay(at);
   const groups: TogetherGroup[] = [], members: TogetherMember[] = [], activities: TogetherActivity[] = [];
   specs.forEach((spec, index) => {
     const ownerId = spec.ownerId ?? `discovery-host-${spec.id}`;
+    const venue = exampleVenue(spec, places);
     const regional = places.filter(place => place.area.startsWith(spec.region) && place.image);
     const scene = spec.general ? undefined : regional.find(place => `${place.name} ${place.area}`.includes(spec.scene)) ?? regional.find(place => place.kind === 'LANDMARK') ?? regional[0];
     const ids = [`${spec.id}-next`, `${spec.id}-past`];
@@ -87,7 +109,9 @@ export function createDiscoveryCatalog(places: Place[], at = new Date()): { grou
       discovery: { joinMode: spec.joinMode ?? 'DIRECT', topics: [...spec.topics], subtopics: [...exampleSubtopics[spec.id]], district: spec.district, style: spec.style, recruitment: spec.paused ? 'PAUSED' : 'OPEN', welcome: spec.welcome, joinGuide: spec.joinGuide } });
     ids.forEach((id, position) => {
       const date = shiftDay(today, position === 0 ? spec.offset : -7 - index);
-      activities.push({ id, groupId: spec.id, title: position === 0 ? spec.next : spec.past, date, endDate: date, meetingPoint: '',
+      const meetingPlace = position === 0 ? venue : undefined;
+      activities.push({ id, groupId: spec.id, title: position === 0 ? spec.next : spec.past, date, endDate: date, meetingPoint: meetingPlace?.name ?? '',
+        ...(meetingPlace ? { venuePlaceId: meetingPlace.id } : {}),
         description: position === 0 ? activityDescriptions[spec.id].next : activityDescriptions[spec.id].past,
         status: position === 0 ? 'PLANNED' : 'COMPLETED', leadId: ownerId, editorIds: [], participants: {}, arrivedIds: [], revision: 1,
         kind: spec.style === 'DESTINATION' ? 'TRIP' : 'MEETUP', ...(spec.startTime ? { startTime: spec.startTime } : {}), ...(spec.capacity ? { capacity: spec.capacity } : {}) });
@@ -104,7 +128,8 @@ export function hydrateDiscoveryCatalog(state: TogetherState, places: Place[], a
   const needsGeneralCatalogue = version < 3;
   const needsJoinModeUpgrade = version < 4;
   const needsPhotoUpgrade = version < 5;
-  if (!needsGeneralCatalogue && !needsJoinModeUpgrade && !needsPhotoUpgrade && !state.groups.some(needsLegacyOrigin)) return state;
+  const needsSeoulMeetingUpgrade = version < 6;
+  if (!needsSeoulMeetingUpgrade && !state.groups.some(needsLegacyOrigin)) return state;
   const next = structuredClone(state), catalogue = createDiscoveryCatalog(places, at);
   next.groups.forEach(group => { if (needsLegacyOrigin(group)) group.sourceKind = 'EXAMPLE'; });
   if (needsInitialCatalogue) {
@@ -167,6 +192,32 @@ export function hydrateDiscoveryCatalog(state: TogetherState, places: Place[], a
       && group.introduction === '커피 한 잔부터 책 이야기까지, 편하게 만나 서로의 취향을 나눠요.' && !group.cover);
     if (friends) friends.cover = exampleGroupPhoto(friends.id);
   }
-  if (needsGeneralCatalogue || needsJoinModeUpgrade || needsPhotoUpgrade) next.discoveryCatalogVersion = DISCOVERY_CATALOG_VERSION;
+  if (needsSeoulMeetingUpgrade) {
+    const marketGroup = catalogue.groups.find(group => group.id === seoulMarketGroupId);
+    if (marketGroup && !next.groups.some(group => group.id === marketGroup.id)) {
+      next.groups.push(marketGroup);
+      const owner = catalogue.members.find(member => member.id === marketGroup.ownerId);
+      if (owner && !next.members.some(member => member.id === owner.id)) next.members.push(owner);
+      next.activities.push(...catalogue.activities.filter(activity => activity.groupId === marketGroup.id && !next.activities.some(item => item.id === activity.id)));
+    }
+    const today = koreaDay(at);
+    for (const original of catalogue.activities) {
+      if (!original.venuePlaceId) continue;
+      const group = next.groups.find(item => item.id === original.groupId);
+      const activity = next.activities.find(item => item.id === original.id && item.groupId === original.groupId);
+      if (!group || group.sourceKind !== 'EXAMPLE' || group.archived || group.ownerId !== original.leadId ||
+        !activity || activity.leadId !== original.leadId || activity.status !== 'PLANNED' || activity.revision !== 1 ||
+        activity.title !== original.title || activity.description !== original.description || activity.meetingPoint.trim() || activity.venuePlaceId) continue;
+      activity.venuePlaceId = original.venuePlaceId;
+      activity.meetingPoint = original.meetingPoint;
+      if (activity.date && activity.date === activity.endDate && activity.date < today &&
+        !Object.keys(activity.participants).length && !activity.arrivedIds.length && !activity.editorIds.length && !activity.waitlist?.length) {
+        activity.date = original.date;
+        activity.endDate = original.endDate;
+      }
+      activity.revision += 1;
+    }
+    next.discoveryCatalogVersion = DISCOVERY_CATALOG_VERSION;
+  }
   return next;
 }

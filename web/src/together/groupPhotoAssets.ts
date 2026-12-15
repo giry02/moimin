@@ -12,6 +12,7 @@ const groupPhotos: Record<string, string> = {
   'discovery-seomyeon-culture': 'cafe-conversation',
   'discovery-seoul-forest': 'coastal-walking',
   'discovery-seoul-culture': 'cafe-conversation',
+  'discovery-seoul-mangwon': 'friends-shared-meal',
   'discovery-jeju-slow': 'coastal-walking',
   'discovery-gangneung-photo': 'coastal-walking',
   'discovery-family-weekend': 'coastal-walking',

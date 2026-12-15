@@ -12,6 +12,11 @@
 .tg-public-intro--decision .tg-public-intro__tags>span { padding:0; background:none; border:0; color:var(--muted); font-size:12px; line-height:18px; }
 .tg-public-intro__activity-preview { display:grid; gap:12px; min-width:0; }
 .tg-public-intro--decision .tg-public-intro__activity-preview>.tg-public-intro__section { margin:0; padding:0; border:0; }
+.tg-public-intro__meeting-place { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:8px; min-width:0; padding:10px; border-radius:10px; background:var(--soft,#f1f1ec); }
+.tg-public-intro__meeting-place>div { display:grid; gap:2px; min-width:0; overflow-wrap:anywhere; }
+.tg-public-intro__meeting-place strong { font-size:14px; line-height:20px; }
+.tg-public-intro__meeting-place small { color:var(--muted); font-size:12px; line-height:17px; }
+.tg-public-intro__meeting-place>.tg-public-intro__directions { justify-self:end; min-height:44px; padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:var(--paper,#fff); color:var(--ink); font-size:13px; font-weight:600; white-space:nowrap; }
 .tg-public-intro__joining { display:grid; gap:8px; min-width:0; padding:12px; border-radius:10px; background:var(--soft,#f1f1ec); }
 .tg-public-intro__joining details { min-width:0; }
 .tg-public-intro__joining summary { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:44px; list-style:none; cursor:pointer; font-size:14px; line-height:20px; }

@@ -22,6 +22,7 @@ import { addAlbumMediaComment, readAlbumMedia } from './albumComments';
 import type { MoiminCloudRepository, MoiminGroupAction, MoiminWorkspaceAction } from './moiminCloudGroups';
 import GroupDiscovery, { PublicGroupHome, type GroupAiSearchMemory, type GroupDiscoveryFilters } from './GroupDiscovery';
 import { discoveryProfile, isDiscoverableGroup, publicActivities, publicActivityTimeKey, topicOptions, upcomingPublicActivities } from './discovery';
+import { selectPublicExampleMeetingPlace } from './discoveryExamples';
 import { acceptInvite, canEditActivity, copyJourneyForGroup, createGroupFromJourney, removeGroupMember, restoreGroupMemberAccess, approveGroupApplication, rejectGroupApplication, setGroupParticipation, countGroupParticipants, unpublishActivityFromGroup, isShareableJourney, snapshotJourneyForGroup, isMember, memberName, roomIdForActivity, roomIdForGroup, togetherId, type GroupKind, type TogetherActivity, type TogetherGroup, type TogetherState } from './model';
 import { createPublicActivityIntent, isPublicActivityIntent, joinPublicGroup, publicGroupJoinVersion, requestGroupApplication, resolvePublicActivityIntent } from './publicActivityIntent';
 import { navigateAfterPublicJoin } from './joinNavigation';
@@ -1032,7 +1033,17 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
     };
     const selectedIntent = intentForGroup(item.id);
     const otherUpcoming = selectedIntent ? upcoming.filter(value => value.id !== selectedIntent.activityId) : upcoming.slice(1);
-    const preview = <>{selectedPublicActivity(item.id)}{!selectedIntent && upcoming.length > 0 && <section className="tg-public-intro__section"><h3>다가오는 번개·정모</h3>{renderEvent(upcoming[0])}</section>}{otherUpcoming.length > 0 && <details className="tg-public-intro__section"><summary>다른 일정 {otherUpcoming.length}개 보기<ChevronDown size={15}/></summary>{otherUpcoming.map(value => renderEvent(value))}</details>}</>;
+    const exampleMeetingPlace = selectPublicExampleMeetingPlace(state, item, places);
+    const preview = <>
+      {selectedPublicActivity(item.id)}
+      {!selectedIntent && upcoming.length > 0 && <section className="tg-public-intro__section"><h3>다가오는 번개·정모</h3>{renderEvent(upcoming[0])}</section>}
+      {exampleMeetingPlace && <div className="tg-public-intro__meeting-place">
+        <MapPin size={19} aria-hidden="true"/>
+        <div><small>예시 모임 장소</small><strong>{exampleMeetingPlace.name}</strong><small>{exampleMeetingPlace.address || exampleMeetingPlace.area}</small></div>
+        <GoogleDirectionsButton place={exampleMeetingPlace} className="tg-public-intro__directions"/>
+      </div>}
+      {otherUpcoming.length > 0 && <details className="tg-public-intro__section"><summary>다른 일정 {otherUpcoming.length}개 보기<ChevronDown size={15}/></summary>{otherUpcoming.map(value => renderEvent(value))}</details>}
+    </>;
     return <>{header(item.name, '가입 전 모임 소개', 'together-find')}<div className="tg-pad tg-public-introduction-page"><PublicGroupIntroduction state={state} groupId={item.id} viewerId={uid} onJoin={() => openPublicJoin(item.id, selectedIntent)} joinLabel={joinLabel} joinDisabled={blocked || pending && profile.joinMode !== 'DIRECT'} activityPreview={preview}
       shareAction={canSharePublicGroup(item) && <button type="button" className="tg-inline-tool" onClick={() => sharePublicGroup(item)}><Share2 size={17}/><span>친구에게 모임 보내기</span><ChevronRight size={16}/></button>}>
       {undated.length > 0 && <details className="tg-public-intro__section"><summary>날짜를 함께 정할 만남 {undated.length}개<ChevronDown size={15}/></summary>{undated.map(value => <article key={value.id}><h4>{value.title}</h4><p>{value.description}</p></article>)}</details>}
