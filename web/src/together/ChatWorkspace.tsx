@@ -18,6 +18,8 @@ import type { Place } from '../data';
 import { MemberAvatar } from './GroupMembersPanel';
 import SwipeReply from './SwipeReply';
 import ChatSearchPanel from './ChatSearchPanel';
+import type { MoiminCloudRepository } from './moiminCloudGroups';
+import HistoryButton from './HistoryButton';
 import { createChatSearchMemory, type ChatSearchMemory } from './chatSearch';
 import './chat-workspace.css';
 import './chat-interactions.css';
@@ -26,6 +28,7 @@ import './chat-entity-card.css';
 interface Props {
   draftMemory: ChatDraftMemory;
   searchMemory?: ChatSearchMemory;
+  history?: MoiminCloudRepository;
   summaryResumable?: boolean;
   places?: Place[];
   onOpenPlace?: (place: Place) => void;
@@ -58,7 +61,7 @@ interface Props {
 }
 
 /** Room-scoped interaction only. Opening/searching never advances the read cursor. */
-export default function ChatWorkspace({ draftMemory, searchMemory, summaryResumable = false, places, onOpenPlace, onOpenPlaceProposal, state, userId, group, activity, roomId, messages, highlight, canManage, error, onSummary, onSource, onClearHighlight, onNotice, onReport, onNavigate, onRead, onSend, onReaction, onAssistant, onPersonalRoute, onVisitGuide, onTool, onVotePoll, onClosePoll, onConfirmPoll, onEditPoll, onApplyPollToActivity, onParticipation, onToggleTask, onToggleMute, onBack, onOpenView, onManage, onResources, onMemberProfile, onEditOwnProfile, onCheckReply }: Props) {
+export default function ChatWorkspace({ draftMemory, history, searchMemory, summaryResumable = false, places, onOpenPlace, onOpenPlaceProposal, state, userId, group, activity, roomId, messages, highlight, canManage, error, onSummary, onSource, onClearHighlight, onNotice, onReport, onNavigate, onRead, onSend, onReaction, onAssistant, onPersonalRoute, onVisitGuide, onTool, onVotePoll, onClosePoll, onConfirmPoll, onEditPoll, onApplyPollToActivity, onParticipation, onToggleTask, onToggleMute, onBack, onOpenView, onManage, onResources, onMemberProfile, onEditOwnProfile, onCheckReply }: Props) {
   const sending = useRef(false);
   const [sendBusy, setSendBusy] = useState(false);
   const draftContext = { state, userId, groupId: group.id, roomId };
@@ -323,7 +326,7 @@ export default function ChatWorkspace({ draftMemory, searchMemory, summaryResuma
     const target = document.getElementById(anchor.current.id);
     if (scroll && target) scroll.scrollTop += target.getBoundingClientRect().top - anchor.current.top;
     anchor.current = null;
-  }, [fontSize]);
+  }, [fontSize, messages.length]);
   useEffect(() => { setMentionIndex(0); }, [mentionKey]);
   useLayoutEffect(() => {
     const list = mentionList.current, option = document.getElementById(`tg-chat-mention-option-${mentionIndex}`);
@@ -333,29 +336,30 @@ export default function ChatWorkspace({ draftMemory, searchMemory, summaryResuma
     else if (target.top < bounds.top) list.scrollTop -= bounds.top - target.top;
   }, [mentionIndex, mentionKey]);
   useEffect(() => { if (!interactionFeedback) return; const timer = window.setTimeout(() => setInteractionFeedback(undefined), 5000); return () => window.clearTimeout(timer); }, [interactionFeedback]);
-  const resizeText = (size: number) => {
+  const rememberPosition = () => {
     const content = scrollRoot()?.getBoundingClientRect();
     const target = Array.from(stream.current?.querySelectorAll<HTMLElement>('[data-message]') ?? []).find(el => el.getBoundingClientRect().bottom > (content?.top ?? 0) + 80);
     anchor.current = target ? { id: target.id, top: target.getBoundingClientRect().top } : null;
-    setFontSize(size);
   };
+  const resizeText = (size: number) => { rememberPosition(); setFontSize(size); };
   return <div ref={workspace} className="tg-chat-workspace" style={{ '--chat-text-size': `${fontSize}px` } as CSSProperties} onClick={event => {
     if (!(event.target as Element).closest('[data-message],.tg-chat-action-root')) closeMessageActions();
   }}>
     <header ref={header} className="tg-chat-header">
       <button type="button" className="tg-icon" aria-label="이전 화면으로 돌아가기" onClick={() => onBack ? onBack() : onNavigate(activity ? `activity-${activity.id}` : `group-${group.id}`)}><ArrowLeft size={20}/></button>
       <h1><button type="button" className="tg-chat-room-title" aria-label={`${activity?.title || group.name} · 화면과 대화방 이동`} aria-haspopup="dialog" onClick={() => setViewOpen(true)}><span><strong>{activity?.title || group.name}</strong><small>{activity ? group.spaceType === 'ACTIVITY' ? '약속 대화' : `${group.name} · 약속 대화` : '모임 전체 대화'}</small></span><ChevronDown size={15}/></button></h1>
-      <button type="button" className="tg-chat-summary-action" onClick={() => onSummary(boundary)} aria-label={summaryResumable ? "대화 요약 이어보기" : unread.length ? `대화 요약 · 안 읽은 대화 ${unread.length}개` : "대화 요약"} title={summaryResumable ? "대화 요약 이어보기" : "대화 요약"}><Sparkles size={20} className="tg-chat-summary-icon" aria-hidden="true"/><span className="tg-chat-summary-label">{summaryResumable ? "요약 이어보기" : "대화 요약"}</span>{unread.length > 0 && <span className="tg-chat-summary-dot" aria-hidden="true"/>}</button>
+      <button type="button" className="tg-chat-summary-action" onClick={() => onSummary(boundary)} aria-label={summaryResumable ? "대화 요약 이어보기" : unread.length ? `대화 요약 · 안 읽은 대화 ${unread.length}개` : "대화 요약"} title={summaryResumable ? "대화 요약 이어보기" : "대화 요약"}><Sparkles size={20} className="tg-chat-summary-icon" aria-hidden="true"/><span className="tg-chat-summary-label">요약</span>{unread.length > 0 && <span className="tg-chat-summary-dot" aria-hidden="true"/>}</button>
       <button type="button" className="tg-icon" aria-label="대화 검색 열기" aria-haspopup="dialog" onClick={() => setSearchOpen(true)}><Search size={20}/></button>
       <button type="button" className="tg-icon" aria-label="대화 설정" aria-haspopup="dialog" onClick={() => setMoreOpen(true)}><MoreHorizontal size={22}/></button>
     </header>
-    <div className={`tg-chat-context tg-chat-quickbar${contextLabels.length ? ' has-context' : ''}`} role="region" aria-label="이 대화방의 공지와 빠른 이동">
-      {contextLabels.length > 0 && <button type="button" className="tg-chat-context-entry" aria-label={`${contextLabels.join(' · ')} 확인`} aria-haspopup="dialog" onClick={() => setContextOpen(true)}>{notices.length ? <Bell size={16}/> : <ListChecks size={16}/>}<span>{notices.length ? `공지 ${notices.length}` : `진행 ${pollCount + taskCount + challengeCount}`}</span></button>}
-      <button type="button" aria-label={activity ? '이 약속 일정과 지도 보기' : '모임 약속·여행 보기'} onClick={() => onOpenView ? onOpenView(activity ? 'schedule' : 'activities') : onNavigate(activity ? `activity-${activity.id}` : `group-${group.id}`)}><CalendarDays size={16}/><span>일정</span></button>
-      {onParticipation && <button type="button" aria-label={`이 대화방 투표 보기${pollCount ? ` · ${pollCount}개 진행 중` : ''}`} onClick={() => onParticipation('poll')}><BarChart3 size={16}/><span>투표</span>{pollCount > 0 && <small>{pollCount}</small>}</button>}
-      {onResources && <button type="button" aria-label="대화방 자료 모아보기" onClick={onResources}><FolderOpen size={16}/><span>자료</span></button>}
-    </div>
+    {contextLabels.length > 0 && <div className="tg-chat-context" role="region" aria-label="공지와 진행 상황">
+      <button type="button" className="tg-chat-context-entry" aria-label={`${contextLabels.join(' · ')} 확인`} aria-haspopup="dialog" onClick={() => setContextOpen(true)}>
+        {notices.length ? <Bell size={16}/> : <ListChecks size={16}/>}
+        <span>{notices.length ? `공지 · ${notices[0].title}` : contextLabels.join(' · ')}</span><ChevronRight size={16}/>
+      </button>
+    </div>}
     <div className="tg-chat tg-room-stream" ref={stream} role="region" aria-label="채팅 대화">
+      {history && <HistoryButton kind="messages" repository={history} onBefore={rememberPosition}/>}
       {!shown.length && <div className="tg-empty"><MessageCircle size={28}/><h2>첫 인사를 나눠보세요</h2><p>이 방의 모임원끼리 대화를 확인해요.</p></div>}
       {shown.map(message => {
         const original = message.replyToMessageId ? sorted.find(item => item.id === message.replyToMessageId) : null;
@@ -452,7 +456,7 @@ export default function ChatWorkspace({ draftMemory, searchMemory, summaryResuma
       {activeCards.length > 0 && <section><h3>진행 중인 항목 · {activeCards.length}</h3>{activeCards.map(message => <button type="button" key={message.id} className="tg-chat-context-item" onClick={() => { setContextOpen(false); onSource(message.id); }}><span>{message.entity?.type === 'POLL' ? '투표' : message.entity?.type === 'CHALLENGE' ? '챌린지' : '준비'}</span><strong>{messageText(message)}</strong><ChevronRight size={16}/></button>)}</section>}
       {!notices.length && !activeCards.length && <p>현재 공지나 진행 중인 항목이 없어요.</p>}
     </div></BottomSheet>}
-    {searchOpen && <ChatSearchPanel context={draftContext} memory={currentSearchMemory} onClose={() => setSearchOpen(false)} onSource={onSource}/> }
+    {searchOpen && <ChatSearchPanel paged={Boolean(history)} context={draftContext} memory={currentSearchMemory} onClose={() => setSearchOpen(false)} onSource={onSource}/> }
     {addOpen && <BottomSheet title="대화에 추가" description={activity?.title || group.name} onClose={() => setAddOpen(false)}><div className="tg tg-room-options">
       {activity && onPersonalRoute && <button type="button" onClick={() => { setAddOpen(false); onPersonalRoute(); }}><MapPin size={18}/><span>내 참여 구간·변경 확인</span><ChevronRight size={17}/></button>}
       {activity && onVisitGuide && <button type="button" onClick={() => { setAddOpen(false); onVisitGuide(); }}><ListChecks size={18}/><span>입구·주차·방문 안내</span><ChevronRight size={17}/></button>}
@@ -473,6 +477,8 @@ export default function ChatWorkspace({ draftMemory, searchMemory, summaryResuma
       {activity && group.spaceType !== 'ACTIVITY' && <button type="button" onClick={() => { setViewOpen(false); onNavigate(`group-${group.id}`); }}><Users size={17}/>모임 화면으로</button>}
     </div></BottomSheet>}
     {moreOpen && <BottomSheet title="대화 설정" description={activity?.title || group.name} onClose={() => setMoreOpen(false)}><div className="tg tg-room-options">
+      <button type="button" onClick={() => { setMoreOpen(false); if (onOpenView) onOpenView(activity ? 'schedule' : 'activities'); else onNavigate(activity ? `activity-${activity.id}` : `group-${group.id}`); }}><CalendarDays size={17}/>{activity ? '이 약속 일정과 지도 보기' : '모임 약속·여행 보기'}</button>
+      {onParticipation && <button type="button" onClick={() => { setMoreOpen(false); onParticipation('poll'); }}><BarChart3 size={17}/>투표 보기{pollCount > 0 && <small>{pollCount}개 진행 중</small>}</button>}
       {ownProfileAction && <button type="button" onClick={() => { setMoreOpen(false); ownProfileAction(); }}><Users size={17}/>{usesRoomProfiles ? '이 방의 멀티프로필' : '내 프로필'}</button>}
       {onResources && <button type="button" onClick={() => { setMoreOpen(false); onResources(); }}><FolderOpen size={17}/>사진·일정·투표 모아보기</button>}
       <button type="button" onClick={() => { setMoreOpen(false); onSummary(boundary); }}><MessageCircle size={17}/>대화 요약{unread.length > 0 && <small>안 읽은 대화 {unread.length}개</small>}</button>

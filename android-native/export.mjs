@@ -1,7 +1,6 @@
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseEnv } from 'node:util';
 import { build } from 'vite';
 
 // Bundle the same pure TS selectors as the web app at build time. Only local
@@ -49,25 +48,16 @@ async function modules() {
   return import('data:text/javascript;base64,' + Buffer.from(chunk.code).toString('base64'));
 }
 
-async function publicConfig() {
-  const local = parseEnv(await readFile(fromRoot('web/.env.local'), 'utf8').catch(error => {
-    if (error.code === 'ENOENT') return '';
-    throw error;
-  }));
-  const config = {};
-  // Never copy an entire dotenv file or include a Supabase secret or Kakao REST key.
-  for (const key of ['VITE_KAKAO_MAP_JAVASCRIPT_KEY', 'VITE_KAKAO_ROUTE_ENDPOINT', 'VITE_PLACE_DIRECTIONS_ENDPOINT']) {
-    const value = (process.env[key] ?? local[key] ?? '').trim();
-    if (!value) continue;
-    if (key.endsWith('_ENDPOINT')) {
-      const url = new URL(value);
-      if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
-        throw new Error('Invalid public route endpoint for ' + key);
-      }
-    } else if (!/^[0-9a-zA-Z_-]+$/.test(value)) throw new Error('Invalid map JavaScript key format');
-    config[key] = value;
+function publicConfig() {
+  // Native API connections are opt-in. Web dotenv files and operator credentials stay outside the APK.
+  const value = process.env.MOIMIN_ANDROID_API_ORIGIN?.trim();
+  if (!value) return {};
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash ||
+      url.pathname !== '/' || /(^|\.)supabase\.(co|in)$/i.test(url.hostname)) {
+    throw new Error('MOIMIN_ANDROID_API_ORIGIN must be an HTTPS origin of your own account server.');
   }
-  return config;
+  return { apiOrigin: url.origin };
 }
 
 async function exportAssets(destination) {
@@ -76,7 +66,6 @@ async function exportAssets(destination) {
   const adapter = api.createReviewAccountAdapter(null, { initiallySignedIn: true });
   const { user } = await adapter.session(new AbortController().signal);
   if (user.id !== viewerId || !user.email.endsWith('.test') || user.email !== adapter.reviewAccount.email) throw new Error('Only the local fixture login can be exported');
-  const { email, password } = adapter.reviewAccount;
   const places = api.placeCatalog.filter(place => !place.personal).map(place => {
     const { video, ...data } = place;
     const candidates = api.photoSources.filter(source => source.placeId === place.id)
@@ -130,7 +119,7 @@ async function exportAssets(destination) {
   const payload = JSON.parse(JSON.stringify(seed, relativeUrl));
   payload.photoSources = api.photoSources.filter(row => used.has(row.image.replace(/^\//, '')))
     .map(row => ({ ...row, image: row.image.replace(/^\//, '') }));
-  const config = await publicConfig();
+  const config = publicConfig();
   await mkdir(destination, { recursive: true });
   for (const path of used) {
     const output = resolve(destination, path);
@@ -138,7 +127,7 @@ async function exportAssets(destination) {
     await copyFile(imagePaths.get(path), output);
   }
   const json = (file, data) => writeFile(resolve(destination, file), JSON.stringify(data) + '\n', 'utf8');
-  await Promise.all([json('public-config.json', config), json('review.json', { email, password }), json('seed.json', payload)]);
+  await Promise.all([json('public-config.json', config), json('seed.json', payload)]);
   console.log('Native seed: %d groups, %d appointments, %d messages, %d posts, %d places, %d local images.',
     state.groups.length, state.activities.length, state.messages.length, state.posts.length, places.length, used.size);
 }

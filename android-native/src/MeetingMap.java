@@ -19,28 +19,23 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewGroup;
-import android.webkit.*;
 import android.widget.*;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import java.io.*;
 import java.net.HttpURLConnection;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
-/** Android owns the location, navigation, route requests and itinerary. The JS SDK only paints the map. */
+/** Native route map, current location, and step-by-step directions. */
 public final class MeetingMap extends Activity implements LocationListener {
-    private static final String ORIGIN = "https://127.0.0.1:5216";
-    private static final String PAGE = ORIGIN + "/moimin/native-map.html";
-    private static final String EDGE = "https://qefqqfonuljtxocjewkf.supabase.co/functions/v1/";
+    private static final String DAY_STOPS = "dayStops";
+    private static final int MAX_DAY_STOPS = 32;
     private static final String[] NAMES = {"대중교통", "자동차", "도보"};
     private static final String[] LINKS = {"traffic", "car", "walk"};
     private static final int INK = 0xff211f1e, MUTED = 0xff676562;
@@ -56,27 +51,49 @@ public final class MeetingMap extends Activity implements LocationListener {
     private int mode, generation;
     private Location origin;
     private LocationManager gps;
-    private boolean waiting, mounted, settingsNeeded;
-    private WebView canvas;
+    private boolean waiting, settingsNeeded;
+    private NativeRouteMap canvas;
     private TextView mapStatus, locate, summary;
     private LinearLayout steps;
-    private JSONObject config;
-    private String drawing = "null";
+    private NativeAccount.Session account;
+    private JSONArray dayStops;
 
     public static void open(Activity source, String name, double lat, double lng) {
         source.startActivity(new Intent(source, MeetingMap.class)
                 .putExtra("name", name).putExtra("lat", lat).putExtra("lng", lng));
     }
 
+    public static void openDay(Activity source, String title, JSONArray stops) {
+        JSONArray places = new JSONArray();
+        if (stops != null) {
+            for (int i = 0; i < stops.length() && places.length() < MAX_DAY_STOPS; i++) {
+                JSONObject stop = stops.optJSONObject(i);
+                if (stop == null) continue;
+                double lat = stop.optDouble("lat"), lng = stop.optDouble("lng");
+                if (!inKorea(lat, lng)) continue;
+                String name = stop.optString("name", stop.optString("title")).trim();
+                if (name.isEmpty()) name = "장소 " + (places.length() + 1);
+                if (name.length() > 100) name = name.substring(0, 100);
+                try { places.put(new JSONObject().put("lat", lat).put("lng", lng).put("name", name)); }
+                catch (JSONException invalid) { continue; }
+            }
+        }
+        source.startActivity(new Intent(source, MeetingMap.class)
+                .putExtra("name", title).putExtra(DAY_STOPS, places.toString()));
+    }
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if (getIntent().hasExtra(DAY_STOPS)) {
+            try { dayStops = new JSONArray(getIntent().getStringExtra(DAY_STOPS)); }
+            catch (JSONException invalid) { dayStops = new JSONArray(); }
+        }
         name = getIntent().getStringExtra("name");
-        if (name == null || name.trim().isEmpty()) name = "약속 장소";
+        if (name == null || name.trim().isEmpty()) name = dayStops == null ? "약속 장소" : "DAY 동선";
         lat = getIntent().getDoubleExtra("lat", Double.NaN);
         lng = getIntent().getDoubleExtra("lng", Double.NaN);
         if (state != null) mode = Math.max(0, Math.min(2, state.getInt("mode")));
-        try { config = read(getAssets().open("public-config.json"), 64 * 1024); }
-        catch (Exception missing) { config = new JSONObject(); }
+        account = NativeAccount.current;
         gps = (LocationManager)getSystemService(LOCATION_SERVICE);
         getWindow().setStatusBarColor(WHITE);
         getWindow().setNavigationBarColor(WHITE);
@@ -85,22 +102,29 @@ public final class MeetingMap extends Activity implements LocationListener {
         LinearLayout screen = box(false);
         screen.setBackgroundColor(WHITE);
         setContentView(screen);
+        SafeInsets.apply(getWindow(),screen);
         LinearLayout heading = box(true);
         heading.setGravity(Gravity.CENTER_VERTICAL);
         TextView back = action("←", 23, INK, WHITE, v -> finish());
         back.setContentDescription("뒤로");
         heading.addView(back, dp(50), dp(54));
-        TextView title = text("길찾기", 19, INK, true);
+        TextView title = text(dayStops == null ? "길찾기" : "DAY 동선", 19, INK, true);
         heading.addView(title, weighted(1));
-        TextView external = action("카카오맵  ↗", 14, INK, WHITE, v -> external());
-        external.setContentDescription("카카오맵에서 열기");
-        heading.addView(external, dp(105), dp(50));
+        if (dayStops == null) {
+            TextView external = action("카카오맵  ↗", 14, INK, WHITE, v -> external());
+            external.setContentDescription("카카오맵에서 열기");
+            heading.addView(external, dp(105), dp(50));
+        }
         screen.addView(heading, MATCH, WRAP);
         ScrollView scroll = new ScrollView(this);
         screen.addView(scroll, new LinearLayout.LayoutParams(MATCH, 0, 1));
         LinearLayout body = box(false);
         body.setPadding(dp(17), dp(3), dp(17), dp(20));
         scroll.addView(body, MATCH, WRAP);
+        if (dayStops != null) {
+            showDayScreen(body);
+            return;
+        }
         TextView label = text("도착지", 12, 0xffae402a, true);
         body.addView(label);
         TextView place = text(name, 21, INK, true);
@@ -122,16 +146,7 @@ public final class MeetingMap extends Activity implements LocationListener {
         }
         body.addView(strip, MATCH, WRAP);
         styleMode();
-        FrameLayout frame = new FrameLayout(this);
-        frame.setBackground(round(SOFT));
-        frame.setClipToOutline(true);
-        LinearLayout.LayoutParams mapSpace = new LinearLayout.LayoutParams(MATCH,
-                dp(Math.min(410, Math.max(225, getResources().getConfiguration().screenHeightDp * 41 / 100))));
-        mapSpace.topMargin = dp(12);
-        body.addView(frame, mapSpace);
-        mapStatus = action("카카오맵을 불러오고 있어요", 14, MUTED, SOFT, null);
-        mapStatus.setPadding(dp(18), 0, dp(18), 0);
-        frame.addView(mapStatus, MATCH, MATCH);
+        FrameLayout frame = makeMapFrame(body);
         summary = text("현재 위치에서 약속 장소까지 경로를 확인해 보세요.", 15, INK, true);
         summary.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         summary.setPadding(0, dp(17), 0, dp(11));
@@ -158,10 +173,115 @@ public final class MeetingMap extends Activity implements LocationListener {
             locate.setOnClickListener(v -> external());
             return;
         }
+        if (account == null) {
+            strip.setVisibility(View.GONE);
+            summary.setText("앱 안의 경로 조회에는 서버 계정 로그인이 필요해요.");
+            locate.setText("카카오맵에서 길찾기");
+            locate.setOnClickListener(v -> external());
+        }
         try { loadCanvas(frame); }
         catch (RuntimeException | LinkageError unavailable) {
             mapStatus.setText("지도를 열 수 없어요. 아래에서 경로를 조회하거나 카카오맵을 이용해 주세요.");
         }
+    }
+
+    private FrameLayout makeMapFrame(LinearLayout body) {
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackground(round(SOFT));
+        frame.setClipToOutline(true);
+        LinearLayout.LayoutParams mapSize = new LinearLayout.LayoutParams(MATCH,
+                dp(Math.min(410, Math.max(225, getResources().getConfiguration().screenHeightDp * 41 / 100))));
+        mapSize.topMargin = dp(12);
+        body.addView(frame, mapSize);
+        mapStatus = action("지도 불러오는 중…", 14, MUTED, SOFT, null);
+        mapStatus.setPadding(dp(18), 0, dp(18), 0);
+        frame.addView(mapStatus, MATCH, MATCH);
+        return frame;
+    }
+
+    private void showDayScreen(LinearLayout body) {
+        TextView dayTitle = text(name, 21, INK, true);
+        dayTitle.setPadding(0, dp(4), 0, dp(8));
+        body.addView(dayTitle);
+        if (dayStops.length() == 0) {
+            body.addView(text("이 날은 지도 위치가 확인된 장소가 없어요.", 15, MUTED, false));
+            return;
+        }
+        JSONObject first = dayStops.optJSONObject(0);
+        lat = first.optDouble("lat");
+        lng = first.optDouble("lng");
+        FrameLayout frame = makeMapFrame(body);
+        loadCanvas(frame);
+        canvas.setContentDescription("하루 동선 지도. 장소를 방문 순서대로 번호로 표시");
+        canvas.showDay(dayStops, null);
+
+        int count = dayStops.length();
+        summary = text(count < 2 ? "방문 장소 1곳" : "카카오 자동차 경로를 찾고 있어요…", 15, INK, true);
+        summary.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        summary.setPadding(0, dp(17), 0, dp(11));
+        body.addView(summary);
+        if (count > 1) {
+            TextView play = action("동선 재생", 15, WHITE, INK, view -> {
+                if (!canvas.playDay()) Toast.makeText(this, "재생할 이동 구간이 없어요.", Toast.LENGTH_SHORT).show();
+            });
+            play.setMinHeight(dp(48));
+            body.addView(play, MATCH, WRAP);
+        }
+        for (int i = 0; i < count; i++) {
+            JSONObject stop = dayStops.optJSONObject(i);
+            TextView row = text((i + 1) + "   " + stop.optString("name"), 15, INK, i == 0);
+            row.setPadding(0, dp(12), 0, dp(10));
+            body.addView(row);
+            View separator = new View(this);
+            separator.setBackgroundColor(SOFT);
+            body.addView(separator, MATCH, dp(1));
+        }
+        if (count > 1) {
+            if (account != null) requestDayRoute();
+            else summary.setText("방문 순서를 직선으로 표시했어요. 자동차 경로는 서버 계정으로 로그인 후 볼 수 있어요.");
+        }
+    }
+
+    private void requestDayRoute() {
+        request = worker.submit(() -> {
+            try {
+                String endpoint = "/api/routes/day";
+                JSONArray stops = new JSONArray();
+                for (int i = 0; i < dayStops.length(); i++) {
+                    JSONObject place = dayStops.getJSONObject(i);
+                    stops.put(new JSONObject().put("id", "day-" + i).put("lat", place.getDouble("lat")).put("lng", place.getDouble("lng")));
+                }
+                JSONObject data = postRoute(endpoint, new JSONObject().put("stops", stops), "자동차");
+                if (!"KAKAO".equals(data.optString("provider"))) throw new JSONException("Invalid DAY provider");
+                JSONArray legs = data.getJSONArray("legs");
+                if (legs.length() != stops.length() - 1) throw new JSONException("Invalid DAY legs");
+                double minutes = 0;
+                for (int i = 0; i < legs.length(); i++) {
+                    JSONObject leg = legs.getJSONObject(i);
+                    if (!("day-" + i).equals(leg.optString("fromId")) || !("day-" + (i + 1)).equals(leg.optString("toId"))) {
+                        throw new JSONException("Invalid DAY stops");
+                    }
+                    double legMinutes = leg.optDouble("minutes");
+                    if (!(legMinutes >= 0 && legMinutes <= 10080)) throw new JSONException("Invalid DAY time");
+                    minutes += legMinutes;
+                }
+                double distance = data.optDouble("distanceKm");
+                if (!(distance > 0 && distance < 1500)) throw new JSONException("Invalid DAY distance");
+                JSONArray geometry = checkLine(data.getJSONArray("coordinates"));
+                String result = String.format(Locale.KOREA, "카카오 자동차 경로 · %.1fkm · 약 %d분", distance, Math.max(1, (int)Math.ceil(minutes)));
+                runOnUiThread(() -> {
+                    if (isDestroyed() || isFinishing()) return;
+                    canvas.showDay(dayStops, geometry);
+                    summary.setText(result);
+                });
+            } catch (IOException | JSONException unavailable) {
+                runOnUiThread(() -> {
+                    if (!isDestroyed() && !isFinishing()) {
+                        summary.setText("자동차 경로를 불러오지 못해 방문 순서를 직선으로 표시했어요.");
+                    }
+                });
+            }
+        });
     }
 
     private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
@@ -215,92 +335,36 @@ public final class MeetingMap extends Activity implements LocationListener {
         }
     }
 
-    private final Runnable mapTimeout = this::onMapTimeout;
-    private void onMapTimeout() {
-        if (!mounted) {
-            mapStatus.setText("지도를 불러오지 못했어요.\n다시 시도하려면 눌러 주세요.");
-            mapStatus.setOnClickListener(v -> {
-                mapStatus.setOnClickListener(null);
-                mapStatus.setText("카카오맵을 불러오고 있어요");
-                canvas.reload();
-                handler.postDelayed(mapTimeout, 14000);
-            });
-        }
-    }
-
-    @SuppressLint({"SetJavaScriptEnabled", "ClickableViewAccessibility"})
     private void loadCanvas(FrameLayout frame) {
-        String key = config.optString("VITE_KAKAO_MAP_JAVASCRIPT_KEY").trim();
-        if (!key.matches("[a-zA-Z0-9]{16,80}")) {
-            mapStatus.setText("지도를 연결하지 못했어요. 카카오맵에서 열어 주세요.");
-            return;
-        }
-        final byte[] document = html(key).getBytes(StandardCharsets.UTF_8);
-        canvas = new WebView(this);
-        canvas.setContentDescription("카카오 지도");
-        WebSettings settings = canvas.getSettings();
-        settings.setJavaScriptEnabled(true);
-        settings.setAllowFileAccess(false);
-        settings.setAllowContentAccess(false);
-        settings.setGeolocationEnabled(false);
-        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        canvas.setWebViewClient(new WebViewClient() {
-            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
-                return !PAGE.equals(r.getUrl().toString());
-            }
-            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest request) {
-                Uri address = request.getUrl();
-                if (request.isForMainFrame() && PAGE.equals(address.toString())) {
-                    return new WebResourceResponse("text/html", "UTF-8", new ByteArrayInputStream(document));
-                }
-                String host = address.getHost();
-                if (!request.isForMainFrame() && "https".equals(address.getScheme()) && host != null &&
-                        (host.endsWith(".kakao.com") || host.endsWith(".daumcdn.net")
-                         || host.endsWith(".daum.net") || host.endsWith(".kakaocdn.net"))) return null;
-                return new WebResourceResponse("text/plain", "UTF-8", new ByteArrayInputStream(new byte[0]));
+        canvas = new NativeRouteMap(this, lat, lng);
+        frame.removeView(mapStatus);
+        frame.addView(canvas, new FrameLayout.LayoutParams(MATCH, MATCH));
+
+        LinearLayout controls = box(false);
+        TextView zoomIn = action("+", 21, INK, WHITE, view -> canvas.zoomBy(1));
+        TextView zoomOut = action("−", 21, INK, WHITE, view -> canvas.zoomBy(-1));
+        zoomIn.setContentDescription("지도 확대");
+        zoomOut.setContentDescription("지도 축소");
+        controls.addView(zoomIn, dp(44), dp(44));
+        LinearLayout.LayoutParams end = new LinearLayout.LayoutParams(dp(44), dp(44));
+        end.topMargin = dp(3);
+        controls.addView(zoomOut, end);
+        FrameLayout.LayoutParams group = new FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP | Gravity.END);
+        group.setMargins(0, dp(8), dp(8), 0);
+        frame.addView(controls, group);
+
+        TextView copyright = action("© OpenStreetMap contributors", 11, INK, WHITE, view -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.openstreetmap.org/copyright")));
+            } catch (ActivityNotFoundException unavailable) {
+                Toast.makeText(this, "openstreetmap.org/copyright", Toast.LENGTH_LONG).show();
             }
         });
-        canvas.setWebChromeClient(new WebChromeClient() {
-            @Override public void onReceivedTitle(WebView v, String title) {
-                if (mounted || !"moimin-ready".equals(title) || isDestroyed() || !PAGE.equals(v.getUrl())) return;
-                mounted = true;
-                handler.removeCallbacks(mapTimeout);
-                mapStatus.setVisibility(View.GONE);
-                renderMap();
-            }
-        });
-        canvas.setOnTouchListener((v, event) -> {
-            int a = event.getActionMasked();
-            v.getParent().requestDisallowInterceptTouchEvent(a != MotionEvent.ACTION_UP && a != MotionEvent.ACTION_CANCEL);
-            return false;
-        });
-        frame.addView(canvas, 0, new FrameLayout.LayoutParams(MATCH, MATCH));
-        handler.postDelayed(mapTimeout, 14000);
-        canvas.loadUrl(PAGE);
-    }
-    private void renderMap() {
-        if (mounted) canvas.evaluateJavascript("window.drawRoute(" + drawing + ")", null);
-    }
-    // The page has no Android bridge. It accepts validated geometry only, never account data or API secrets.
-    private String html(String key) {
-        return "<!doctype html><html><head><meta name='viewport' content='width=device-width, initial-scale=1'>"
-            + "<style>body,html,#m{margin:0;width:100%;height:100%;overflow:hidden}"
-            + ".pin{background:#ea593e;color:white;padding:6px 10px;font:bold 13px sans-serif;border-radius:16px;box-shadow:0 1px 5px #0004;border:2px solid white}"
-            + ".pin.src{background:#222}</style></head><body><div id='m'></div>"
-            + "<script src='https://dapi.kakao.com/v2/maps/sdk.js?appkey=" + key + "&amp;autoload=false'></script>"
-            + "<script>kakao.maps.load(function(){const k=kakao.maps,pt=p=>new k.LatLng(p[1],p[0]),end=pt([" + lng + "," + lat + "]);"
-            + "const map=new k.Map(document.getElementById('m'),{center:end,level:4});let overlays=[];"
-            + "function pin(p,src){overlays.push(new k.CustomOverlay({map,position:p,yAnchor:.5,zIndex:4,"
-            + "content:src?'<div class=\"pin src\">출발</div>':'<div class=\"pin\">도착</div>'}));}"
-            + "window.drawRoute=function(r){overlays.forEach(v=>v.setMap(null));overlays=[];pin(end,false);"
-            + "if(!r){map.setLevel(4);map.setCenter(end);return;}const box=new k.LatLngBounds(),start=pt(r.start);"
-            + "pin(start,true);box.extend(start);box.extend(end);"
-            + "r.lines.forEach(line=>{const path=line.points.map(pt);path.forEach(p=>box.extend(p));"
-            + "overlays.push(new k.Polyline({map,path,strokeWeight:line.walk?4:6,strokeOpacity:.94,strokeStyle:line.walk?'shortdash':'solid',strokeColor:line.color}));});"
-            + "map.setBounds(box,38,34,38,34);};"
-            + "window.addEventListener('resize',()=>map.relayout());"
-            + "k.event.addListener(map,'tilesloaded',()=>{document.title='moimin-ready';});"
-            + "pin(end,false);});</script></body></html>";
+        copyright.setContentDescription("OpenStreetMap 지도 저작권 및 기여자");
+        copyright.setPadding(dp(10), 0, dp(10), 0);
+        FrameLayout.LayoutParams attribution = new FrameLayout.LayoutParams(WRAP, dp(36), Gravity.BOTTOM | Gravity.END);
+        attribution.setMargins(0, 0, dp(8), dp(7));
+        frame.addView(copyright, attribution);
     }
 
     private boolean authorized() {
@@ -393,8 +457,7 @@ public final class MeetingMap extends Activity implements LocationListener {
         generation++;
         if (request != null) request.cancel(true);
         steps.removeAllViews();
-        drawing = "null";
-        renderMap();
+        if (canvas != null) canvas.showRoute(null);
     }
     private void route() {
         cancelRoute();
@@ -421,7 +484,8 @@ public final class MeetingMap extends Activity implements LocationListener {
         RouteFailure(String message) { super(message); }
     }
     private static final class Route {
-        String summary, mapData;
+        String summary;
+        JSONObject mapData;
         JSONArray steps;
     }
     private static JSONObject read(InputStream stream, int limit) throws IOException, JSONException {
@@ -437,36 +501,34 @@ public final class MeetingMap extends Activity implements LocationListener {
     }
     private Route fetch(int choice, double y, double x) throws Exception {
         boolean drive = choice == 1;
-        String endpoint = config.optString(drive ? "VITE_KAKAO_ROUTE_ENDPOINT" : "VITE_PLACE_DIRECTIONS_ENDPOINT").trim();
-        if (!endpoint.equals(EDGE + (drive ? "moimin-day-route" : "moimin-place-directions")))
-            throw new RouteFailure("길찾기 서비스가 연결되지 않았어요. 카카오맵에서 확인해 주세요.");
+        String endpoint = drive ? "/api/routes/day" : "/api/routes/directions";
         JSONObject from = new JSONObject().put("lat", y).put("lng", x);
         JSONObject to = new JSONObject().put("lat", lat).put("lng", lng);
         JSONObject body = new JSONObject();
         if (drive) body.put("stops", new JSONArray().put(from.put("id", "origin")).put(to.put("id", "destination")));
         else body.put("mode", choice == 0 ? "transit" : "walking").put("origin", from).put("destination", to);
-        HttpURLConnection http = (HttpURLConnection)new URL(endpoint).openConnection();
-        http.setConnectTimeout(8500);
-        http.setReadTimeout(14000);
-        http.setUseCaches(false);
-        http.setInstanceFollowRedirects(false);
-        http.setRequestMethod("POST");
-        http.setRequestProperty("Content-Type", "application/json");
-        http.setRequestProperty("Accept", "application/json");
-        http.setRequestProperty("Origin", ORIGIN);
-        http.setDoOutput(true);
+        return normalize(choice, y, x, postRoute(endpoint, body, NAMES[choice]));
+    }
+
+    private JSONObject postRoute(String endpoint, JSONObject body, String modeName) throws IOException, JSONException {
+        if (account == null || account != NativeAccount.current) throw new RouteFailure("다시 로그인해 주세요.");
+        HttpURLConnection http = account.connect(endpoint);
         JSONObject result;
         try {
             byte[] requestBody = body.toString().getBytes(StandardCharsets.UTF_8);
             http.setFixedLengthStreamingMode(requestBody.length);
             try (OutputStream out = http.getOutputStream()) { out.write(requestBody); }
             int status = http.getResponseCode();
-            if (status == 404) throw new RouteFailure(NAMES[choice] + " 경로가 없어요. 다른 이동 수단을 선택해 주세요.");
+            if (status == 401) {
+                if (account == NativeAccount.current) NativeAccount.current = null;
+                throw new RouteFailure("로그인이 만료됐어요. 다시 로그인해 주세요.");
+            }
+            if (status == 404) throw new RouteFailure(modeName + " 경로가 없어요. 다른 이동 수단을 선택해 주세요.");
             if (status == 429) throw new RouteFailure("길찾기 요청이 많아요. 잠시 후 다시 시도해 주세요.");
             if (status != 200) throw new RouteFailure("길찾기 서비스에 연결할 수 없어요. 잠시 후 다시 시도해 주세요.");
             result = read(http.getInputStream(), 4 * 1024 * 1024);
         } finally { http.disconnect(); }
-        return normalize(choice, y, x, result);
+        return result;
     }
     private static JSONArray checkLine(JSONArray line) throws JSONException {
         if (line.length() < 2 || line.length() > 20000) throw new JSONException("Invalid line");
@@ -528,12 +590,11 @@ public final class MeetingMap extends Activity implements LocationListener {
         if (choice == 0 && !transit) throw new JSONException("Transit steps");
         if (lines.length() == 0) lines.put(new JSONObject().put("points", geometry)
                 .put("color", choice == 2 ? "#228061" : "#276ce8"));
-        route.mapData = new JSONObject().put("start", new JSONArray().put(x).put(y)).put("lines", lines).toString();
+        route.mapData = new JSONObject().put("start", new JSONArray().put(x).put(y)).put("lines", lines);
         return route;
     }
     private void display(Route result) {
-        drawing = result.mapData;
-        renderMap();
+        if (canvas != null) canvas.showRoute(result.mapData);
         summary.setText(result.summary);
         if (origin.hasAccuracy() && origin.getAccuracy() > 150) {
             TextView approximation = text("대략적인 위치 기준이에요. 정확한 위치를 켜면 출발지를 더 정확히 찾을 수 있어요.", 13, MUTED, false);
@@ -577,6 +638,7 @@ public final class MeetingMap extends Activity implements LocationListener {
         super.onSaveInstanceState(state);
     }
     @Override protected void onStop() {
+        if (canvas != null) canvas.stopPlayback();
         if (waiting) {
             stopLocating();
             summary.setText("경로를 확인하려면 현재 위치를 다시 조회해 주세요.");
@@ -587,11 +649,7 @@ public final class MeetingMap extends Activity implements LocationListener {
         generation++;
         handler.removeCallbacksAndMessages(null);
         worker.shutdownNow();
-        if (canvas != null) {
-            if (canvas.getParent() instanceof ViewGroup) ((ViewGroup)canvas.getParent()).removeView(canvas);
-            canvas.stopLoading();
-            canvas.destroy();
-        }
+        if (canvas != null) canvas.close();
         super.onDestroy();
     }
 }

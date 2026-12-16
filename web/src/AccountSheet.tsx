@@ -21,7 +21,7 @@ type SheetView = AccountView | 'email-login' | 'signup-terms' | 'signup-details'
 function ConsentRow({ name, label, checked, onChange, policy, bundle, disabled }: { name: keyof SignupChoices; label: string; checked: boolean; onChange: (checked: boolean) => void; policy?: PolicyId; bundle: PolicyBundle; disabled: boolean }) {
   return <div className="signup-consent-row"><label><input type="checkbox" name={name} checked={checked} disabled={disabled} onChange={e => onChange(e.target.checked)} /><span>{label}</span></label>{policy && <PolicyLink id={policy} bundle={bundle} />}</div>;
 }
-export function AccountSheet({ onClose, adapter: suppliedAdapter, initialView = 'login', initialEntry, reason, authFeedback, onSignedIn, navigate = url => window.location.assign(url) }: { onClose: () => void; adapter?: SocialAccountAdapter; initialView?: AccountView; initialEntry?: AccountEntry; reason?: string; authFeedback?: string; onSignedIn?: (user: SocialAccountUser) => void; navigate?: (url: string) => void }) {
+export function AccountSheet({ onClose, adapter: suppliedAdapter, initialView = 'login', initialEntry, reason, authFeedback, onSignedIn, onDeleted, navigate = url => window.location.assign(url) }: { onClose: () => void; adapter?: SocialAccountAdapter; initialView?: AccountView; initialEntry?: AccountEntry; reason?: string; authFeedback?: string; onSignedIn?: (user: SocialAccountUser) => void; onDeleted?: () => void; navigate?: (url: string) => void }) {
   const account = useAccount(), adapter = suppliedAdapter ?? account?.adapter ?? defaultAdapter;
   const reviewAccount = adapter.reviewAccount;
   const [session, setSession] = useState<SocialSession>(account?.session ?? { state: 'GUEST' });
@@ -38,6 +38,7 @@ export function AccountSheet({ onClose, adapter: suppliedAdapter, initialView = 
   const [verificationEmail, setVerificationEmail] = useState('');
   const codeInput = useRef<HTMLInputElement>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
   const [busy, setBusy] = useState(adapter.configured), [error, setError] = useState(''), [notice, setNotice] = useState('');
   const pending = useRef<AbortController | null>(null), version = useRef(0), locked = useRef(false);
   const connected = adapter.configured;
@@ -84,6 +85,12 @@ export function AccountSheet({ onClose, adapter: suppliedAdapter, initialView = 
       }
       if (e instanceof ServiceError && e.message === 'signup-consent-required') {
         try { await load(c.signal); } catch { if (!c.signal.aborted) setError('가입 정보를 다시 확인해 주세요.'); }
+      } else if (e instanceof ServiceError && e.status === 409 && view === 'delete') {
+        setDeletePassword('');
+        setError('다른 멤버가 있는 모임을 운영 중이에요. 모임 관리에서 모임장을 넘긴 뒤 다시 탈퇴해 주세요.');
+      } else if (e instanceof ServiceError && e.status === 403 && view === 'delete') {
+        setDeletePassword('');
+        setError('현재 비밀번호를 다시 확인해 주세요. 탈퇴는 진행되지 않았어요.');
       } else if (e instanceof ServiceError && e.message === 'email-delivery-not-enabled') setError('이 이메일로 인증번호를 보낼 수 없어요. 다른 방법을 선택해 주세요.');
       else if (e instanceof ServiceError && e.status === 401) {
         updateSession({ state: 'GUEST' });
@@ -97,6 +104,7 @@ export function AccountSheet({ onClose, adapter: suppliedAdapter, initialView = 
   };
   const changeView = (next: SheetView) => {
     maskPasswords();
+    setDeletePassword(''); setConfirmDelete(false);
     version.current++; pending.current?.abort(); locked.current = false; setBusy(false);
     const sameEmailSignup = ['signup-terms', 'signup-details'].includes(view) && ['signup-terms', 'signup-details'].includes(next);
     setView(next); if (next === 'signup' || next === 'login') setIntent(next);
@@ -160,15 +168,19 @@ export function AccountSheet({ onClose, adapter: suppliedAdapter, initialView = 
       {!reviewAccount && <Button variant="ghost" size="compact" disabled={busy} onClick={() => { setConfirmDelete(false); setView('delete'); }}><Trash2 size={16} />회원 탈퇴</Button>}
     </> : view === 'delete' ? <>
       <Button variant="ghost" size="compact" disabled={busy} onClick={() => changeView('manage')}><ArrowLeft size={16} />내 계정</Button>
-      <p>계정과 서버의 회원 자료를 삭제해요. 이 기기의 기록과 다른 사람이 작성한 자료는 별도로 처리해요.</p>
+      {adapter.localEmailOnly ? <>
+        <p>탈퇴하면 모든 기기에서 로그아웃되고 계정, 내가 작성한 글·댓글·대화와 첨부 사진, 이 브라우저의 내 모임·정산 기록이 삭제돼요. 되돌릴 수 없어요.</p>
+        <p>혼자 운영하는 모임은 함께 삭제돼요. 다른 멤버가 있는 모임은 먼저 모임장을 넘겨 주세요. 함께 쓰는 일정은 남아요.</p>
+        <PasswordField label="현재 비밀번호" autoComplete="current-password" value={deletePassword} maxLength={128} onChange={e => { setDeletePassword(e.target.value); setError(''); }} disabled={busy} required />
+      </> : <p>계정과 서버의 회원 자료를 삭제해요. 이 기기의 기록과 다른 사람이 작성한 자료는 별도로 처리해요.</p>}
       <label className="account-check"><input type="checkbox" checked={confirmDelete} onChange={e => setConfirmDelete(e.target.checked)} disabled={busy} /><span>삭제 내용을 확인했고 탈퇴할게요.</span></label>
-      <Button variant="danger" disabled={!confirmDelete} loading={busy} onClick={() => void run(async signal => { await adapter.removeAccount(signal); if (!signal.aborted) { updateSession({ state: 'GUEST' }); changeView('login'); setConfirmDelete(false); setChoices(emptySignupChoices()); setNotice('탈퇴가 완료됐어요.'); } })}>탈퇴하기</Button>
+      <Button variant="danger" disabled={!confirmDelete || (adapter.localEmailOnly && !deletePassword)} loading={busy} onClick={() => void run(async signal => { await adapter.removeAccount(signal, deletePassword, member?.id); if (!signal.aborted) { updateSession({ state: 'GUEST' }); changeView('login'); setChoices(emptySignupChoices()); setNotice('탈퇴가 완료됐어요.'); onDeleted?.(); } })}>탈퇴하기</Button>
     </> : <>
       {view === 'signup-details' ? <Button variant="ghost" size="compact" disabled={busy} onClick={() => changeView('signup-terms')}><ArrowLeft size={16} />약관 다시 확인</Button> : view === 'consent' ? <Button variant="ghost" size="compact" disabled={busy} onClick={() => void run(async signal => { await adapter.signOut(signal); if (!signal.aborted) { updateSession({ state: 'GUEST' }); changeView('signup'); setChoices(emptySignupChoices()); if (account?.adapter === adapter) account.openAccount('signup'); } })}><ArrowLeft size={16} />다른 가입 방식 선택</Button> : !['login', 'signup'].includes(view) && <Button variant="ghost" size="compact" onClick={() => changeView(view === 'reset' || view === 'verify' ? 'email-login' : intent)}><ArrowLeft size={16} />{view === 'reset' || view === 'verify' ? '이메일 로그인으로' : '다른 방식 선택'}</Button>}
       {(view === 'signup-terms' || view === 'signup-details') && <ol className="account-signup-steps" aria-label="회원가입 단계"><li aria-current={view === 'signup-terms' ? 'step' : undefined}>1. 약관 동의</li><li aria-current={view === 'signup-details' ? 'step' : undefined}>2. 정보 · 이메일 인증</li></ol>}
       {(view === 'login' || view === 'signup') && <>
         <div className="account-welcome"><strong>{view === 'signup' ? '어떤 방식으로 가입할까요?' : '어떤 계정으로 로그인할까요?'}</strong><p>{view === 'signup' ? '원하는 가입 방식을 선택해 주세요.' : '가입할 때 사용한 방식을 선택해 주세요.'}</p></div>
-        <div className="account-method-buttons" aria-label={view === 'signup' ? '회원가입 방식' : '로그인 방식'}>{ACCOUNT_METHODS.map(provider => <Button key={provider} variant="secondary" className={'account-method account-method-' + provider.toLowerCase()} disabled={busy} onClick={() => provider === 'EMAIL' ? changeView(view === 'signup' ? 'signup-terms' : 'email-login') : begin(provider, view)}>{provider === 'EMAIL' ? <Mail size={20} aria-hidden="true" /> : <span className="account-method-symbol" aria-hidden="true">{provider === 'KAKAO' ? 'K' : provider === 'NAVER' ? 'N' : provider === 'GOOGLE' ? 'G' : 'A'}</span>}<span>{providerName(provider)}로 {view === 'signup' ? '회원가입' : '로그인'}</span><ChevronRight size={18} aria-hidden="true" /></Button>)}</div>
+        <div className="account-method-buttons" aria-label={view === 'signup' ? '회원가입 방식' : '로그인 방식'}>{ACCOUNT_METHODS.filter(provider => !adapter.localEmailOnly || provider === 'EMAIL').map(provider => <Button key={provider} variant="secondary" className={'account-method account-method-' + provider.toLowerCase()} disabled={busy} onClick={() => provider === 'EMAIL' ? changeView(view === 'signup' ? 'signup-terms' : 'email-login') : begin(provider, view)}>{provider === 'EMAIL' ? <Mail size={20} aria-hidden="true" /> : <span className="account-method-symbol" aria-hidden="true">{provider === 'KAKAO' ? 'K' : provider === 'NAVER' ? 'N' : provider === 'GOOGLE' ? 'G' : 'A'}</span>}<span>{providerName(provider)}로 {view === 'signup' ? '회원가입' : '로그인'}</span><ChevronRight size={18} aria-hidden="true" /></Button>)}</div>
         <div className="account-method-switch"><span>{view === 'signup' ? '이미 계정이 있나요?' : '아직 계정이 없나요?'}</span><Button variant="ghost" size="compact" disabled={busy} onClick={() => changeView(view === 'signup' ? 'login' : 'signup')}>{view === 'signup' ? '로그인' : '회원가입'}</Button></div>
         {view === 'login' && reviewLink}
         <div className="account-policy-links"><PolicyLink id="terms" bundle={bundle} label="이용약관" /><PolicyLink id="privacy" bundle={bundle} label="개인정보 처리방침" /></div>
@@ -187,7 +199,7 @@ export function AccountSheet({ onClose, adapter: suppliedAdapter, initialView = 
           <PasswordField key={`login:${passwordBoundary}`} label="비밀번호" autoComplete="current-password" value={password} maxLength={128} onChange={e => setPassword(e.target.value)} disabled={busy} required />
           <Button type="submit" disabled={!connected || !validEmail(email) || !password} loading={busy}>이메일로 로그인</Button>
         </form>
-        <div className="account-inline-actions"><Button variant="ghost" size="compact" disabled={busy} onClick={() => { setIntent('signup'); changeView('signup-terms'); }}>이메일 회원가입</Button><Button variant="ghost" size="compact" disabled={busy} onClick={() => changeView('reset')}>비밀번호 찾기</Button></div>
+        <div className="account-inline-actions"><Button variant="ghost" size="compact" disabled={busy} onClick={() => { setIntent('signup'); changeView('signup-terms'); }}>이메일 회원가입</Button>{!adapter.localEmailOnly && <Button variant="ghost" size="compact" disabled={busy} onClick={() => changeView('reset')}>비밀번호 찾기</Button>}</div>
         {reviewLink}
         <div className="account-policy-links"><PolicyLink id="terms" bundle={bundle} label="이용약관" /><PolicyLink id="privacy" bundle={bundle} label="개인정보 처리방침" /></div>
         <Button variant="ghost" size="compact" disabled={busy} onClick={close}>둘러보기 계속</Button>
@@ -195,6 +207,7 @@ export function AccountSheet({ onClose, adapter: suppliedAdapter, initialView = 
       {(view === 'signup-terms' || view === 'consent') && <>
         {view === 'consent' && consentProvider && <div className="signup-provider-summary"><ShieldCheck size={20} aria-hidden="true" /><div><strong>{providerName(consentProvider)}로 가입</strong><p>처음 가입할 때만 필수 약관을 확인해요.</p></div></div>}
         {bundle.status === 'DRAFT' && <p className="account-notice">약관 검수 초안이에요. 운영자 정보와 정식 약관이 준비되면 가입할 수 있어요. 지금 체크는 실제 동의로 저장되지 않아요.</p>}
+        {adapter.localEmailOnly && bundle.status === 'PUBLISHED' && !isSignupAvailable('EMAIL') && <p className="account-notice" role="status">인증 메일 발송이 준비되면 이메일로 가입할 수 있어요.</p>}
         <div className="account-email-form">
           <Button variant="secondary" disabled={busy} onClick={() => { clearVerification(); setChoices({ terms: true, collection: true, age: true, marketing: false }); }}>필수 항목만 동의</Button>
           <div className="signup-consent-list">

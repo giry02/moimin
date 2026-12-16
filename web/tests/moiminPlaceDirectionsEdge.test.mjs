@@ -107,7 +107,7 @@ test('checks preflight, method, origin and trip inputs before invoking the provi
   const preflight = await handle(post('transit', { method: 'OPTIONS', body: undefined,
     headers: { Origin: 'https://127.0.0.1:5216', 'Access-Control-Request-Method': 'POST' } }));
   assert.equal(preflight.status, 204);
-  assert.equal(preflight.headers.get('Access-Control-Allow-Headers'), 'Content-Type');
+  assert.equal(preflight.headers.get('Access-Control-Allow-Headers'), 'Content-Type, Authorization, apikey');
   assert.equal((await handle(post('walking', { headers: { Origin: 'https://elsewhere.example' } }))).status, 403);
   assert.equal((await handle(post('walking', { headers: { 'Content-Type': 'text/plain' } }))).status, 415);
   assert.equal((await handle(post('walking', { body: ' '.repeat(1500) }))).status, 413);

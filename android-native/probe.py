@@ -9,7 +9,7 @@ from pathlib import Path
 sys.stdout.reconfigure(encoding='utf-8')
 adb=os.environ.get('ADB','D:/Moimin-Android-QA/sdk/platform-tools/adb.exe')
 serial=os.environ.get('ANDROID_SERIAL','emulator-5566')
-pkg="kr.moimin.android.preview"
+pkg=os.environ.get("MOIMIN_PACKAGE", "kr.moimin.android.nativeapp")
 if not serial.startswith('emulator-'): raise RuntimeError('Emulator only')
 def run(*args):
     return subprocess.check_output([adb,'-s',serial,*args]).decode('utf-8').strip()

@@ -125,7 +125,8 @@ function devicePosition(geo: Pick<Geolocation, 'getCurrentPosition'>, signal: Ab
         if (accuracy > 10000) return finish(new CurrentAreaError('INACCURATE'));
         finish(undefined, { latitude, longitude, accuracy });
       }, error => finish(new CurrentAreaError(error.code === 1 ? 'DENIED' : error.code === 3 ? 'TIMEOUT' : 'UNAVAILABLE')),
-      { enableHighAccuracy: false, timeout: 10000, maximumAge: 0 });
+      // A cold device may have a GPS fix available without a network location.
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
     } catch { finish(new CurrentAreaError('UNAVAILABLE')); }
   });
 }

@@ -11,6 +11,7 @@ after(() => rmSync(assets, { recursive: true, force: true }));
 const command = fileURLToPath(new URL('./export.mjs', import.meta.url));
 execFileSync(process.execPath, [command, assets], {
   env: { ...process.env,
+    MOIMIN_ANDROID_API_ORIGIN: 'https://api.example.org',
     VITE_KAKAO_MAP_JAVASCRIPT_KEY: 'public_map_javascript',
     VITE_KAKAO_ROUTE_ENDPOINT: 'https://example.org/drive',
     VITE_PLACE_DIRECTIONS_ENDPOINT: 'https://example.org/other',
@@ -24,19 +25,13 @@ const find = (key, id) => seed[key].find(row => row.id === id);
 test('exports only review identity, explicitly public map settings and offline media', () => {
   assert.equal(seed.viewerId, 'spotlog-local-review-member');
   assert.equal(find('members', seed.viewerId).name, seed.viewerName);
-  assert.match(read('review.json').email, /\.test$/);
-  assert.ok(read('review.json').password.length > 0);
-  assert.deepEqual(read('public-config.json'), {
-    VITE_KAKAO_MAP_JAVASCRIPT_KEY: 'public_map_javascript',
-    VITE_KAKAO_ROUTE_ENDPOINT: 'https://example.org/drive',
-    VITE_PLACE_DIRECTIONS_ENDPOINT: 'https://example.org/other',
-  });
+  assert.deepEqual(read('public-config.json'), {apiOrigin: 'https://api.example.org'});
   assert.doesNotMatch(JSON.stringify(seed), /must-never-be-exported|not-requested|file:\/\/|[a-z]:[\\/]Spotlog-Groups-Standalone/i);
   const raster = /^media\/[a-zA-Z0-9_\/.\-]+\.(?:png|webp|jpe?g)$/;
   const actual = readdirSync(assets, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile());
   const all = new Set(actual.map(item => join(item.parentPath, item.name).slice(assets.length + 1).replaceAll('\\', '/')));
   for (const path of all) {
-    assert.ok(raster.test(path) || ['seed.json', 'review.json', 'public-config.json'].includes(path), path);
+    assert.ok(raster.test(path) || ['seed.json', 'public-config.json'].includes(path), path);
   }
   const used = new Set();
   JSON.stringify(seed, (key, value) => {
@@ -47,7 +42,7 @@ test('exports only review identity, explicitly public map settings and offline m
     }
     return value;
   });
-  assert.equal(used.size + 3, all.size);
+  assert.equal(used.size + 2, all.size);
   assert.ok(seed.photoSources.every(row => row.author && row.license && row.licenseUrl));
   assert.ok([...seed.groups, ...seed.activities].every(row => row.cover));
 });
@@ -84,4 +79,11 @@ test('review rooms, chat, album and review threads remain linked to the real fix
   assert.ok(find('posts', 'family-post').comments.some(comment => comment.parentId));
   assert.ok(seed.posts.some(post => post.placeRatings?.length && post.attachments?.length));
   assert.ok(seed.media.some(item => item.comments?.length));
+});
+test('native build rejects insecure, hosted Supabase or credential-bearing origins', () => {
+  for (const origin of ['http://example.org','https://placeholder.supabase.co','https://example.org/login','https://user:password@example.org']) {
+    assert.throws(() => execFileSync(process.execPath, [command, assets], {
+      env: { ...process.env, MOIMIN_ANDROID_API_ORIGIN: origin }, stdio: 'pipe',
+    }), /MOIMIN_ANDROID_API_ORIGIN/);
+  }
 });

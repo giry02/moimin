@@ -1,3 +1,4 @@
+import { isLocalBackend } from './localBackend';
 import { useUiCopy } from './frontendCopy';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Map as MapIcon, MapPin, Footprints, Car, Check, Pencil, Pause, Play } from 'lucide-react';
@@ -21,7 +22,7 @@ import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 
 const configuredKakaoKey = import.meta.env.VITE_KAKAO_MAP_JAVASCRIPT_KEY?.trim() ?? '';
 const kakaoSdkKey = /^[a-f\d]{32}$/i.test(configuredKakaoKey) ? configuredKakaoKey : '';
-const configuredKakaoRoute = import.meta.env.VITE_KAKAO_ROUTE_ENDPOINT?.trim() ?? '';
+const configuredKakaoRoute = isLocalBackend() ? '/api/routes/day' : import.meta.env.VITE_KAKAO_ROUTE_ENDPOINT?.trim() ?? '';
 const kakaoRouteUrl = typeof window === 'undefined' ? null : kakaoDayRouteEndpoint(configuredKakaoRoute, window.location.origin);
 
 export default function RouteMap({ places, selectedVisitId, onSelectVisit, onResolveWarning, offline = false, locationPolicy }: { places: Place[]; selectedVisitId?: string; onSelectVisit?: (id: string) => void; onResolveWarning?: (warning: RouteWarning) => void; offline?: boolean; locationPolicy?: PolicyBundle }) {

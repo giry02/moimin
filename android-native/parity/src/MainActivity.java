@@ -122,7 +122,10 @@ public final class MainActivity extends Activity {
         });
         final AssetManager publicFiles=getApplicationContext().getAssets();
         ServiceWorkerController.getInstance().setServiceWorkerClient(new StaticFiles(publicFiles));
-        setContentView(view);
+        android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
+        frame.addView(view, -1, -1);
+        setContentView(frame);
+        SafeInsets.apply(getWindow(),frame);
         if (state==null || view.restoreState(state)==null) view.loadUrl(HOME);
     }
 

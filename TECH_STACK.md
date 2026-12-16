@@ -1,71 +1,64 @@
-# 스팟인모임 기술 목록
+# 스팟인모임 기술 목록과 백엔드 인수인계
 
-2026년 12월 16일 확인. 모임 전용 서비스의 웹, Android APK, 운영 Supabase를 백엔드 담당자에게 전달하기 위한 문서입니다.
+2026년 12월 16일 · 모임 전용 프로젝트 · Android 1.1.1
 
-## 저장소와 배포
+자체 서버용 웹과 서버 연결형 Android 앱은 계정과 모임 데이터를 공유합니다. [Android 1.1.1 릴리스](https://github.com/giry02/moimin/releases/tag/android-v1.1.1)의 기본 APK는 기기 체험용입니다. [GitHub Pages](https://giry02.github.io/moimin/)는 기존 백엔드 호환 설정으로 배포됩니다. 자체 서버를 운영하려면 별도 호스팅과 계정 이관이 필요합니다.
 
-| 항목 | 경로 |
+## 검토한 일곱 가지 결정
+
+| 항목 | 현재 선택과 남은 결정 |
 | --- | --- |
-| 소스 저장소 | [giry02/moimin](https://github.com/giry02/moimin) |
-| 기본 브랜치 | [`main`](https://github.com/giry02/moimin/tree/main) |
-| 로컬 작업본 | `E:/Spotlog-Groups-Standalone` |
-| 웹 배포 | [스팟인모임](https://giry02.github.io/moimin/) · GitHub Actions에서 빌드 후 GitHub Pages에 게시 |
-| 운영 백엔드 | [Supabase moimin](https://supabase.com/dashboard/project/qefqqfonuljtxocjewkf) |
-| Android 설치본 | [Android 1.0.5 검수 릴리스](https://github.com/giry02/moimin/releases/tag/android-v1.0.5) · [APK 다운로드](https://github.com/giry02/moimin/releases/download/android-v1.0.5/spotinmoim-1.0.5.apk) |
+| 개발 방식 | 기존 화면과 검증 로직을 유지하고 계정·저장·통신 계층을 교체했습니다. |
+| 백엔드 | 단일 Node.js 서버와 로컬 SQLite, 비공개 파일 저장소를 기본으로 사용합니다. 여러 인스턴스가 필요해지면 PostgreSQL과 공유 파일 저장소, 이벤트 중계기를 검토합니다. |
+| 앱 | Android 기본 빌드는 Java와 Android View로 구성했습니다. 웹은 별도 클라이언트로 유지합니다. |
+| 서비스명 | 스팟인모임을 유지합니다. |
+| 1차 범위 제안 | 계정, 공개 모임 찾기·가입·승인, 약속·참석, 모임과 약속 대화, 공지·게시판·사진, 신고와 탈퇴를 우선합니다. AI, 정산, 게임, 상세 앨범 등은 기존 기능과 데이터의 동기화 범위를 확인한 뒤 공개 범위를 정합니다. |
+| 저장소 이전 | [giry02/moimin](https://github.com/giry02/moimin)의 main 작업본을 유지했습니다. 조직 소유권 변경은 담당자, 비밀값 재발급, 배포 권한을 확정한 뒤 진행합니다. |
+| 사진 권리 | 사용 허가를 확인할 담당자는 미정입니다. 서비스 운영 책임자가 소유자·출처·상업 이용 허용·표기 의무·증빙을 사진별로 확인하고 미확인 자료를 공개 목록에서 제외하는 방안을 권합니다. |
 
-```bash
-git clone https://github.com/giry02/moimin.git
-cd moimin
-```
+## 기술 구성
 
-## 기술 스택
+| 영역 | 구현과 진입점 |
+| --- | --- |
+| 웹 | React 19, TypeScript 6, Vite 8. [모임 화면](web/src/group-site/GroupSite.tsx)과 [서버 연결](web/src/together/moiminCloudGroups.ts) |
+| 서버 | Node.js 22.18 이상, 내장 HTTP와 node:sqlite. [API](web/server/local/server.mjs), [인증](web/server/local/auth.mjs), [모임 데이터와 권한](web/server/local/groups.mjs) |
+| 저장 | 기본 경로 `.local/moimin/moimin.sqlite`. WAL, 외래 키, 트랜잭션 사용. `objects/`에는 사진 원본 바이트를 UUID로 보관합니다. DB에는 파일 식별자·형식·소유자·설명만 저장합니다. |
+| Android | Java, JDK 21, SDK 36, Build Tools 36.0.0. [빌드](android-native/README.md)와 [에뮬레이터 검수](android-native/PREVIEW.md). [Google Play 대상 API 안내](https://developer.android.com/google/play/requirements/target-sdk) |
+| 지도와 AI | 카카오 지도·모빌리티, MapLibre, [한국어 임베딩](assets/semantic-search/NOTICE.md), [OpenAI 호환 모델 게이트웨이](web/server/planningAiGateway.mjs). 외부 제공자의 키와 이용 권한은 별도입니다. |
+| 기존 배포 | [Pages 워크플로](.github/workflows/deploy-pages.yml)는 정적 사이트 호환을 위해 `legacy`를 명시합니다. SQLite API를 운영하려면 서버를 별도로 호스팅해야 합니다. |
 
-| 영역 | 기술과 역할 | 소스 위치 |
-| --- | --- | --- |
-| 웹 | React 19.2.3, TypeScript 6.0.3, Vite 8.2.2. 모임·약속·채팅·장소·후기 화면 | [웹 진입점](web/src/group-site/main.tsx), [모임 기능](web/src/together/), [Vite 설정](web/vite.groups.config.ts) |
-| Android | Java와 Android 시스템 WebView. APK에 웹 빌드 결과를 포함하고 위치·파일 선택·인증 복귀 등은 Android와 연결. JDK 21, Android SDK Platform 34, Build Tools 36.0.0 사용 | [빌드 방법](android-native/README.md), [Android 소스](android-native/parity/src/) |
-| 인증·공용 데이터 | Supabase Auth, PostgreSQL, SQL RPC, 행 단위 보안 정책(RLS). 웹은 `@supabase/supabase-js` 2.120.0 사용 | [인증 모듈](web/src/supabaseAccountService.ts), [마이그레이션](supabase/migrations/) |
-| 서버 함수 | Supabase Edge Functions. DAY 자동차 동선, 목적지별 교통수단 경로, 웹 푸시 발송 | [Edge Functions](supabase/functions/) |
-| 지도·위치 | 카카오 지도 JavaScript SDK, 카카오모빌리티, MapLibre GL 6.5.0. 실제 경로 제공 여부는 교통수단별 API 권한과 지원 범위에 따릅니다. | [카카오 DAY 경로 설정](README.md#카카오모빌리티-day-경로), [길찾기 서버](web/server/placeDirectionsGateway.mjs) |
-| AI | 브라우저 내 한국어 임베딩으로 등록된 모임·장소 의미 검색, 대화 검색·핵심 원문 추출. Node.js 게이트웨이를 통해 OpenAI 호환 모델에 연결하는 초안·요약 경로 별도 제공 | [임베딩 모델 안내](assets/semantic-search/NOTICE.md), [AI 게이트웨이](web/server/planningAiGateway.mjs) |
-| 사진·영수증·알림 | 모임 게시판 사진·댓글, Tesseract.js 7.0.0 한국어·영어 영수증 OCR, Service Worker와 VAPID 기반 웹 푸시 | [게시판 마이그레이션](supabase/migrations/202612140002_moimin_rooms_board.sql), [알림](web/src/group-site/moiminWebPush.ts) |
-| 테스트·배포 | Node.js 22.18 이상, npm, Node 테스트 러너, TypeScript 검사. GitHub Actions는 Node.js 24 사용 | [테스트](web/tests/), [Pages 워크플로](.github/workflows/deploy-pages.yml) |
+## 로컬 실행과 검증
 
-## 백엔드 연결 지점
+저장소 루트에서 실행합니다. Windows에서는 `npm run setup` 다음 `npm run dev`로 웹 5217과 API 8793을 시작합니다. AI와 카카오를 제외하고 검수하려면 `npm run dev -- -WithoutAi -WithoutDirections`를 사용합니다. [웹 열기](http://127.0.0.1:5217/)
 
-| 영역 | 인터페이스 | 데이터·권한 |
-| --- | --- | --- |
-| 공개 모임 | `moimin_group_feed`, `moimin_group_command` | 모임 모집, 가입·승인, 멤버, 모임 전체 대화 |
-| 약속·게시판 | `moimin_workspace_feed`, `moimin_workspace_command`, `moimin_board_photos` | 약속·참석 여부와 약속 채팅, 게시글·사진·댓글·답글. 명령마다 멤버·운영 권한 확인 |
-| 회원 인증 | `moimin_account_signup_configuration`, `moimin_account_is_enrolled`, `moimin_account_complete_signup` | 가입 방식·약관의 게시 버전 확인, 회원 동의 저장 |
-| 지도 | `moimin-day-route`, `moimin-place-directions`, `/api/place-directions` | DAY별 자동차 경로와 현재 위치 기준 목적지 경로. 지도 비밀 키는 서버에 설정 |
-| 알림 | `moimin_push_register`, `moimin_push_remove`, `moimin_push_sync_muted`, `moimin-web-push` | 브라우저 구독, 대화방별 알림 설정, 푸시 큐 발송 |
-| AI 모델 연결 | `/api/planning-ai`, `/api/chat-ai` | Node.js가 모델 서버의 요청·응답을 중계. 모델 URL·이름은 `SPOTLOG_PLANNING_AI_MODEL_URL`, `SPOTLOG_PLANNING_AI_MODEL`로 설정 |
+다른 환경에서는 `npm ci` 후 두 터미널에서 각각 `npm run serve:local`과 `npm run dev:web`을 실행합니다. 빌드 결과를 확인할 때도 API를 실행하고 `npm run build`와 `npm run preview`를 사용합니다. 원격 서버가 필요한 설정을 생략해도 외부 계정으로 자동 접속하지 않습니다.
 
-DB 신규 구축 시 `supabase/migrations/`에서 번호 순으로 적용합니다. 순서는 `001` 공개 모임·멤버·채팅 → `002` 약속·게시판 → `003` 푸시 → `004` 회원 가입 정책입니다. 운영 적용 전 기존 데이터와 권한을 확인합니다. 공용 데이터는 화면에 따라 4.5초 또는 9초 간격으로 조회합니다. 개인 보관함과 기기 전용 기록은 브라우저에 남습니다.
-
-## 환경 설정과 실행
-
-- **웹에 포함할 공개 설정** `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`(공개용 키), `VITE_KAKAO_MAP_JAVASCRIPT_KEY`(웹 도메인 제한), 지도·AI 엔드포인트. [환경 변수 예시](web/.env.example)
-- **운영 기능 설정** `VITE_MOIMIN_CLOUD_GROUPS`, `VITE_MOIMIN_CLOUD_WORKSPACE`, `VITE_MOIMIN_AUTH_ENROLLMENT`, `VITE_MOIMIN_PUSH_PUBLIC_KEY`. [GitHub Actions 설정](.github/workflows/deploy-pages.yml)
-- **서버에 보관할 항목** 카카오 로그인 Client Secret은 Supabase Auth에 설정합니다. 카카오모빌리티 REST 키, 푸시 서명용 비밀값, AI 모델 인증 키는 서버 비밀값으로 관리합니다. Android 빌드 담당자는 기존 설치본과 같은 업데이트 서명을 사용합니다. [연동 설정](README.md), [APK 서명과 빌드](android-native/README.md)
+검수 계정은 서버 운영자가 폐기 가능한 `.test` 주소로 만듭니다. 비밀번호를 소스나 문서에 기록하지 마세요. 별도 PowerShell 창에서 다음을 실행하고 두 번째 계정은 다른 주소와 이름으로 만듭니다.
 
 ```powershell
-npm ci
-npm test
-npm run build
-npm run dev:web
+$env:MOIMIN_QA_EMAIL = 'member1@example.test'
+$env:MOIMIN_QA_NAME = '검수회원1'
+$env:MOIMIN_QA_PASSWORD = [System.Net.NetworkCredential]::new('', (Read-Host '검수 비밀번호' -AsSecureString)).Password
+try { npm run provision:local } finally { Remove-Item Env:MOIMIN_QA_PASSWORD }
 ```
 
-로컬 웹은 `http://127.0.0.1:5217/`, 웹 빌드 결과는 `web/group-site/dist/`입니다. Windows에서 로컬 AI 게이트웨이도 실행할 때는 `npm run setup`과 `npm run dev`를 사용합니다. APK는 저장소 루트에서 `./android-native/build.ps1`로 빌드합니다.
+Android 기본 APK는 서버 주소가 없으면 기기 체험용으로 작동합니다. 에뮬레이터용 별도 APK는 `adb reverse tcp:8793 tcp:8793`으로 이 PC의 API에 연결합니다. 운영 APK는 승인된 HTTPS 주소를 `MOIMIN_ANDROID_API_ORIGIN`으로 지정하고 다시 빌드합니다. 기본 빌드는 배포 웹사이트를 다운로드하지 않으며 WebView를 포함하지 않습니다.
 
-## 현재 연동 상태와 인수인계 항목
+## 동작과 운영 주의점
 
-| 항목 | 확인한 상태와 다음 작업 |
-| --- | --- |
-| 카카오 로그인 | 운영 Supabase의 Kakao Provider와 카카오 Developers 콜백을 설정했습니다. Android 에뮬레이터의 검수 APK에서 실제 카카오 로그인 화면, 테스트 데이터로 앱 복귀·인증 코드 처리·가입 동의를 확인했습니다. 운영 가입 약관 게시 후 `KAKAO` 가입 활성화와 실제 계정 로그인이 남았습니다. |
-| 이메일·다른 소셜 로그인 | 화면과 연결 코드가 있습니다. 이메일은 운영 SMTP와 OTP 템플릿, 네이버·Google·Apple은 각 제공자의 설정과 운영 로그인 검증이 필요합니다. |
-| 지도·푸시 | 운영에서 사용할 출발지·목적지 조합으로 자동차·도보·대중교통을 각각 검증합니다. 브라우저 웹 푸시와 브라우저 또는 앱이 종료된 상태의 Android 알림은 기기별로 따로 검증합니다. |
-| 소스 전달 | 백엔드 담당자는 저장소 `main`에서 이 문서와 서버 코드를 확인할 수 있습니다. APK 1.0.5의 빌드에 해당하는 소스는 `android-v1.0.5` 태그로 확인합니다. |
+- **계정과 가입** · `/api/account`에서 이메일과 비밀번호를 확인합니다. 비밀번호는 사용자별 소금값을 더해 scrypt로 해시합니다. 서버에는 7일 세션의 해시만 저장합니다. 웹은 HttpOnly·SameSite=Strict 쿠키와 쓰기 요청의 출처를 확인합니다. HTTPS에서는 Secure를 설정합니다. 네이티브 앱은 토큰을 프로세스 메모리에만 보관합니다.
+- **인증 메일** · 승인·게시한 약관 JSON 경로 `MOIMIN_POLICIES_FILE`, HTTPS 메일 발송 주소 `MOIMIN_MAIL_URL`, 서버 전용 `MOIMIN_MAIL_TOKEN`을 설정해야 신규 이메일 가입이 열립니다. 메일 서비스는 Bearer 인증으로 email, code, purpose, expiresInSeconds를 받습니다. 인증번호는 가입 요청과 묶어 10분간 유효하고 입력은 5회까지 허용합니다. 검수에서는 발송 대역을 사용했습니다. 자체 서버의 소셜 로그인·비밀번호 재설정, 앱의 회원가입과 백그라운드 푸시는 아직 연결되지 않았습니다.
+- **탈퇴** · 계정 확인과 현재 비밀번호 재인증을 거칩니다. 다른 승인 회원이 있는 모임장은 권한을 먼저 위임해야 합니다. 혼자 운영하는 모임은 종속 기록까지 삭제합니다. 탈퇴 성공 시 모든 세션과 계정, 가입·참석 정보, 반응과 사진 접근 권한을 함께 삭제합니다. 파일 삭제 실패는 대기열에 기록해 재시도합니다. 현재 브라우저에서 해당 계정의 저장 자료도 정리합니다.
+- **남는 기록** · 다른 회원과 공유한 약속은 유지하고 작성자와 참석 정보를 정리합니다. 대화·게시글·댓글은 작성자와 본문을 지우고 삭제 표시를 남깁니다. 실제 태그는 익명 처리합니다. 다른 사람이 평문으로 직접 쓴 이름, 기존 백업과 오프라인 기기의 복제본까지 자동 삭제하지는 않습니다. 모임이 유지되면 신고 이력은 신고자 ID를 비워 보존합니다. 보존 기간과 백업 파기 정책은 운영 전 확정해야 합니다.
+- **신고** · `POST /api/reports`는 가입 권한과 실제 대상, 사유를 검사하고 중복을 막습니다. 서버 디스크에 접근할 수 있는 운영자만 `npm run reports:local`로 미처리 50건을 조회할 수 있습니다. `npm run reports:local -- resolve <신고ID>` 또는 `dismiss <신고ID>`로 처리 상태를 기록합니다. 상태 변경만으로 원문을 삭제하거나 사용자를 제재하지 않습니다.
+- **대화·피드** · `/api/events`는 화면이 열려 있을 때 변경 사실을 전송합니다. 새 대화·게시글은 커서로 이어받습니다. 재연결이나 권한 변경 시 현재 범위를 다시 확인합니다. 한 페이지는 최대 30건이며 웹은 대화 240건, 글 120건까지만 쌓습니다. 대화함은 방마다 최신 한 건을 받아 방에 들어가기 전 안 읽은 총수는 정확하지 않을 수 있습니다.
+- **검색** · 웹 기본 기간은 최근 90일입니다. 검색할 때는 불러온 데이터만 검사합니다. 이전 기록은 사용자가 요청할 때 `/api/rpc/moimin_history`에서 불러오며 회원별 분당 30회로 제한합니다. 전체 보관 기록을 검색하는 기능은 제공하지 않습니다.
+- **사진** · `/api/media/<id>`는 게시된 모임의 대표 사진을 제외하고 모임 가입 여부를 검사합니다. 글·약속·앨범의 새 첨부는 서버 파일로 저장합니다. 기존 내보내기 자료는 [사진 이전 안내](web/server/local/MEDIA_MIGRATION.md)를 따릅니다. 이관 도구는 검수용 파일과 대조표를 생성하며 운영 계정이나 DB에 자동 반영하지 않습니다.
+- **길찾기** · `/api/routes/day`와 `/api/routes/directions`는 로그인 세션을 확인한 뒤 공급자에 연결합니다. 두 경로를 합쳐 계정당 분당 8회, 한국 시간으로 하루 60회, 연결 IP당 분당 24회로 제한합니다. 일일 횟수는 SQLite에 기록합니다. `SPOTLOG_KAKAO_REST_API_KEY`는 서버에만 설정합니다. 이전 Edge 함수 소스에도 인증과 가입 확인을 추가했습니다. 배포된 기존 함수의 접근 제한은 따로 반영·점검해야 합니다.
 
-카카오 공급자 콜백은 `https://qefqqfonuljtxocjewkf.supabase.co/auth/v1/callback`, 웹 복귀 주소는 `https://giry02.github.io/moimin/?auth_callback=1`, Android 복귀 주소는 `kr.moimin.android.preview://auth/callback`입니다. 운영 가입 정책의 형식은 [`PolicyBundle`](web/src/accountPolicies.ts)을 참조합니다.
+## 운영 전환 점검
+
+1. 같은 HTTPS 도메인에서 웹과 `/api`를 제공하고 `MOIMIN_ORIGIN`을 정확한 원점으로 지정합니다. API 포트는 외부에 노출하지 않습니다. 프록시에서 이벤트 스트림 버퍼링을 끄고 연결 제한 시간과 IP별 제한을 설정합니다. 현재 API의 IP 판정은 직접 연결한 호스트 기준이라 프록시 뒤에서는 여러 사용자가 한도를 공유합니다.
+2. `MOIMIN_DATA_DIR`에 영속적인 비공개 디스크를 지정합니다. 단일 서버에서 실행하고 SQLite와 사진 폴더를 같은 시점으로 백업·복구합니다. 정적 웹 공개 폴더 밑에 저장하지 않습니다. 공유 R2 버킷이나 다중 서버 간 이벤트 중계는 아직 구성하지 않았습니다.
+3. 기존 계정과 게시물의 원본 내보내기, 회원 식별자 매핑, 비밀번호 재설정 또는 재인증, 사진 개수·권한 검증 후 이관합니다. 전환 전까지 기존 계정과 자체 서버 계정은 서로 독립적입니다.
+4. `npm test`, `npm run build`, `node --test android-native/export.test.mjs`를 실행합니다. 모바일 2계정 검수는 [자동화 스크립트](scripts/verify-local-feed.mjs)의 Playwright 모듈과 브라우저 위치를 지정한 뒤 실행합니다. 기존 운영 계정을 검수에 사용하지 않습니다.

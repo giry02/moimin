@@ -74,17 +74,15 @@ function groupEntryPlugin(): Plugin {
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, webRoot, 'SPOTLOG_');
-  const apiTarget = env.SPOTLOG_DEV_API_TARGET;
+  const apiTarget = env.SPOTLOG_DEV_API_TARGET || 'http://127.0.0.1:8793';
   const planningTarget = env.SPOTLOG_PLANNING_AI_DEV_TARGET;
-  const directionsTarget = env.SPOTLOG_PLACE_DIRECTIONS_DEV_TARGET;
   const base = env.SPOTLOG_GROUP_BASE || '/';
   if (!/^\/(?:[a-zA-Z0-9_.-]+\/)*$/.test(base) || base.split('/').some(segment => segment === '.' || segment === '..')) {
     throw new Error('SPOTLOG_GROUP_BASE must be an absolute URL path ending with a slash.');
   }
   const proxy = {
     ...(planningTarget ? { '^/api/(planning-ai|chat-ai)$': { target: planningTarget, changeOrigin: true } } : {}),
-    ...(directionsTarget ? { '^/api/place-directions$': { target: directionsTarget, changeOrigin: true } } : {}),
-    ...(apiTarget ? { '/api': { target: apiTarget, changeOrigin: true } } : {}),
+    ...(apiTarget ? { '/api': { target: apiTarget, changeOrigin: false } } : {}),
   };
   return {
     root: groupRoot,

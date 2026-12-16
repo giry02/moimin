@@ -1,32 +1,35 @@
-# 모이민 Android 체험판
+# 스팟인모임 네이티브 검수
 
-Android 8.0(API 26) 이상에서 설치하는 패키지 `kr.moimin.android.preview`입니다. 기존 모이민 앱과 함께 설치할 수 있습니다.
+## 자체 서버에 연결하는 에뮬레이터 검수
 
-## 사용 범위
+아래 명령은 저장소 루트 기준입니다. SDK의 adb가 PATH에 있어야 합니다. 실제 운영 계정 및 운영 DB를 사용하지 마세요.
 
-- 첫 실행 시 미리 채워진 체험 계정으로 로그인합니다. 모임, 약속, 글, 채팅, 사진과 저장한 장소는 기기 안에서만 변경됩니다. 앱 데이터를 지우면 직접 작성한 내용도 삭제됩니다.
-- 모임과 장소 찾기는 APK에 포함된 한국어 임베딩과 지역·업종 조건을 이용합니다. 약속 초안과 대화 정리는 로컬 규칙을 사용합니다. 운영 계정 로그인, 다른 사용자와의 실시간 동기화, 백그라운드 푸시는 연결되지 않았습니다.
-- 앱의 화면은 Android View로 구성했습니다. 지도 영역만 Kakao Maps JavaScript SDK를 표시합니다. 지도와 경로 조회는 인터넷이 필요합니다. 사용자가 길찾기를 요청하고 권한을 허용하면 현재 위치와 목적지 좌표를 경로 서비스로 전달합니다. 제공되지 않는 경로는 조회 불가로 표시합니다.
-- 첫 실행 날짜에 맞춰 예시 약속 날짜와 대화 시각을 조정합니다. 재실행이나 덮어쓰기 설치 시 저장된 일정과 글을 유지합니다.
-
-## 빌드
-
-Windows PowerShell 7, Node 22 이상, JDK 21, Android SDK Platform 34와 Build Tools 36.0.0을 사용합니다. 기존 web 프로젝트의 의존성과 공개 지도 설정이 필요합니다. 저장소 루트에서 실행합니다.
+1. 로컬 서버에서 `MOIMIN_DATA_DIR`을 독립된 검수 폴더로 설정합니다. `MOIMIN_QA_EMAIL`에 .test 주소를, `MOIMIN_QA_PASSWORD`에 테스트 전용 비밀번호를, `MOIMIN_QA_NAME`에 이름을 지정한 뒤 `node web/server/local/provision.mjs`로 두 계정을 만듭니다.
+2. 같은 검수 폴더로 `node web/server/local/server.mjs`를 실행합니다. 기본 포트는 8793입니다.
+3. 다른 PowerShell 창에서 에뮬레이터를 선택한 다음 빌드합니다.
 
 ```powershell
-./android-native/build.ps1 -LegacyPreview
-node --test android-native/export.test.mjs
+$env:ANDROID_SERIAL='emulator-5566'
+./android-native/build.ps1 -LocalApiQaPort 8793
+adb reverse tcp:8793 tcp:8793
+adb install -r android-native/build/moimin-native-local-qa.apk
+adb shell am start -n kr.moimin.android.localqa/kr.moimin.android.MainActivity
 ```
 
-다른 PC에서는 JAVA_HOME을 설정하고 `-ToolsRoot` 인수로 Android SDK 폴더를 지정할 수 있습니다. 생성 결과는 `android-native/build/moimin-native-preview.apk`입니다. 서명 키와 Windows 사용자별 암호화 파일은 저장소 바깥의 `%LOCALAPPDATA%/Moimin/AndroidPreview`에 보관합니다. 같은 기기에서 업데이트하려면 기존 서명 키가 필요합니다.
+4. 첫 계정으로 공개 모임과 약속을 만들고 다른 계정으로 모임 찾기에서 가입합니다. 각각 모임 대화와 약속 대화에서 서로 전송한 글이 나타나는지 봅니다. 이전 기록과 최신 보기는 30건을 초과하는 방에서 확인합니다. 게시글의 신고 사유를 선택하면 서버에 신고가 등록됩니다.
+5. 마이 → 계정 관리에서 비밀번호가 틀릴 때 탈퇴가 거절되는지 확인합니다. 폐기할 검수 계정에서만 올바른 비밀번호로 탈퇴하고 재로그인이 거절되는지 확인합니다. 다른 멤버가 있는 모임을 운영하면 위임 안내가 먼저 표시됩니다.
+6. 테스트를 마치면 `adb reverse --remove tcp:8793`으로 전달 포트를 닫습니다.
 
-## 에뮬레이터 확인
+## 기기 단독 검수
 
-`probe.py`는 Android SDK의 adb와 UIAutomator로 설치된 체험판을 확인합니다. ANDROID_SERIAL은 emulator-로 시작해야 합니다. ADB 환경 변수로 adb.exe 경로를 지정할 수 있습니다.
+`./android-native/build.ps1`로 만든 기본 APK에서 홈 → 로그인 → 검수 계정으로 체험하기를 선택합니다. 모임과 장소 검색, 약속, 대화, 사진, 일정과 정산은 기기에서 확인할 수 있습니다. 마이 → 계정 관리 → 체험 기록 삭제는 해당 기기 검수 기록만 지웁니다.
+
+지도 배경은 OpenStreetMap을 Android Canvas로 그립니다. 서버에 로그인했고 경로 공급자가 설정된 경우 앱 내 이동 경로를 요청합니다. 검수 계정의 DAY 지도는 방문 지점을 직선으로 연결해 표시하며 길찾기에는 외부 카카오맵을 사용합니다.
 
 ```powershell
 Set-Location android-native
-python probe.py start show
-python probe.py 'tap=이메일로 로그인' 'see=다가오는 약속' shot=home
-python probe.py 'tap=AI 장소 추천' 'tap=부산 바다 카페' 'see=카페 EL 16.52' show
+python -B probe.py start show
+python -B probe.py 'tap=로그인' 'tap=검수 계정으로 체험하기' 'see=내 약속' shot=home
 ```
+
+`probe.py`는 에뮬레이터에서만 사용합니다. adb 위치는 ADB 환경 변수로 지정할 수 있습니다.

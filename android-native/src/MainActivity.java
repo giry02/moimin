@@ -7,7 +7,6 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.*;
 import android.text.*;
-import android.text.method.PasswordTransformationMethod;
 import android.util.AtomicFile;
 import android.view.*;
 import android.view.inputmethod.*;
@@ -25,15 +24,27 @@ import java.util.regex.Pattern;
 public final class MainActivity extends NativeUi {
     JSONObject state;
     String uid;
-    private JSONObject review;
     private Community community;
+    private SharedRooms shared;
     private Planner planner;
+    private NativeSettlement settlement;
+    private String homeKind = "전체";
+    private boolean homeExpanded;
+    private boolean pastGroupSchedule;
+    private boolean expandedTopics;
+    private String subtopic = "";
     private final List<String> tabs=Arrays.asList("home","find","mine","chats","profile");
     private final ArrayList<String> history=new ArrayList<>();
-    private String route="login", topic="", region="", district="", search="", placeSearch="", placeKind="", mineKind="";
+    private String route="home", topic="", region="", district="", search="", placeSearch="", placeKind="", mineKind="";
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private volatile KoreanSearch model;
     private SharedPreferences prefs;
+    private NativeAccount.Session account;
+    private String authOrigin = "";
+    private boolean review;
+    private String accountScope;
+    private boolean processingAccount;
+    private static final String DEMO_ID = "spotlog-local-review-member";
     private AtomicFile store;
     private static final ZoneId KST=ZoneId.of("Asia/Seoul");
     private static final String[] kinds={"LANDMARK","FOOD","CAFE","STAY","SHOP","LEISURE"};
@@ -42,24 +53,39 @@ public final class MainActivity extends NativeUi {
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-        prefs=getSharedPreferences("review",MODE_PRIVATE);
-        store=new AtomicFile(new File(getFilesDir(),"review-data.json"));
+        authOrigin=NativeAccount.origin(this);
+        account=NativeAccount.current;
+        if (account!=null && !account.origin.equals(authOrigin)) { NativeAccount.current=null; account=null; }
+        review=account==null && getSharedPreferences("review",MODE_PRIVATE).getBoolean("signed",false);
+        accountScope=account==null ? (review ? "review" : "guest") : "account-"+account.id;
+        prefs=getSharedPreferences(accountScope,MODE_PRIVATE);
+        store=new AtomicFile(new File(getFilesDir(),accountScope+"-data.json"));
         try {
-            review=read("review.json");
-            if(store.getBaseFile().exists()) state=new JSONObject(new String(store.readFully(),StandardCharsets.UTF_8));
-            else { state=read("seed.json");shiftReviewDates();save(); }
-            uid=state.getString("viewerId");
-            if(!uid.equals("spotlog-local-review-member")||!review.getString("email").endsWith(".test"))
-                throw new JSONException("Invalid demo");
+            boolean found=store.getBaseFile().exists();
+            state=found ? new JSONObject(new String(store.readFully(),StandardCharsets.UTF_8)) : read("seed.json");
+            if (!found) shiftReviewDates();
+            uid=account!=null ? account.id : (review ? DEMO_ID : "guest");
+            if (found && !uid.equals(state.optString("viewerId"))) throw new JSONException("Account mismatch");
+            if (!found && !review) {
+                put(state,"viewerId",uid);
+                put(state,"viewerName",account==null?"게스트":account.name);
+                if (account!=null) {
+                    JSONObject member=new JSONObject().put("id",uid).put("name",account.name);
+                    state.getJSONArray("members").put(member);
+                }
+            }
+            if (!found) save();
         } catch(Exception badData) {
-            new AlertDialog.Builder(this).setMessage("체험 데이터를 불러오지 못했어요. 앱을 다시 열어 주세요.")
+            new AlertDialog.Builder(this).setMessage("이 계정의 기기 데이터를 불러오지 못했어요. 앱을 다시 열어 주세요.")
                 .setPositiveButton("닫기",(d,i)->finish()).setCancelable(false).show();
             return;
         }
-        community=new Community(this);planner=new Planner(this);
+        community=new Community(this);planner=new Planner(this);settlement=new NativeSettlement(this);
+        if (account!=null) shared=new SharedRooms(this, account, community);
         io.execute(()->{try{model=new KoreanSearch(getAssets());}catch(Exception error){android.util.Log.w("Moimin","Local model unavailable",error);}});
         region=prefs.getString("region","");district=prefs.getString("district","");
-        if(prefs.getBoolean("signed",false)){
+        if(signedIn()){
+            if (saved!=null && !accountScope.equals(saved.getString("scope"))) saved=null;
             route=saved==null?"home":saved.getString("route","home");
             if(saved!=null&&saved.getStringArrayList("history")!=null)history.addAll(saved.getStringArrayList("history"));
             if(route.equals("login"))route="home";
@@ -105,12 +131,23 @@ public final class MainActivity extends NativeUi {
             catch(IOException error){if(out!=null)store.failWrite(out);runOnUiThread(()->toast("저장 공간을 확인해 주세요. 변경 내용을 저장하지 못했어요."));}
         });
     }
-    @Override protected void onDestroy(){io.shutdown();super.onDestroy();}
+    @Override protected void onResume(){
+        super.onResume();
+        if (account!=null && account!=NativeAccount.current) {
+            toast("다시 로그인해 주세요.");
+            recreate();
+        }
+    }
+    @Override protected void onStart(){super.onStart();if(shared!=null && !processingAccount)shared.start();}
+    @Override protected void onStop(){if(shared!=null)shared.stop();super.onStop();}
+    @Override protected void onDestroy(){if(shared!=null)shared.destroy();io.shutdown();super.onDestroy();}
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
-        super.onActivityResult(requestCode,resultCode,data);if(community!=null)community.result(requestCode,resultCode,data);
+        super.onActivityResult(requestCode,resultCode,data);
+        if(shared!=null)shared.result(requestCode,resultCode,data);
+        else if(community!=null)community.result(requestCode,resultCode,data);
     }
     @Override protected void onSaveInstanceState(Bundle out){
-        super.onSaveInstanceState(out);out.putString("route",route);out.putStringArrayList("history",new ArrayList<>(history));
+        super.onSaveInstanceState(out);out.putString("scope",accountScope);out.putString("route",route);out.putStringArrayList("history",new ArrayList<>(history));
     }
     static void put(JSONObject o,String k,Object v){try{o.put(k,v);}catch(JSONException x){throw new IllegalArgumentException(x);}}
     static JSONObject obj(JSONObject o,String key){JSONObject r=o==null?null:o.optJSONObject(key);return r==null?new JSONObject():r;}
@@ -120,7 +157,8 @@ public final class MainActivity extends NativeUi {
     List<JSONObject> rows(String list){return rows(state.optJSONArray(list));}
     JSONObject find(String list,String id){for(JSONObject row:rows(list))if(row.optString("id").equals(id))return row;return null;}
     static boolean has(JSONArray arr,String s){if(arr!=null)for(int i=0;i<arr.length();i++)if(s.equals(arr.optString(i)))return true;return false;}
-    boolean joined(JSONObject g){return g!=null&&has(g.optJSONArray("memberIds"),uid)&&!g.optBoolean("archived")&&!has(g.optJSONArray("blockedMemberIds"),uid);}
+    boolean signedIn(){return review || (account!=null && account==NativeAccount.current);}
+    boolean joined(JSONObject g){return signedIn()&&g!=null&&has(g.optJSONArray("memberIds"),uid)&&!g.optBoolean("archived")&&!has(g.optJSONArray("blockedMemberIds"),uid);}
     private static String clean(String text){return text.replace(" · 데모","").trim();}
     boolean showNav(){return tabs.contains(route);}
     String activeTab(){return route;}
@@ -144,25 +182,29 @@ public final class MainActivity extends NativeUi {
     void refresh(){
         String[] key=route.split(":",-1);
         String id=key.length>1?key[1]:"";
+        if(shared!=null && shared.present(key)) return;
         switch(key[0]){
             case "login":login();break;
             case "home":home();break;
             case "find":browse(false);break;
             case "mine":myGroups();break;
-            case "chats":community.inbox();break;
+            case "chats":if(signedIn())community.inbox();else guest("대화함","모임과 약속의 대화를 한곳에서");break;
             case "profile":profile();break;
+            case "account":if(signedIn())accountSettings();else login();break;
             case "chat":community.chat(id,"");break;
             case "talk":{JSONObject a=find("activities",id);if(a!=null)community.chat(a.optString("groupId"),id);else back();break;}
             case "board":case "album":community.board(id,key[0].equals("album"));break;
             case "group":group(id);break;
             case "activity":activity(id);break;
+            case "group-schedule":groupSchedule(id);break;
+            case "settlement":showSettlement(id,key.length>2?key[2]:"");break;
             case "calendar":calendar();break;
             case "places":browse(true);break;
             case "place":place(id);break;
             case "saved":savedPlaces();break;
-            case "newgroup":planner.group();break;
+            case "newgroup":if(signedIn())planner.group();else login();break;
             case "editgroup":planner.group(id);break;
-            case "new":planner.appointment(id,"",key.length>2?key[2]:"");break;
+            case "new":if(signedIn())planner.appointment(id,"",key.length>2?key[2]:"");else login();break;
             case "edit":{JSONObject a=find("activities",id);if(a!=null&&editable(a))planner.appointment(a.optString("groupId"),id,key.length>2?key[2]:"");else back();break;}
             case "requests":requests();break;
             case "licenses":credits();break;
@@ -170,44 +212,165 @@ public final class MainActivity extends NativeUi {
         }
     }
     private void login(){
-        LinearLayout root=screen("",false);LinearLayout page=scroll(root);page.setPadding(dp(24),dp(23),dp(24),dp(24));
-        LinearLayout brand=row();
-        ImageView logo=icon("launcher",34,0);logo.setBackground(bg(CORAL,10));logo.setClipToOutline(true);brand.addView(logo);gap(brand,9);brand.addView(txt("모이민",24,INK,true));page.addView(brand);
-        gap(page,25);
-        TextView headline=txt("같이 가고 싶은 곳,\n함께할 사람을 만나요",26,INK,true);headline.setLineSpacing(dp(5),1f);page.addView(headline);
-        gap(page,20);
-        LinearLayout scenes=row();
-        String[] groupIds={"discovery-busan-boardgame","family-busan","discovery-busan-craft"};
-        for(int i=0;i<3;i++){
-            if(i!=0)gap(scenes,7);
-            scenes.addView(photo(find("groups",groupIds[i]).optString("cover"),180,16),new LinearLayout.LayoutParams(0,dp(110),i==1?1.25f:1f));
+        LinearLayout page = scroll(screen("로그인", true));
+        gap(page, 14);
+        page.addView(txt("스팟인모임", 22, INK, true));
+        gap(page, 8);
+        page.addView(txt("로그인하면 모임에 참여하고 약속과 대화를 이어갈 수 있어요.", 14, GRAY, false));
+        gap(page, 20);
+        if (!authOrigin.isEmpty()) {
+            EditText email=input("이메일","",254);
+            email.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+            email.setAutofillHints(View.AUTOFILL_HINT_EMAIL_ADDRESS);
+            email.setContentDescription("이메일");
+            EditText password=passwordInput();
+            page.addView(email,MATCH,WRAP);gap(page,8);page.addView(password,MATCH,WRAP);gap(page,12);
+            page.addView(btn("이메일로 로그인",true,()->{
+                String address=email.getText().toString().trim();
+                if (address.isEmpty()) { email.setError("이메일을 입력해 주세요."); return; }
+                if (password.length()==0) { password.setError("비밀번호를 입력해 주세요."); return; }
+                String pass=password.getText().toString();password.setText("");
+                accountChange("로그인 중…",()->{
+                    NativeAccount.Session session=NativeAccount.login(authOrigin,address,pass);
+                    getSharedPreferences("review",MODE_PRIVATE).edit().putBoolean("signed",false).commit();
+                    NativeAccount.current=session;
+                });
+            }),MATCH,WRAP);
+            gap(page,12);
+            page.addView(txt("공개 모임, 약속 대화와 게시판을 함께 사용해요. 로그인 상태는 앱 프로세스가 종료될 때까지 유지돼요.",13,GRAY,false));
+            gap(page,16);
         }
-        page.addView(scenes,MATCH,WRAP);gap(page,27);
-        LinearLayout account=row();account.addView(txt("체험 계정",17,INK,true),fill());
-        EditText email=input("이메일",review.optString("email"),160);email.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
-        email.setContentDescription("체험 이메일");email.setImeOptions(EditorInfo.IME_ACTION_NEXT);
-        EditText pass=input("비밀번호",review.optString("password"),80);
-        pass.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);pass.setContentDescription("체험 비밀번호");
-        pass.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);email.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        TextView feedback=txt("",13,RED,false);feedback.setVisibility(View.GONE);
-        account.addView(link("다시 채우기",RED,()->{email.setText(review.optString("email"));pass.setText(review.optString("password"));feedback.setVisibility(View.GONE);}));
-        page.addView(account);gap(page,5);page.addView(email,MATCH,WRAP);gap(page,10);
-        LinearLayout pw=row();pw.setBackground(bg(LIGHT,12));pw.addView(pass,fill());
-        ImageView eye=action("eye","비밀번호 보기",()->{});eye.setOnClickListener(v->{
-            boolean visible=pass.getTransformationMethod()==null;pass.setTransformationMethod(visible?PasswordTransformationMethod.getInstance():null);
-            pass.setSelection(pass.length());eye.setImageDrawable(iconDraw(visible?"eye":"eyeoff",INK,22));eye.setContentDescription(visible?"비밀번호 보기":"비밀번호 숨기기");
-        });pw.addView(eye);page.addView(pw,MATCH,WRAP);page.addView(feedback);gap(page,16);
-        Runnable submit=()->{
-            if(!review.optString("email").equalsIgnoreCase(email.getText().toString().trim())||!review.optString("password").equals(pass.getText().toString())){
-                feedback.setText("체험 계정 전용입니다. ‘다시 채우기’를 눌러 주세요.");feedback.setVisibility(View.VISIBLE);return;
-            }
-            prefs.edit().putBoolean("signed",true).apply();go("home");
-        };
-        pass.setOnEditorActionListener((v,action,key)->{if(action==EditorInfo.IME_ACTION_DONE){submit.run();return true;}return false;});
-        page.addView(btn("이메일로 로그인",true,submit),MATCH,WRAP);gap(page,13);
-        TextView note=txt("체험 데이터와 새로 쓴 글은 이 기기에만 저장돼요.",13,GRAY,false);
-        note.setGravity(Gravity.CENTER);page.addView(note,MATCH,WRAP);
+        page.addView(btn("검수 계정으로 체험하기", authOrigin.isEmpty(), () -> {
+            getSharedPreferences("review",MODE_PRIVATE).edit().putBoolean("signed",true).apply();
+            recreate();
+        }), MATCH, WRAP);
+        gap(page, 10);
+        page.addView(txt("체험용 약속·대화·정산은 이 기기에만 저장돼요. 체험 중에는 카카오맵에서 길찾기를 이용해 주세요.", 13, GRAY, false));
     }
+
+    private EditText passwordInput(){
+        EditText password=input("비밀번호","",256);
+        password.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        password.setAutofillHints(View.AUTOFILL_HINT_PASSWORD);
+        password.setContentDescription("비밀번호");
+        password.setSaveEnabled(false);
+        return password;
+    }
+    private interface AccountAction { void run() throws Exception; }
+    private void accountChange(String title,AccountAction action){
+        if(processingAccount)return;
+        processingAccount=true;
+        if(shared!=null) shared.stop();
+        dismissKeys();
+        AlertDialog pending=new AlertDialog.Builder(this).setMessage(title).setCancelable(false).show();
+        io.execute(()->{
+            try{
+                action.run();
+                runOnUiThread(()->{if(!isFinishing()&&!isDestroyed()){pending.dismiss();recreate();}});
+            }catch(Exception err){
+                int status=err instanceof NativeAccount.Failure?((NativeAccount.Failure)err).status:0;
+                boolean expired=status==401 && account!=null;
+                if (expired && account==NativeAccount.current) NativeAccount.current=null;
+                String message=expired?"로그인이 만료됐어요. 다시 로그인해 주세요."
+                        :status==401?"이메일과 비밀번호를 확인해 주세요."
+                        :status==403?"현재 비밀번호를 확인해 주세요. 탈퇴하지 않았어요."
+                        :status==409?"운영 중인 모임의 모임장을 먼저 넘기거나 모임을 종료해 주세요."
+                        :status==429?"요청이 많아요. 잠시 후 다시 시도해 주세요."
+                        :"서버 응답을 확인하지 못했어요. 계정 상태를 확인한 뒤 다시 시도해 주세요.";
+                runOnUiThread(()->{
+                    if (isDestroyed()||isFinishing()) return;
+                    pending.dismiss();processingAccount=false;
+                    if(expired){toast(message);recreate();}
+                    else { if(shared!=null)shared.start();info("계정 확인",message); }
+                });
+            }
+        });
+    }
+    private void accountSettings(){
+        LinearLayout page=scroll(screen("계정 관리",true));gap(page,18);
+        page.addView(txt(state.optString("viewerName"),20,INK,true));gap(page,6);
+        if(account!=null){
+            page.addView(txt(account.email,14,GRAY,false));gap(page,20);
+            page.addView(txt("계정 삭제 안내",17,INK,true));gap(page,9);
+            page.addView(txt("탈퇴하면 서버 계정과 이 계정으로 기기에 저장한 활동이 삭제돼요. 운영 중인 모임이 있다면 모임장을 먼저 넘겨주세요. 삭제한 계정은 복구할 수 없어요.",14,GRAY,false));gap(page,14);
+            EditText password=passwordInput();page.addView(password,MATCH,WRAP);gap(page,10);
+            TextView delete=btn("회원 탈퇴",false,()->{
+                if(password.length()==0){password.setError("현재 비밀번호를 입력해 주세요.");return;}
+                new AlertDialog.Builder(this).setTitle("정말 탈퇴할까요?").setMessage(account.email+" 계정을 삭제해요.")
+                    .setNegativeButton("취소",null).setPositiveButton("탈퇴하기",(d,w)->{
+                        String pass=password.getText().toString();password.setText("");
+                        accountChange("탈퇴 처리 중…",()->{
+                            account.close(true,pass);
+                            NativeAccount.current=null;
+                            clearLocalAccount();
+                        });
+                    }).show();
+            });delete.setTextColor(RED);page.addView(delete,MATCH,WRAP);
+        }else {
+            page.addView(txt("기기에 저장된 체험 기록과 사진 접근 권한을 지워요. 원본 사진과 서버 계정에는 영향이 없어요.",14,GRAY,false));gap(page,16);
+            page.addView(btn("체험 기록 삭제",false,()->new AlertDialog.Builder(this).setTitle("체험 기록을 삭제할까요?")
+                .setMessage("직접 만든 모임, 대화, 사진 연결, 약속과 정산은 복구할 수 없어요.")
+                .setNegativeButton("취소",null).setPositiveButton("삭제",(d,w)->accountChange("기록 삭제 중…",this::clearLocalAccount)).show()),MATCH,WRAP);
+        }
+    }
+    private void clearLocalAccount(){
+        // Called on the same serial executor as save(), after pending writes and server confirmation.
+        prefs.edit().clear().commit();
+        store.delete();
+        // Android grants may be shared when the same image was attached in two local accounts.
+        try {
+            Set<String> candidates=new HashSet<>();
+            for (android.content.UriPermission grant:getContentResolver().getPersistedUriPermissions()) candidates.add(grant.getUri().toString());
+            if(candidates.isEmpty())return;
+            File[] files=getFilesDir().listFiles((dir,name)->name.endsWith("-data.json"));
+            if(files==null)return;
+            for(File file:files){
+                String data=new String(new AtomicFile(file).readFully(), StandardCharsets.UTF_8);
+                candidates.removeIf(uri->data.contains(JSONObject.quote(uri)));
+            }
+            for(String uri:candidates)try{
+                getContentResolver().releasePersistableUriPermission(Uri.parse(uri),Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            }catch(SecurityException ignored){}
+        } catch(Exception ignored){ /* A grant in use by another workspace must survive an unreadable file. */ }
+    }
+    private void signOut(){
+        if(account==null){ prefs.edit().putBoolean("signed",false).apply();recreate();return; }
+        accountChange("로그아웃 중…",()->{
+            try { account.close(false,""); }
+            catch(Exception unavailable){ runOnUiThread(()->toast("기기에서 로그아웃했어요. 서버 세션 종료는 확인하지 못했어요.")); }
+            finally { if(NativeAccount.current==account)NativeAccount.current=null; }
+        });
+    }
+
+    private void guest(String title, String heading){
+        LinearLayout page = scroll(screen(title, false));
+        header.addView(action("menu", "메뉴", this::openMenu));
+        gap(page, 25);
+        page.addView(txt(heading, 20, INK, true));
+        gap(page, 8);
+        page.addView(txt("로그인하면 내 모임의 약속과 대화를 볼 수 있어요.", 14, GRAY, false));
+        gap(page, 14);
+        page.addView(btn("로그인", true, () -> go("login")), MATCH, WRAP);
+        gap(page, 10);
+        page.addView(btn("모임 찾기", false, () -> go("find")), MATCH, WRAP);
+    }
+
+    private void openMenu(){
+        if(shared!=null){
+            String[] choices={"내 동네 설정","모임 찾기","내 모임","대화함","장소 추천","저장한 장소","계정 관리"};
+            String[] destinations={"","find","mine","chats","places","saved","account"};
+            new AlertDialog.Builder(this).setItems(choices,(d,i)->{if(i==0)pickRegion(true);else go(destinations[i]);}).show();
+            return;
+        }
+        String[] labels = {"내 동네 설정", "내 약속", "AI 장소 추천", "저장한 장소", "가입 신청 관리", "앱 정보 및 출처"};
+        String[] routes = {"", "calendar", "places", "saved", "requests", "licenses"};
+        new AlertDialog.Builder(this).setTitle("모임 메뉴").setItems(labels, (dialog, index) -> {
+            if (index == 0) pickRegion(true);
+            else if (index == 2 || index == 5 || signedIn()) go(routes[index]);
+            else go("login");
+        }).show();
+    }
+
     private String family(JSONObject g){
         if(g==null)return "모임";
         if("ACTIVITY".equals(g.optString("spaceType")))return g.has("temporaryRoom")?"일회성":"개인";
@@ -263,60 +426,193 @@ public final class MainActivity extends NativeUi {
         tappable(row,()->go("activity:"+item.optString("id")));page.addView(row,MATCH,WRAP);
     }
 
+    private String appointmentKind(JSONObject item){
+        JSONObject group = find("groups", item.optString("groupId"));
+        String label = family(group);
+        return "취미".equals(label) || "가이드".equals(label) ? "모임" : label;
+    }
+
+    private void homeAppointmentRow(LinearLayout page, JSONObject item){
+        LinearLayout itemRow = row();
+        itemRow.setMinimumHeight(dp(64)); pad(itemRow, 0, 8);
+        LinearLayout date = col(); date.setGravity(Gravity.CENTER); date.setBackground(bg(PAPER, 9));
+        String raw = item.optString("date");
+        if (raw.isEmpty()) date.addView(icon("calendardays", 20, GRAY));
+        else if (raw.equals(today().toString())) date.addView(txt("오늘", 14, INK, true));
+        else {
+            LocalDate localDate = LocalDate.parse(raw);
+            date.addView(txt(localDate.getMonthValue() + "월", 11, GRAY, false));
+            date.addView(txt(String.valueOf(localDate.getDayOfMonth()), 15, INK, true));
+        }
+        itemRow.addView(date, lp(dp(42), dp(44))); gap(itemRow, 9);
+        LinearLayout copy = col();
+        LinearLayout tags = row();
+        String kind = appointmentKind(item);
+        int color = "가족".equals(kind) ? 0xfff2e8e3 : "친구".equals(kind) ? 0xffe9edf5 : 0xffe9eee9;
+        TextView kindView = badge(kind, 0xff36584c, color); pad(kindView, 5, 2);
+        tags.addView(kindView); gap(tags, 5);
+        String status = obj(item, "participants").optString(uid);
+        tags.addView(txt("JOINED".equals(status) ? "참석" : "MAYBE".equals(status) ? "참석 미정" : uid.equals(item.optString("leadId")) ? "내가 잡은 약속" : "응답 전", 12, GRAY, false));
+        copy.addView(tags); gap(copy, 2); copy.addView(limit(txt(clean(item.optString("title")), 15, INK, true), 2));
+        JSONObject group = find("groups", item.optString("groupId"));
+        if (group != null) copy.addView(limit(txt(clean(group.optString("name")) + " · " + when(item), 12, GRAY, false), 2));
+        itemRow.addView(copy, fill()); gap(itemRow, 7); itemRow.addView(icon("chevronright", 17, GRAY));
+        tappable(itemRow, () -> go("activity:" + item.optString("id"))); page.addView(itemRow, MATCH, WRAP);
+    }
+
     private void home(){
-        LinearLayout page=scroll(screen("모이민",false));
-        TextView pin=link(!district.isEmpty()?district:region.isEmpty()?"내 동네":region,INK,()->pickRegion(true));withIcon(pin,"mappin",INK,17);header.addView(pin);
-        header.addView(action("plus","만들기",this::create));
-        List<JSONObject> all=events("",true);
-        section(page,"다가오는 약속","전체 "+all.size()+"  ›",()->go("calendar"));
-        if(!all.isEmpty()){
-            JSONObject first=all.get(0);
-            for(JSONObject x:all)if("JOINED".equals(obj(x,"participants").optString(uid))&& !x.optString("date").isEmpty()){first=x;break;}
-            String id=first.optString("id");
-            FrameLayout hero=new FrameLayout(this);hero.setBackground(bg(INK,20));hero.setClipToOutline(true);
-            hero.addView(photo(thumbnail(first),420,0),MATCH,MATCH);
-            LinearLayout overlay=col();overlay.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0x16000000,0x38000000,0xd0000000}));
-            pad(overlay,18,17);
-            String countdown="미정";
-            if(!first.optString("date").isEmpty()){
-                long d=ChronoUnit.DAYS.between(today(),LocalDate.parse(first.optString("date")));countdown=d>0?"D-"+d:d==0?"오늘":"진행 중";
-            }
-            overlay.addView(badge(countdown,WHITE,CORAL),WRAP,WRAP);
-            overlay.addView(new Space(this),rest());
-            overlay.addView(limit(txt(when(first),13,WHITE,true),2));gap(overlay,6);
-            overlay.addView(limit(txt(clean(first.optString("title")),23,WHITE,true),2));
-            if(!first.optString("meetingPoint").isEmpty()){
-                gap(overlay,7);TextView location=limit(txt(first.optString("meetingPoint"),13,WHITE,false),1);withIcon(location,"mappin",WHITE,15);overlay.addView(location);
-            }
-            hero.addView(overlay,MATCH,MATCH);tappable(hero,()->go("activity:"+id));
-            page.addView(hero,MATCH,dp(201));
-            for(JSONObject item:all)if(item!=first){gap(page,3);activityRow(page,item);break;}
-        }else page.addView(btn("첫 약속 만들기",true,()->go("new:")));
-        gap(page,6);
-        LinearLayout shortcuts=row();
-        String[] values={"약속 만들기","모임 만들기","AI 장소 추천"};
-        String[] keys={"calendarplus","users","sparkles"};
-        String[] routes={"new:","newgroup","places"};
-        for(int i=0;i<values.length;i++){
-            if(i!=0)gap(shortcuts,8);
-            LinearLayout cell=col();cell.setBackground(bg(i==2?BLUSH:LIGHT,13));cell.setGravity(Gravity.CENTER);pad(cell,2,13);
-            cell.addView(icon(keys[i],21,i==2?RED:INK));gap(cell,7);
-            TextView label=txt(values[i],13,i==2?RED:INK,true);label.setGravity(Gravity.CENTER);cell.addView(label,MATCH,WRAP);final String target=routes[i];
-            tappable(cell,()->go(target));shortcuts.addView(cell,fill());
+        LinearLayout page = scroll(screen("스팟인모임", false));
+        TextView pin = link(!district.isEmpty() ? district : region.isEmpty() ? "내 동네" : region, INK, () -> pickRegion(true));
+        withIcon(pin, "mappin", INK, 17); header.addView(pin);
+        header.addView(action("menu", "메뉴", this::openMenu));
+        gap(page, 12);
+        LinearLayout appointments = col(); appointments.setBackground(border(WHITE, 14)); pad(appointments, 12, 7);
+        LinearLayout appointmentTitle = row(); appointmentTitle.setMinimumHeight(dp(44));
+        appointmentTitle.addView(txt("내 약속", 18, INK, true), fill());
+        if (signedIn()) {
+            TextView calendar = link("캘린더", INK, () -> go("calendar")); withIcon(calendar, "calendardays", INK, 16);
+            appointmentTitle.addView(calendar);
         }
-        page.addView(shortcuts,MATCH,WRAP);gap(page,16);
-        String area=!district.isEmpty()?district:region;
-        section(page,area.isEmpty()?"추천 모임":area+" 추천 모임","더 보기  ›",()->go("find"));
-        int n=0;
-        for(JSONObject g:ranked("",false)){
-            if(joined(g)||!area.isEmpty()&&!location(g).contains(area)||paused(g))continue;
-            groupRow(page,g,true);line(page);if(++n==5)break;
+        appointments.addView(appointmentTitle, MATCH, WRAP);
+        if (!signedIn()) {
+            LinearLayout signIn = row();
+            signIn.addView(txt(authOrigin.isEmpty()?"검수 계정으로 모임과 약속을 체험해 보세요.":"로그인 전에는 예시 모임을 표시해요. 로그인하면 내 모임과 약속이 열려요.", 14, GRAY, false), fill());
+            gap(signIn, 6); signIn.addView(link("로그인", INK, () -> go("login")));
+            appointments.addView(signIn, MATCH, WRAP);
+        } else {
+            LinearLayout filters = row();
+            String[] types = {"전체", "가족", "친구", "모임", "개인", "일회성"};
+            for (String type : types) {
+                if (filters.getChildCount() > 0) gap(filters, 4);
+                boolean selected = type.equals(homeKind);
+                TextView item = limit(txt(type, 12, selected ? WHITE : INK, true), 1);
+                item.setGravity(Gravity.CENTER); item.setBackground(bg(selected ? INK : LIGHT, 9)); item.setMinHeight(dp(44)); item.setSelected(selected);
+                tappable(item, () -> { homeKind = type; homeExpanded = false; refresh(); }); filters.addView(item, fill());
+            }
+            appointments.addView(filters, MATCH, WRAP); gap(appointments, 4);
+            List<JSONObject> planned = events("", true);
+            if (!"전체".equals(homeKind)) planned.removeIf(item -> !homeKind.equals(appointmentKind(item)));
+            int count = planned.size();
+            for (int i = 0; i < Math.min(count, homeExpanded ? count : 3); i++) {
+                if (i > 0) line(appointments);
+                homeAppointmentRow(appointments, planned.get(i));
+            }
+            if (count == 0) {
+                TextView empty = txt("전체".equals(homeKind) ? "다가오는 약속이나 날짜 미정인 약속이 없어요." : "표시할 " + homeKind + " 약속이 없어요.", 14, GRAY, false);
+                pad(empty, 0, 12); appointments.addView(empty, MATCH, WRAP);
+            }
+            if (count > 3) { line(appointments); appointments.addView(link(homeExpanded ? "약속 목록 접기" : "약속 " + count + "개 모두 보기", INK, () -> { homeExpanded = !homeExpanded; refresh(); }), MATCH, WRAP); }
+            line(appointments);
+            TextView create = link("일회성 약속 만들기", INK, () -> go("new:")); withIcon(create, "plus", INK, 16); create.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            appointments.addView(create, MATCH, WRAP);
         }
-        if(n==0)page.addView(link("다른 지역 모임도 찾아보기",RED,()->pickRegion(true)));
+        page.addView(appointments, MATCH, WRAP); gap(page, 20);
+        LinearLayout feature = col(); feature.setBackground(border(WHITE, 14)); pad(feature, 16, 13);
+        LinearLayout featureHeading = row();
+        ImageView people = icon("users", 40, 0xff3e5d51); pad(people, 9, 9); people.setBackground(bg(0xffedf2ee, 12)); featureHeading.addView(people);
+        gap(featureHeading, 12);
+        LinearLayout copy = col(); copy.addView(txt("함께할 사람을 찾아요", 20, INK, true)); gap(copy, 6);
+        copy.addView(txt("동네 모임을 찾고, 새 모임을 만들어요.", 14, GRAY, false)); featureHeading.addView(copy, fill());
+        feature.addView(featureHeading, MATCH, WRAP); gap(feature, 12);
+        LinearLayout actions = row();
+        TextView make = btn("＋ 모임 만들기", true, () -> go("newgroup"));
+        actions.addView(make, new LinearLayout.LayoutParams(0, WRAP, 1.5f)); gap(actions, 8);
+        TextView find = btn("모임 찾기  →", false, () -> go("find")); actions.addView(find, fill());
+        feature.addView(actions, MATCH, WRAP); page.addView(feature, MATCH, WRAP); gap(page, 12);
+        line(page); gap(page, 8);
+        LinearLayout discover = row(); discover.addView(txt("공개 모임 추천", 18, INK, true)); gap(discover, 7);
+        discover.addView(action("arrowright", "공개 모임 전체 보기", () -> go("find")));
+        page.addView(discover, MATCH, WRAP); gap(page, 8);
+        String areaLabel = (region + " " + district).trim();
+        TextView locality = btn((areaLabel.isEmpty() ? "전체 지역" : areaLabel) + "  ▾", false, () -> pickRegion(false));
+        withIcon(locality, "mappin", INK, 17); page.addView(locality, WRAP, WRAP); gap(page, 12);
+        topicGrid(page);
+        List<JSONObject> recommended = new ArrayList<>();
+        for (JSONObject group : ranked("", false)) {
+            if (joined(group) || paused(group) || !matchesGroupFilter(group)) continue;
+            recommended.add(group);
+        }
+        for (int i = 0; i < Math.min(3, recommended.size()); i++) { homeGroupRow(page, recommended.get(i)); line(page); }
+        if (recommended.isEmpty()) page.addView(txt("이 지역·관심사에 맞는 모집 모임이 없어요.", 14, GRAY, false));
+        if (!recommended.isEmpty()) {
+            List<JSONObject> next = events(recommended.get(0).optString("id"), true);
+            if (!next.isEmpty()) { section(page, "다가오는 번개·정모", null, null); activityRow(page, next.get(0)); }
+        }
+        page.addView(btn("현재 조건의 모임 더 보기  ›", false, () -> go("find")), MATCH, WRAP);
     }
-    private void create(){
-        new AlertDialog.Builder(this).setTitle("무엇을 만들까요?").setItems(new String[]{"약속 만들기","모임 만들기"},(d,i)->go(i==0?"new:":"newgroup")).show();
+
+    private boolean matchesGroupFilter(JSONObject group){
+        JSONObject filters = obj(group, "discovery");
+        return (region.isEmpty() || group.optString("region").equals(region))
+            && (district.isEmpty() || filters.optString("district").equals(district))
+            && (topic.isEmpty() || has(filters.optJSONArray("topics"), topic))
+            && (subtopic.isEmpty() || has(filters.optJSONArray("subtopics"), subtopic));
     }
+
+    private void topicGrid(LinearLayout parent){
+        String[] ordered = {"OUTDOOR", "SOCIAL", "FOOD", "CAFE", "SPORTS", "BOOK", "CULTURE", "GAME", "TRAVEL", "PHOTO", "WALK", "MUSIC", "LANGUAGE", "CRAFT", "PETS", "FAMILY"};
+        List<JSONObject> topics = new ArrayList<>();
+        for (String id : ordered) { JSONObject item = find("topics", id); if (item != null) topics.add(item); }
+        int count = Math.min(topics.size(), expandedTopics ? topics.size() : 9);
+        for (int start = 0; start <= count; start += 5) {
+            LinearLayout row = row();
+            for (int i = start; i < start + 5; i++) {
+                if (i > count) { row.addView(new Space(this), fill()); continue; }
+                boolean toggle = i == count;
+                JSONObject category = toggle ? null : topics.get(i);
+                String id = toggle ? "" : category.optString("id");
+                String label = toggle ? expandedTopics ? "접기" : "전체 " + topics.size() : category.optString("label");
+                String emoji = toggle ? expandedTopics ? "⌃" : "⋯" : category.optString("emoji", "👥");
+                LinearLayout cell = col(); cell.setGravity(Gravity.CENTER); cell.setMinimumHeight(dp(60));
+                TextView picture = txt(emoji, 21, GRAY, false); picture.setGravity(Gravity.CENTER); cell.addView(picture);
+                gap(cell, 3); TextView text = limit(txt(label, 11, INK, false), 1); text.setGravity(Gravity.CENTER);
+                cell.addView(text, MATCH, WRAP);
+                if (!toggle && topic.equals(id)) { cell.setSelected(true); cell.setBackground(bg(LIGHT, 9)); }
+                tappable(cell, () -> {
+                    if (toggle) expandedTopics = !expandedTopics;
+                    else { topic = topic.equals(id) ? "" : id; subtopic = ""; }
+                    refresh();
+                });
+                row.addView(cell, fill());
+            }
+            parent.addView(row, MATCH, WRAP);
+        }
+        if (!topic.isEmpty()) {
+            LinearLayout children = strip(parent);
+            children.addView(chip("전체", subtopic.isEmpty(), () -> { subtopic = ""; refresh(); }));
+            for (JSONObject child : rows("subtopics")) if (topic.equals(child.optString("parent"))) {
+                String id = child.optString("id"); gap(children, 6);
+                children.addView(chip(child.optString("emoji") + " " + child.optString("label"), subtopic.equals(id), () -> { subtopic = subtopic.equals(id) ? "" : id; refresh(); }));
+            }
+        }
+        gap(parent, 8);
+    }
+
+    private void homeGroupRow(LinearLayout parent, JSONObject group){
+        String id = group.optString("id");
+        LinearLayout result = row(); pad(result, 0, 8);
+        FrameLayout thumbnail = new FrameLayout(this);
+        thumbnail.addView(photo(group.optString("cover"), 56, 10), MATCH, MATCH);
+        if ("EXAMPLE".equals(group.optString("sourceKind"))) {
+            TextView tag = badge("예시", GRAY, PAPER); pad(tag, 3, 1);
+            FrameLayout.LayoutParams bottom = new FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM | Gravity.START);
+            bottom.setMargins(dp(3), 0, 0, dp(3)); thumbnail.addView(tag, bottom);
+        }
+        result.addView(thumbnail, lp(dp(56), dp(56))); gap(result, 10);
+        LinearLayout title = col();
+        title.addView(limit(txt(clean(group.optString("name")), 15, INK, true), 1)); gap(title, 3);
+        title.addView(limit(txt(location(group) + " · " + topicLabel(group) + " · " + group.optJSONArray("memberIds").length() + "명", 12, GRAY, false), 1));
+        List<JSONObject> planned = events(id, true);
+        if (!planned.isEmpty()) {
+            TextView next = limit(txt(when(planned.get(0)) + " · " + clean(planned.get(0).optString("title")), 11, GRAY, false), 1);
+            withIcon(next, "calendardays", GRAY, 12); title.addView(next);
+        }
+        result.addView(title, fill()); gap(result, 5);
+        TextView join = link(membershipLabel(group), GRAY, () -> join(group)); join.setTextSize(12);
+        result.addView(join, WRAP, WRAP);
+        tappable(result, () -> go("group:" + id)); parent.addView(result, MATCH, WRAP);
+    }
+
     private void calendar(){
         LinearLayout page=scroll(screen("내 약속",true));header.addView(action("calendarplus","약속 만들기",()->go("new:")));
         boolean first=true;
@@ -370,6 +666,21 @@ public final class MainActivity extends NativeUi {
         }
         return found;
     }
+    int costSuggestion(String prompt, String[] labels){
+        KoreanSearch semantic = model;
+        if (semantic == null || prompt == null || prompt.trim().length() < 2) return -1;
+        float[] query = semantic.encode(prompt);
+        int index = -1;
+        float highest = 0;
+        float runnerUp = 0;
+        for (int i = 0; i < labels.length; i++) {
+            float score = KoreanSearch.dot(query, semantic.encode(labels[i]));
+            if (score > highest) { runnerUp = highest; highest = score; index = i; }
+            else if (score > runnerUp) runnerUp = score;
+        }
+        return highest >= .52f && highest - runnerUp >= .075f ? index : -1;
+    }
+
     List<JSONObject> ranked(String query,boolean places){
         return ranked(query,places,places?requestedKind(query):"");
     }
@@ -411,7 +722,7 @@ public final class MainActivity extends NativeUi {
     }
     private void browse(boolean places){
         LinearLayout page=scroll(screen(places?"장소 추천":"모임 찾기",places));
-        if(places)header.addView(action("bookmark","저장한 장소",()->go("saved")));
+        if(places)header.addView(action("bookmark","저장한 장소",()->go(signedIn()?"saved":"login")));
         else header.addView(action("plus","모임 만들기",()->go("newgroup")));
         gap(page,6);
         LinearLayout bar=row();bar.setBackground(bg(LIGHT,14));bar.setPadding(dp(13),0,dp(3),0);bar.addView(icon("sparkles",19,RED));
@@ -427,7 +738,7 @@ public final class MainActivity extends NativeUi {
             LinearLayout prompts=strip(page);
             for(String sample:(places?new String[]{"부산 바다 카페","서울숲 산책","해운대 맛집"}:new String[]{"서울 퇴근 후 산책","부산 보드게임","제주 여행"})){
                 TextView prompt=link(sample,RED,()->{
-                    if(places){placeSearch=sample;placeKind=requestedKind(sample);}else{search=sample;region="";district="";topic="";}
+                    if(places){placeSearch=sample;placeKind=requestedKind(sample);}else{search=sample;region="";district="";topic="";subtopic="";}
                     refresh();
                 });
                 prompt.setTextSize(13);prompt.setMinHeight(dp(35));prompt.setBackground(border(WHITE,11));pad(prompt,10,7);
@@ -440,19 +751,19 @@ public final class MainActivity extends NativeUi {
             String label=region.isEmpty()?"전체 지역":region+(district.isEmpty()?"":" "+district);
             TextView area=chip(label+"  ▾",false,()->pickRegion(false));area.setTextColor(RED);area.setBackground(bg(BLUSH,20));chips.addView(area);gap(chips,8);
         }
-        chips.addView(chip("전체",places?placeKind.isEmpty():topic.isEmpty(),()->{if(places)placeKind="";else topic="";refresh();}));
+        chips.addView(chip("전체",places?placeKind.isEmpty():topic.isEmpty(),()->{if(places)placeKind="";else {topic="";subtopic="";}refresh();}));
         if(places)for(int i=0;i<kinds.length;i++){
             String kind=kinds[i];gap(chips,7);chips.addView(chip(kindNames[i],kind.equals(placeKind),()->{placeKind=kind;placeSearch=field.getText().toString().trim();refresh();}));
         }
         else for(JSONObject t:rows("topics")){
-            String tid=t.optString("id");if(tid.equals("ALL"))continue;gap(chips,7);chips.addView(chip(t.optString("label"),tid.equals(topic),()->{topic=tid;search=field.getText().toString().trim();refresh();}));
+            String tid=t.optString("id");if(tid.equals("ALL"))continue;gap(chips,7);chips.addView(chip(t.optString("label"),tid.equals(topic),()->{topic=tid;subtopic="";search=field.getText().toString().trim();refresh();}));
         }
         gap(page,11);
         List<JSONObject> list=ranked(places?placeSearch:search,places,places?placeKind:"");
         list.removeIf(x->places?!placeKind.isEmpty()&&!placeKind.equals(x.optString("kind")):
-                !region.isEmpty()&&!x.optString("region").equals(region)||!district.isEmpty()&&!obj(x,"discovery").optString("district").equals(district)||!topic.isEmpty()&&!has(obj(x,"discovery").optJSONArray("topics"),topic));
+                !matchesGroupFilter(x));
         section(page,(places?"장소 ":"공개 모임 ")+list.size()+(places?"곳":"개"),"초기화",()->{
-            if(places){placeSearch="";placeKind="";}else{topic="";region="";district="";search="";}refresh();
+            if(places){placeSearch="";placeKind="";}else{topic="";subtopic="";region="";district="";search="";}refresh();
         });
         if(list.isEmpty()){gap(page,20);page.addView(txt("조건에 맞는 결과가 없어요.\n지역이나 검색어를 바꿔보세요.",15,GRAY,false));return;}
         more(page,list,0,places);
@@ -467,6 +778,7 @@ public final class MainActivity extends NativeUi {
     }
     private boolean paused(JSONObject g){return "PAUSED".equals(obj(g,"discovery").optString("recruitment"));}
     private JSONObject pending(JSONObject g){
+        if (!signedIn()) return null;
         for(JSONObject x:rows("applications"))if(uid.equals(x.optString("userId"))&&g.optString("id").equals(x.optString("groupId"))&&x.optString("status").equals("PENDING"))return x;
         return null;
     }
@@ -497,6 +809,7 @@ public final class MainActivity extends NativeUi {
         parent.addView(base,MATCH,WRAP);
     }
     private void join(JSONObject g){
+        if (!signedIn()) { go("login"); return; }
         if(joined(g)||pending(g)!=null||paused(g)||!"PUBLIC".equals(g.optString("visibility")))return;
         boolean approval="APPROVAL".equals(obj(g,"discovery").optString("joinMode"));
         AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(g.optString("name")).setMessage(approval?"모임장 승인 후 참여할 수 있어요. 신청은 이 기기에만 남아요.":"모임에 바로 가입할까요? 정모 참석 여부는 나중에 정할 수 있어요.");
@@ -511,6 +824,7 @@ public final class MainActivity extends NativeUi {
         }).show();
     }
     private void myGroups(){
+        if (!signedIn()) { guest("내 모임", "가입한 모임을 한곳에서"); return; }
         LinearLayout page=scroll(screen("내 모임",false));header.addView(action("plus","모임 만들기",()->go("newgroup")));
         gap(page,6);LinearLayout filters=strip(page);
         for(String kind:new String[]{"","가족","친구","취미","가이드","일회성","개인"}){
@@ -522,36 +836,93 @@ public final class MainActivity extends NativeUi {
         gap(page,16);page.addView(btn("새로운 모임 찾기",false,()->go("find")),MATCH,WRAP);
     }
 
+    void addGroupTabs(LinearLayout body, String id, String selected){
+        String[] pages = {"group", "group-schedule", "board", "album", "chat"};
+        String[] labels = {"홈", "약속", "게시판", "앨범", "대화"};
+        LinearLayout tabs = row(); tabs.setPadding(dp(10), 0, dp(10), 0);
+        for (int i = 0; i < pages.length; i++) {
+            String page = pages[i]; boolean active = selected.equals(page);
+            LinearLayout tab = col();
+            TextView label = txt(labels[i], 14, active ? INK : GRAY, active);
+            label.setGravity(Gravity.CENTER); label.setMinHeight(dp(43));
+            tab.addView(label, MATCH, WRAP);
+            View underline = new View(this); underline.setBackgroundColor(active ? INK : PAPER);
+            LinearLayout.LayoutParams indicator = lp(MATCH, dp(2)); indicator.setMargins(dp(5), 0, dp(5), 0);
+            tab.addView(underline, indicator); tab.setSelected(active);
+            tab.setContentDescription(labels[i]); label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            tappable(tab, () -> go(page + ":" + id)); tabs.addView(tab, fill());
+        }
+        body.addView(tabs, MATCH, WRAP); line(body);
+    }
+
+    private void groupSchedule(String id){
+        JSONObject group = find("groups", id);
+        if (!joined(group)) { back(); return; }
+        LinearLayout body = screen(clean(group.optString("name")), true);
+        addGroupTabs(body, id, "group-schedule");
+        LinearLayout page = scroll(body);
+        gap(page, 12);
+        LinearLayout filters = row();
+        filters.addView(chip("예정", !pastGroupSchedule, () -> { pastGroupSchedule = false; refresh(); })); gap(filters, 6);
+        filters.addView(chip("지난 약속", pastGroupSchedule, () -> { pastGroupSchedule = true; refresh(); }));
+        filters.addView(new Space(this), fill());
+        if (!pastGroupSchedule) filters.addView(btn("약속 만들기", true, () -> go("new:" + id)));
+        page.addView(filters, MATCH, WRAP); gap(page, 12);
+        List<JSONObject> appointments = events(id, !pastGroupSchedule);
+        if (appointments.isEmpty()) {
+            gap(page, 12); page.addView(txt(pastGroupSchedule ? "지난 약속이 없어요." : "아직 정해진 약속이 없어요.", 14, GRAY, false));
+        }
+        for (JSONObject item : appointments) { activityRow(page, item); line(page); }
+        gap(page, 10);
+        option(page, "calendardays", "전체 캘린더에서 보기", null, () -> go("calendar"));
+    }
+
+    private void showSettlement(String scope, String id){
+        if ("group".equals(scope)) {
+            JSONObject group = find("groups", id);
+            if (!joined(group)) { back(); return; }
+            settlement.show("group:" + id, clean(group.optString("name")), group.optJSONArray("memberIds").length());
+            return;
+        }
+        JSONObject item = find("activities", id);
+        JSONObject group = item == null ? null : find("groups", item.optString("groupId"));
+        if (!joined(group)) { back(); return; }
+        JSONObject attendance = obj(item, "participants"); int people = 0;
+        for (Iterator<String> ids = attendance.keys(); ids.hasNext(); ) {
+            if ("JOINED".equals(attendance.optString(ids.next()))) people++;
+        }
+        if (people == 0) people = group.optJSONArray("memberIds").length();
+        settlement.show("activity:" + id, clean(item.optString("title")), Math.max(1, people));
+    }
+
     private void group(String id){
         JSONObject g=find("groups",id);
         if(g==null||(!joined(g)&&!"PUBLIC".equals(g.optString("visibility")))){back();return;}
         boolean member=joined(g);
-        LinearLayout page=scroll(screen(member?"모임 홈":"모임 소개",true));
+        LinearLayout body=screen(clean(g.optString("name")),true);
+        boolean regular = member && !"ACTIVITY".equals(g.optString("spaceType"));
+        if (regular) addGroupTabs(body, id, "group");
+        LinearLayout page=scroll(body);
         if("EXAMPLE".equals(g.optString("sourceKind"))&&"PUBLIC".equals(g.optString("visibility")))
             header.addView(action("share2","모임 링크 공유",()->share(g.optString("name"),"https://giry02.github.io/moimin/#group-"+id)));
         boolean canPlan=member&&!"ACTIVITY".equals(g.optString("spaceType"));
         if(canPlan&&uid.equals(g.optString("ownerId"))&&"PRIVATE".equals(g.optString("visibility")))header.addView(link("수정",RED,()->go("editgroup:"+id)));
         if(canPlan)header.addView(action("calendarplus","약속 만들기",()->go("new:"+id)));
         gap(page,5);
-        if(!g.optString("cover").isEmpty()){page.addView(photo(g.optString("cover"),430,17),MATCH,dp(170));gap(page,16);}
-        TextView meta=txt(location(g)+"  ·  "+topicLabel(g)+"  ·  멤버 "+g.optJSONArray("memberIds").length()+"명",13,GRAY,false);page.addView(meta);gap(page,6);
-        page.addView(txt(clean(g.optString("name")),23,INK,true));gap(page,10);
-        page.addView(txt(g.optString("introduction"),15,INK,false));gap(page,14);
+        if (!regular) {
+            if (!g.optString("cover").isEmpty()) { page.addView(photo(g.optString("cover"),430,14),MATCH,dp(170)); gap(page,16); }
+            page.addView(txt(location(g)+" · "+topicLabel(g)+" · 멤버 "+g.optJSONArray("memberIds").length()+"명",13,GRAY,false)); gap(page,6);
+            page.addView(txt(clean(g.optString("name")),22,INK,true)); gap(page,10);
+            page.addView(txt(g.optString("introduction"),15,INK,false)); gap(page,14);
+        }
         if(member&&"ACTIVITY".equals(g.optString("spaceType"))){
             for(JSONObject x:rows("activities"))if(id.equals(x.optString("groupId"))){
                 page.addView(btn("약속 대화방",true,()->go("talk:"+x.optString("id"))),MATCH,WRAP);
                 break;
             }
         }else if(member){
-            LinearLayout shortcuts=row();
-            String[] words={"대화","게시판","앨범"};String[] names={"chat","board","album"};String[] icon={"messagecircle","notebookpen","image"};
-            for(int i=0;i<3;i++){
-                final String to=names[i]+":"+id;TextView b=btn(words[i],i==0,()->go(to));b.setTextSize(14);pad(b,4,12);
-                withIcon(b,icon[i],i==0?WHITE:INK,17);if(i!=0)gap(shortcuts,7);shortcuts.addView(b,fill());
-            }
-            page.addView(shortcuts,MATCH,WRAP);
             for(JSONObject notice:rows("notices"))if(id.equals(notice.optString("groupId"))&&notice.optString("activityId").isEmpty()){
-                gap(page,7);option(page,"bell",notice.optString("title"),null,()->info(notice.optString("title"),notice.optString("body")));break;
+                option(page,"bell",notice.optString("title"),null,()->info(notice.optString("title"),notice.optString("body")));break;
             }
         }else{
             String note=obj(g,"discovery").optString("welcome");if(!note.isEmpty()){page.addView(txt(note,14,GRAY,false));gap(page,16);}
@@ -563,17 +934,24 @@ public final class MainActivity extends NativeUi {
         gap(page,13);line(page);
         List<JSONObject> planned=events(id,true);
         if(member||!planned.isEmpty()){
-            section(page,"다가오는 약속",canPlan?"+ 약속 만들기":null,()->go("new:"+id));
-            if(planned.isEmpty())page.addView(txt("아직 정해진 약속이 없어요.",14,GRAY,false));
-            for(JSONObject a:planned)activityRow(page,a);
+            section(page, regular ? "다음 약속" : "다가오는 약속", canPlan ? "약속 만들기" : null, () -> go("new:"+id));
+            if (planned.isEmpty()) page.addView(txt("아직 정해진 약속이 없어요.",14,GRAY,false));
+            for (int i = 0; i < Math.min(planned.size(), regular ? 2 : planned.size()); i++) { activityRow(page,planned.get(i)); line(page); }
+            if (regular && planned.size() > 2) page.addView(link("약속 전체 보기", INK, () -> go("group-schedule:" + id)), MATCH, WRAP);
         }
         if(member){
-            List<JSONObject> past=events(id,false);
-            if(!past.isEmpty()){gap(page,6);section(page,"지난 약속",null,null);for(JSONObject a:past)activityRow(page,a);}
+            if (regular) {
+                section(page, "최근 이야기", "게시판  ›", () -> go("board:" + id));
+                for (JSONObject post : rows("posts")) if (id.equals(post.optString("groupId")) && !post.optBoolean("deleted")) {
+                    option(page, "notebookpen", post.optString("title", "최근 글"), null, () -> go("board:" + id)); break;
+                }
+            }
+            option(page, "wallet", "모임 정산", "지출·예치금과 예상 비용", () -> go("settlement:group:" + id));
+            if (regular) option(page, "clipboardlist", "모임 소개", null, () -> info(clean(g.optString("name")), g.optString("introduction")));
             line(page);option(page,"users","멤버 "+g.optJSONArray("memberIds").length()+"명",null,()->{
-                StringBuilder body=new StringBuilder();JSONArray ids=g.optJSONArray("memberIds");
-                for(int i=0;i<ids.length();i++){JSONObject person=find("members",ids.optString(i));if(person!=null)body.append(person.optString("name")).append(g.optString("ownerId").equals(ids.optString(i))?"  ·  모임장":"").append("\n");}
-                info("멤버",body.toString().trim());
+                StringBuilder memberList=new StringBuilder();JSONArray ids=g.optJSONArray("memberIds");
+                for(int i=0;i<ids.length();i++){JSONObject person=find("members",ids.optString(i));if(person!=null)memberList.append(person.optString("name")).append(g.optString("ownerId").equals(ids.optString(i))?"  ·  모임장":"").append("\n");}
+                info("멤버",memberList.toString().trim());
             });
             if(uid.equals(g.optString("ownerId")))option(page,"userround","가입 신청 관리",null,()->go("requests"));
         }
@@ -592,7 +970,7 @@ public final class MainActivity extends NativeUi {
         if(g==null||!joined(g)&&!"PUBLIC".equals(g.optString("visibility"))){back();return;}
         boolean member=joined(g);
         boolean expired=!upcoming(item);
-        LinearLayout page=scroll(screen("약속 상세",true));
+        LinearLayout page=scroll(screen(clean(item.optString("title")),true));
         if(!expired&&editable(item))header.addView(link("수정",RED,()->go("edit:"+id)));
         gap(page,6);String cover=thumbnail(item);
         if(!cover.isEmpty()){page.addView(photo(cover,420,17),MATCH,dp(152));gap(page,16);}
@@ -632,6 +1010,7 @@ public final class MainActivity extends NativeUi {
             page.addView(choices,MATCH,WRAP);gap(page,14);
         }
         TextView chat=btn("약속 대화방",true,()->go("talk:"+id));withIcon(chat,"messagecircle",WHITE,18);page.addView(chat,MATCH,WRAP);
+        option(page, "wallet", "정산", "날짜별 내역과 예상 비용", () -> go("settlement:activity:" + id));
         for(JSONObject notice:rows("notices"))if(id.equals(notice.optString("activityId"))){
             gap(page,9);option(page,"bell",notice.optString("title"),notice.optString("body"),()->info(notice.optString("title"),notice.optString("body")));
         }
@@ -639,7 +1018,15 @@ public final class MainActivity extends NativeUi {
         if(days!=null)for(JSONObject day:rows(days)){
             JSONArray stops=day.optJSONArray("places");if(stops==null||stops.length()==0)continue;
             line(page);section(page,"DAY "+day.optInt("day")+"  ·  "+day.optString("title"),null,null);
-            for(JSONObject p:rows(stops)){JSONObject full=find("places",p.optString("id"));if(full!=null)placeRow(page,full);}
+            JSONArray positions = new JSONArray();
+            for (JSONObject p : rows(stops)) {
+                JSONObject full = find("places",p.optString("id"));
+                if (full == null) continue;
+                placeRow(page,full);
+                if (hasPoint(full)) positions.put(full);
+            }
+            if (positions.length() > 0) option(page, "map", "DAY " + day.optInt("day") + " 동선 지도", null,
+                () -> MeetingMap.openDay(this, "DAY " + day.optInt("day") + " 동선", positions));
         }
         if(expired&&!"ACTIVITY".equals(g.optString("spaceType")))option(page,"star","모임 후기와 사진 보기",null,()->go("board:"+g.optString("id")));
         for(JSONObject task:rows("tasks"))if(id.equals(task.optString("activityId"))){
@@ -695,6 +1082,7 @@ public final class MainActivity extends NativeUi {
         }
     }
     private void chooseAppointment(JSONObject place){
+        if(shared!=null){shared.offerPlace(place);return;}
         List<JSONObject> items=events("",true);items.removeIf(a->!editable(a));
         ArrayList<String> labels=new ArrayList<>();labels.add("+ 새 약속 만들기");
         for(JSONObject x:items)labels.add(clean(x.optString("title"))+"  ·  "+when(x));
@@ -713,21 +1101,30 @@ public final class MainActivity extends NativeUi {
 
     private void profile(){
         LinearLayout page=scroll(screen("마이",false));
-        gap(page,12);LinearLayout card=row();card.setBackground(bg(LIGHT,16));pad(card,17,17);
-        ImageView logo=icon("launcher",48,0);logo.setBackground(bg(CORAL,16));logo.setClipToOutline(true);card.addView(logo);gap(card,14);
-        LinearLayout who=col();who.addView(txt(state.optString("viewerName"),18,INK,true));gap(who,5);who.addView(txt(review.optString("email"),13,GRAY,false));card.addView(who,fill());
-        card.addView(badge("체험",RED,BLUSH));page.addView(card,MATCH,WRAP);gap(page,15);
+        header.addView(action("menu", "메뉴", this::openMenu));
+        gap(page, 16);
+        LinearLayout card = row(); card.setBackground(border(WHITE, 14)); pad(card, 16, 16);
+        card.addView(icon("circleuserround", 32, 0xff587165)); gap(card, 12);
+        LinearLayout who = col(); who.addView(txt(signedIn() ? state.optString("viewerName") : "내 계정", 18, INK, true));
+        String regionLabel = (region + " " + district).trim();
+        if (!regionLabel.isEmpty()) { gap(who, 4); who.addView(txt(regionLabel, 14, GRAY, false)); }
+        card.addView(who, fill());
+        card.addView(btn(signedIn() ? "계정 관리" : "로그인", false, () -> {
+            if (!signedIn()) go("login");
+            else go("account");
+        }));
+        page.addView(card, MATCH, WRAP); gap(page, 14);
         option(page,"mappin","내 동네 설정",(prefs.getString("region","")+" "+prefs.getString("district","")).trim(),()->pickRegion(true));
-        option(page,"calendarcheck","내 약속",null,()->go("calendar"));
+        option(page,"calendarcheck","내 약속",null,()->go(signedIn()?(shared==null?"calendar":"home"):"login"));
         option(page,"sparkles","AI 장소 추천",null,()->go("places"));
-        option(page,"bookmark","저장한 장소  "+bookmarks().length(),null,()->go("saved"));
-        option(page,"users","가입 신청 관리",null,()->go("requests"));
+        option(page,"bookmark","저장한 장소",null,()->go(signedIn()?"saved":"login"));
+        option(page,"users","가입 신청 관리",null,()->go(signedIn()?(shared==null?"requests":"mine"):"login"));
         line(page);
-        option(page,"clipboardlist","앱 정보 및 출처","모이민 1.0  ·  Android 체험판",()->go("licenses"));
-        option(page,"logout","로그아웃","이 기기에 저장한 내용은 유지돼요.",()->{
-            prefs.edit().putBoolean("signed",false).apply();history.clear();route="login";search="";placeSearch="";topic="";placeKind="";mineKind="";refresh();
-        });
-        gap(page,8);page.addView(txt("지금은 이 기기의 예시 계정으로 사용하고 있어요. 모임 가입, 대화, 글, 약속은 실제 회원이나 웹 계정에 전달되지 않아요.",13,GRAY,false));
+        option(page,"clipboardlist","앱 정보 및 출처","스팟인모임 1.1.1 · Android 검수판",()->go("licenses"));
+        if(signedIn()) option(page,"logout","로그아웃","이 기기에 저장한 내용은 유지돼요.",this::signOut);
+        if (!signedIn()) return;
+        gap(page,8);page.addView(txt(review?"체험 계정으로 이용 중이에요. 모임 가입, 대화, 글과 약속은 이 기기에만 저장돼요."
+            :"서버 계정으로 로그인했어요. 저장한 장소와 내 동네 설정은 이 기기에만 남아요.",13,GRAY,false));
     }
     private void requests(){
         LinearLayout page=scroll(screen("가입 신청 관리",true));int count=0;
@@ -748,7 +1145,7 @@ public final class MainActivity extends NativeUi {
     }
     private void credits(){
         LinearLayout page=scroll(screen("앱 정보 및 출처",true));
-        section(page,"모이민 1.0",null,null);page.addView(txt("Android 체험판  ·  모임과 글은 예시 데이터입니다. 지도와 길찾기는 인터넷에 연결해야 사용할 수 있어요. 길찾기를 요청하면 현 위치와 목적지 좌표가 경로 서버와 지도 서비스로 전송됩니다.",14,GRAY,false));
+        section(page,"스팟인모임 1.1.1",null,null);page.addView(txt("검수 계정에서는 예시 모임과 글이 표시됩니다. 지도와 길찾기는 인터넷에 연결해야 사용할 수 있어요. 길찾기를 요청하면 현 위치와 목적지 좌표를 경로 서버로 보내요.",14,GRAY,false));
         option(page,"clipboardlist","Lucide 아이콘",null,()->license("lucide-license.txt"));
         option(page,"sparkles","한국어 검색 모델","kekeappa/kor-static-embedding-64",()->license("semantic-search/NOTICE.md","semantic-search/LICENSE.txt"));
         option(page,"image","사진 출처","모임 대표 이미지는 활동을 설명하기 위한 예시입니다.",()->{

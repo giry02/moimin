@@ -29,6 +29,8 @@ jobs:
       - name: Build the group site
         env:
           SPOTLOG_GROUP_BASE: /moimin/
+          # Pages is a static legacy surface. The self-hosted build serves /api on its own origin.
+          VITE_MOIMIN_BACKEND: 'legacy'
           VITE_ACCOUNT_REVIEW_MODE: '1'
           VITE_BROWSER_SEMANTIC_SEARCH: '1'
           VITE_MOIMIN_CLOUD_GROUPS: ${{ vars.VITE_MOIMIN_CLOUD_GROUPS }}

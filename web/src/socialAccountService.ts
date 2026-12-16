@@ -10,6 +10,7 @@ export interface EmailSignup { email: string; password: string; displayName: str
 export type SocialSession = { state: 'GUEST' } | { state: 'PENDING_SIGNUP'; provider: AccountProvider } | { state: 'SIGNED_IN'; user: SocialAccountUser };
 export interface SocialAccountAdapter {
   configured: boolean;
+  localEmailOnly?: boolean;
   /** Explicit local QA identity only; real API adapters never supply credentials. */
   reviewAccount?: { email: string; password: string };
   /** Signals a change only; consumers re-verify the server session before use. */
@@ -27,7 +28,7 @@ export interface SocialAccountAdapter {
   resendVerification(email: string, signal: AbortSignal): Promise<void>;
   resetPassword(email: string, signal: AbortSignal): Promise<void>;
   signOut(signal: AbortSignal): Promise<void>;
-  removeAccount(signal: AbortSignal): Promise<void>;
+  removeAccount(signal: AbortSignal, password?: string, expectedUserId?: string): Promise<void>;
 }
 export const isLoginProvider = (v: unknown): v is LoginProvider => v === 'KAKAO' || v === 'NAVER' || v === 'GOOGLE' || v === 'APPLE';
 const text = (v: unknown): v is string => typeof v === 'string' && Boolean(v.trim());

@@ -1,3 +1,4 @@
+import { routeAuth } from './routeAuth.ts';
 import type { Place } from './data';
 import {isRecord,requestJson,ServiceError} from './serviceRequest.ts';
 
@@ -154,10 +155,12 @@ export function validateKakaoDayRoute(value: unknown, places: Place[]): RouteRes
 export async function fetchKakaoDrivingRoute(endpoint: URL | null, stops: KakaoDrivingStop[], signal: AbortSignal): Promise<KakaoDrivingResult> {
   if (!endpoint) throw new ServiceError(0, 'unconfigured');
   if (stops.length < 2 || stops.length > kakaoMaxStops) throw new ServiceError(400, 'invalid-kakao-stops');
+  const auth = await routeAuth(endpoint);
+  signal.throwIfAborted();
   const response = await fetch(endpoint, {
-    method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    method: 'POST', ...auth,
     body: JSON.stringify({ stops }),
-    credentials: 'omit', redirect: 'error', cache: 'no-store', signal,
+    redirect: 'error', cache: 'no-store', signal,
   });
   if (!response.ok) throw new ServiceError(response.status, 'kakao-route-request-failed');
   return validateKakaoDrivingResult(await response.json(), stops);

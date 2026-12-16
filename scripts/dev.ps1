@@ -10,7 +10,7 @@ $project = Split-Path -Parent $PSScriptRoot
 $node = (Get-Command node.exe).Source
 $sitePort = 5217
 $planningPort = 8791
-$directionsPort = 8792
+$apiPort = 8793
 $localAddress = '127.0.0.1'
 $origin = "http://${localAddress}:$sitePort"
 $catalog = Join-Path $project '.local/public-planning-catalog.json'
@@ -76,7 +76,9 @@ $gateways = @()
 $exitCode = 0
 $previousVite = $null
 $viteSettings = @{
-    VITE_ACCOUNT_REVIEW_MODE = '1'
+    VITE_ACCOUNT_REVIEW_MODE = '0'
+    VITE_MOIMIN_BACKEND = 'local'
+    SPOTLOG_DEV_API_TARGET = "http://${localAddress}:$apiPort"
     VITE_PLANNING_AI_ENDPOINT = $null
     VITE_CHAT_AI_ENDPOINT = $null
     VITE_PLACE_DIRECTIONS_ENDPOINT = $null
@@ -122,6 +124,7 @@ try {
         }
     }
 
+    $kakaoKey = $null
     if (!$WithoutDirections) {
         $kakaoKey = $env:SPOTLOG_KAKAO_REST_API_KEY
         if (!$kakaoKey -and $KakaoSecretFile) {
@@ -132,17 +135,15 @@ try {
         if ($kakaoKey) {
             $kakaoKey = $kakaoKey.Trim()
             if ($kakaoKey -notmatch '^[a-fA-F0-9]{32}$') { throw 'The configured Kakao REST API key has an unexpected format.' }
-            $gateways += Start-LocalGateway 'web/server/startPlaceDirections.mjs' $directionsPort @{
-                SPOTLOG_DIRECTIONS_PORT = [string]$directionsPort
-                SPOTLOG_DIRECTIONS_HOST = $localAddress
-                SPOTLOG_DIRECTIONS_ALLOWED_ORIGINS = $origin
-                SPOTLOG_KAKAO_REST_API_KEY = $kakaoKey
-            } 'directions'
-            $viteSettings.VITE_PLACE_DIRECTIONS_ENDPOINT = '/api/place-directions'
-            $viteSettings.SPOTLOG_PLACE_DIRECTIONS_DEV_TARGET = "http://${localAddress}:$directionsPort"
+
         }
     }
 
+    $gateways += Start-LocalGateway 'web/server/local/server.mjs' $apiPort @{
+        MOIMIN_PORT = [string]$apiPort
+        MOIMIN_ORIGIN = $origin
+        SPOTLOG_KAKAO_REST_API_KEY = $kakaoKey
+    } 'moimin-api'
     $previousVite = Save-ProcessEnvironment $viteSettings
     & $node 'node_modules/vite/bin/vite.js' --config web/vite.groups.config.ts --host $localAddress --port $sitePort --strictPort
     $exitCode = $LASTEXITCODE

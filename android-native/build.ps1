@@ -1,11 +1,10 @@
-# PowerShell 7, Node 22+, JDK 21 and the Android SDK. The default app uses the deployed Moimin release.
+# PowerShell 7, Node 22+, JDK 21 and the Android SDK. The default build uses Android Views.
 param(
-  [string]$ToolsRoot='D:/Moimin-Android-QA/moimin-apk/tools',
+  [string]$ToolsRoot=$(if($env:ANDROID_HOME){$env:ANDROID_HOME}elseif($env:ANDROID_SDK_ROOT){$env:ANDROID_SDK_ROOT}else{'D:/Moimin-Android-QA/moimin-apk/tools'}),
   [string]$Output,
-  [switch]$LegacyPreview,
+  [switch]$WebPreview,
   [switch]$QaPackage,
-  [switch]$LiveReference,
-  [switch]$ReuseAssets,
+  [ValidateRange(0,65535)][int]$LocalApiQaPort=0,
   [switch]$CompileOnly
 )
 $ErrorActionPreference='Stop'
@@ -15,31 +14,38 @@ function Invoke-NativeBuild([string]$exe, [string[]]$params) {
 }
 $jdk=Get-ChildItem -LiteralPath $ToolsRoot -Directory -Filter 'jdk-*' | Where-Object { Test-Path (Join-Path $_.FullName 'bin/javac.exe') } | Select-Object -First 1 -ExpandProperty FullName
 if (!$jdk) { $jdk=$env:JAVA_HOME }
+if (!$jdk -or !(Test-Path (Join-Path $jdk 'bin/javac.exe'))) { throw 'Set JAVA_HOME to an installed JDK 21.' }
 $env:JAVA_HOME=$jdk
 $bt=Join-Path $ToolsRoot 'build-tools-36/android-16'
-$jar=Join-Path $ToolsRoot 'platform/android-34/android.jar'
+$jar=Join-Path $ToolsRoot 'platform/android-36/android.jar'
 if (!(Test-Path $bt)) { $bt=Join-Path $ToolsRoot 'build-tools/36.0.0' }
-if (!(Test-Path $jar)) { $jar=Join-Path $ToolsRoot 'platforms/android-34/android.jar' }
-if ($LiveReference -and (!$QaPackage -or $LegacyPreview)) { throw 'Live reference is only allowed for the isolated QA package.' }
-$appRoot=if($LegacyPreview){$PSScriptRoot}else{Join-Path $PSScriptRoot 'parity'}
+if (!(Test-Path $jar)) { $jar=Join-Path $ToolsRoot 'platforms/android-36/android.jar' }
+if (!(Test-Path $jar)) { $jar=Join-Path $PSScriptRoot 'build/sdk/android-36/android.jar' }
+if (!(Test-Path $jar)) { throw 'Install Android SDK Platform 36 under the selected SDK root.' }
+$nativeApp=!($WebPreview -or $QaPackage)
+if ($LocalApiQaPort -and !$nativeApp) { throw 'Loopback transport is restricted to the isolated native QA package.' }
+$appRoot=if($nativeApp){$PSScriptRoot}else{Join-Path $PSScriptRoot 'parity'}
 $base=Join-Path $appRoot 'build'
 $manifest=Join-Path $appRoot 'AndroidManifest.xml'
-$assets=if($LegacyPreview){Join-Path $base 'assets'}else{Join-Path $base 'web'}
+$assets=if($LocalApiQaPort){Join-Path $base 'qa-assets'}elseif($nativeApp){Join-Path $base 'assets'}else{Join-Path $base 'web'}
 if(!$Output) {
-  $file=if($LiveReference){'live-website-test.apk'}elseif($LegacyPreview){'moimin-native-preview.apk'}elseif($QaPackage){'moimin-qa.apk'}else{'스팟인모임-1.0.5.apk'}
+  $file=if($LocalApiQaPort){'moimin-native-local-qa.apk'}elseif($nativeApp){'스팟인모임-네이티브-1.1.1.apk'}elseif($QaPackage){'moimin-qa.apk'}else{'스팟인모임-1.0.5.apk'}
   $Output=Join-Path $base $file
 }
-if (!$LegacyPreview -and !$LiveReference -and !$ReuseAssets -and !$CompileOnly) {
+if (!$nativeApp -and !$CompileOnly) {
   Invoke-NativeBuild 'node' @("$appRoot/prepare.mjs")
 }
-if ($LegacyPreview -and !$ReuseAssets -and !$CompileOnly) {
+if ($nativeApp -and !$CompileOnly) {
   if (Test-Path -LiteralPath $assets) {
     $resolved=(Resolve-Path -LiteralPath $assets).ProviderPath
-    if ($resolved -ne [IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'build/assets'))) { throw 'Unexpected assets directory.' }
+    if ($resolved -ne [IO.Path]::GetFullPath($assets) -or (Split-Path -Leaf $resolved) -notin @('assets','qa-assets') -or ((Get-Item -LiteralPath $assets).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unexpected assets directory.' }
     Remove-Item -LiteralPath $resolved -Recurse -Force
   }
   New-Item -ItemType Directory -Force -Path $assets | Out-Null
   Invoke-NativeBuild 'node' @("$PSScriptRoot/export.mjs",$assets)
+  if ($LocalApiQaPort) {
+    [IO.File]::WriteAllText((Join-Path $assets 'public-config.json'),(@{apiOrigin="http://127.0.0.1:$LocalApiQaPort"} | ConvertTo-Json -Compress))
+  }
   Invoke-NativeBuild 'node' @("$PSScriptRoot/resources.mjs","$base/res",$assets)
 }
 $stage=Join-Path $base ('stage-'+[guid]::NewGuid().ToString('N'))
@@ -48,21 +54,21 @@ $dex=Join-Path $stage 'dex'
 New-Item -ItemType Directory -Force -Path $classes,$dex | Out-Null
 try {
   if($QaPackage) {
-    if($LegacyPreview){throw 'QA package is for the current app only.'}
     $qa=(Get-Content -Raw -LiteralPath $manifest).Replace('kr.moimin.android.preview','kr.moimin.android.parityqa').Replace('android:debuggable="false"','android:debuggable="true"')
-    if($LiveReference) {
-      $qa=$qa.Replace('kr.moimin.android.parityqa','kr.moimin.android.webref') -replace '<provider [^>]+/>',''
-      $assets=Join-Path $stage 'empty'
-      New-Item -ItemType Directory -Path $assets | Out-Null
-    }
     $manifest=Join-Path $stage 'AndroidManifest.xml'
     [IO.File]::WriteAllText($manifest,$qa)
   }
-  $sourcePath=if($LiveReference){"$appRoot/reference"}else{"$appRoot/src"}
+  if ($LocalApiQaPort) {
+    $qa=(Get-Content -Raw -LiteralPath $manifest).Replace('kr.moimin.android.nativeapp','kr.moimin.android.localqa').Replace('android:usesCleartextTraffic="false"','android:networkSecurityConfig="@xml/loopback"')
+    $manifest=Join-Path $stage 'AndroidManifest.xml'
+    [IO.File]::WriteAllText($manifest,$qa)
+  }
+  $sourcePath="$appRoot/src"
   $sources=@(Get-ChildItem -LiteralPath $sourcePath -Filter '*.java' -File | Select-Object -ExpandProperty FullName)
+  $sources+=Join-Path $PSScriptRoot 'common/SafeInsets.java'
   Invoke-NativeBuild "$jdk/bin/javac.exe" (@('--release','8','-encoding','UTF-8','-classpath',$jar,'-d',$classes)+$sources)
   if ($CompileOnly) { return }
-  $required=if($LiveReference){@()}elseif($LegacyPreview){@('seed.json','review.json','public-config.json','semantic-search/kor-static-embedding-64.safetensors')}else{@('index.html','group-notifications-sw.js','model-license/LICENSE.txt')}
+  $required=if($nativeApp){@('seed.json','public-config.json','semantic-search/kor-static-embedding-64.safetensors')}else{@('index.html','group-notifications-sw.js','model-license/LICENSE.txt')}
   foreach ($name in $required) {
     if (!(Test-Path -LiteralPath "$assets/$name")) { throw "Missing asset $name" }
   }
@@ -70,7 +76,11 @@ try {
   Invoke-NativeBuild "$bt/d8.bat" @('--release','--min-api','26','--lib',$jar,'--output',$dex,"$stage/app.jar")
   Invoke-NativeBuild "$bt/aapt2.exe" @('compile','--dir',"$PSScriptRoot/res",'-o',"$stage/app.zip")
   $resourceZips=@("$stage/app.zip")
-  if($LegacyPreview){
+  if($LocalApiQaPort) {
+    Invoke-NativeBuild "$bt/aapt2.exe" @('compile','--dir',"$PSScriptRoot/qa-res",'-o',"$stage/qa-res.zip")
+    $resourceZips+="$stage/qa-res.zip"
+  }
+  if($nativeApp){
     Invoke-NativeBuild "$bt/aapt2.exe" @('compile','--dir',"$base/res",'-o',"$stage/icons.zip")
     $resourceZips+="$stage/icons.zip"
   }
@@ -81,7 +91,8 @@ try {
     [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,"$dex/classes.dex",'classes.dex')
     foreach ($file in Get-ChildItem -LiteralPath $assets -File -Recurse) {
       $entry='assets/'+[IO.Path]::GetRelativePath($assets,$file.FullName).Replace('\','/')
-      if ($entry -notmatch '\.(jpg|jpeg|png|webp|json|safetensors|md|txt|html|js|css|gz|woff2?|svg|wasm)$') { throw "Unexpected asset $entry" }
+      $pattern=if($nativeApp){'\.(jpg|jpeg|png|webp|json|safetensors|md|txt)$'}else{'\.(jpg|jpeg|png|webp|json|safetensors|md|txt|html|js|css|gz|woff2?|svg|wasm)$'}
+      if ($entry -notmatch $pattern) { throw "Unexpected asset $entry" }
       [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$file.FullName,$entry,[IO.Compression.CompressionLevel]::Optimal)
     }
   }

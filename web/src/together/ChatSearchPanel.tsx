@@ -1,3 +1,4 @@
+import { historyFilters } from './historySearch';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { reportSampleMode } from '../reportSample';
 import { ChevronRight, Search, Sparkles, X } from 'lucide-react';
@@ -10,12 +11,12 @@ import { chatSearchMessageText, chatSearchSelectionKey, createChatSearchRequest,
   type ChatSearchFilters, type ChatSearchMemory, type ChatSearchSession, type ChatSearchSnapshot } from './chatSearch';
 import './chat-search.css';
 
-interface Props { context: ChatDigestContext; memory: ChatSearchMemory; onClose: () => void; onSource: (id: string) => void }
+interface Props { paged?: boolean; context: ChatDigestContext; memory: ChatSearchMemory; onClose: () => void; onSource: (id: string) => void }
 const kindOptions = [['ALL', '모든 내용'], ['TEXT', '텍스트'], ['LINK', '링크'], ['POLL', '투표'], ['TASK', '준비할 일'], ['NOTICE', '공지'], ['STICKER', '이모티콘']] as const;
 const timestamp = (value: string) => new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(value));
 
 /** Search and AI question drafts stay in parent-owned actor/room memory, independently from the composer. */
-export default function ChatSearchPanel({ context, memory, onClose, onSource }: Props) {
+export default function ChatSearchPanel({ paged, context, memory, onClose, onSource }: Props) {
   const [session, setSession] = useState(() => memory.read(context));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -28,14 +29,19 @@ export default function ChatSearchPanel({ context, memory, onClose, onSource }: 
   const name = (id: string) => memberName(context.state, id, context.groupId, activityId);
   const group = context.state.groups.find(item => item.id === context.groupId);
   const authorIds = [...new Set([...(group?.memberIds || []), ...context.state.messages.filter(message => message.roomId === context.roomId && !message.deleted).map(message => message.authorId)])];
+  const filtersFor = (filters: ChatSearchFilters) => paged ? historyFilters(filters) : filters;
   const selection = chatSearchSelectionKey(session.question, session.filters);
-  const ai = session.ai && projectChatSearchRequest(context, session.ai.request, session.question, session.filters) ? session.ai : undefined;
+  let ai: ChatSearchSnapshot | undefined;
   let endpoint = '', endpointError = '';
   try { if (!reportSampleMode) endpoint = configuredChatAiEndpoint(); } catch { endpointError = 'AI 연결 주소를 확인하지 못했어요. 대화 검색은 계속 이용할 수 있어요.'; }
   const browserSearch = !endpoint && browserChatSemanticAvailable;
   const aiSearchAvailable = Boolean(endpoint || browserSearch);
   let matches: ReturnType<typeof selectChatSearchMessages> = [], filterError = '';
-  try { matches = selectChatSearchMessages(context, session.query, session.filters); }
+  try {
+    const filters = filtersFor(session.filters);
+    matches = selectChatSearchMessages(context, session.query, filters);
+    ai = session.ai && projectChatSearchRequest(context, session.ai.request, session.question, filters) ? session.ai : undefined;
+  }
   catch (reason) { filterError = reason instanceof Error ? reason.message : '검색 조건을 확인해 주세요.'; }
   const cancel = () => { request.current?.abort(); request.current = null; setBusy(false); };
   const update = (patch: Partial<ChatSearchSession>, resetScroll = true) => {
@@ -54,7 +60,7 @@ export default function ChatSearchPanel({ context, memory, onClose, onSource }: 
   useEffect(() => () => { request.current?.abort(); request.current = null; }, []);
   useEffect(() => { request.current?.abort(); request.current = null; setBusy(false); }, [selection, session.mode]);
   useEffect(() => {
-    if (value.current.ai && !projectChatSearchRequest(context, value.current.ai.request, value.current.question, value.current.filters)) {
+    if (value.current.ai && !ai) {
       const next = { ...value.current, ai: undefined }; value.current = next; setSession(next); memory.write(context, next);
     }
     if (!canReadChatDigest(context)) { request.current?.abort(); request.current = null; setBusy(false); }
@@ -71,14 +77,14 @@ export default function ChatSearchPanel({ context, memory, onClose, onSource }: 
   const ask = async () => {
     if (request.current || !aiSearchAvailable) return;
     let captured;
-    try { captured = createChatSearchRequest(current.current, value.current.question, value.current.filters); }
+    try { captured = createChatSearchRequest(current.current, value.current.question, filtersFor(value.current.filters)); }
     catch (reason) { setError(reason instanceof Error ? reason.message : '질문할 범위를 확인해 주세요.'); return; }
     const controller = new AbortController(); request.current = controller; setBusy(true); setError('');
     const pending = { ...value.current, ai: undefined }; value.current = pending; setSession(pending); memory.write(current.current, pending);
     try {
       const output = browserSearch ? await requestBrowserChatOriginals(captured, controller.signal)
         : await requestChatSearchAnswer(endpoint, captured, controller.signal, () => current.current);
-      if (request.current !== controller || controller.signal.aborted || !projectChatSearchRequest(current.current, captured, value.current.question, value.current.filters)) return;
+      if (request.current !== controller || controller.signal.aborted || !projectChatSearchRequest(current.current, captured, value.current.question, filtersFor(value.current.filters))) return;
       const snapshot: ChatSearchSnapshot = { request: captured, output, ...(browserSearch ? { engine: 'browser' } : {}) };
       const next = { ...value.current, ai: snapshot };
       if (memory.write(current.current, next)) { value.current = next; setSession(next); }
@@ -87,7 +93,7 @@ export default function ChatSearchPanel({ context, memory, onClose, onSource }: 
     } finally { if (request.current === controller) { request.current = null; setBusy(false); } }
   };
   if (!canReadChatDigest(context)) return <BottomSheet title="대화 검색" onClose={onClose}><p role="alert">이 대화를 볼 권한이 바뀌었어요. 모임 화면에서 참여 상태를 확인해 주세요.</p></BottomSheet>;
-  return <BottomSheet title="대화 검색" description="이 대화방 안에서 찾아요." onClose={() => { rememberScroll(); onClose(); }}>
+  return <BottomSheet title="대화 검색" description={paged ? "불러온 대화에서 검색해요. 이전 대화는 대화방 맨 위에서 불러오세요." : "이 대화방 안에서 찾아요."} onClose={() => { rememberScroll(); onClose(); }}>
     <div className="tg tg-search-panel">
       <div className="tg-search-modes" role="tablist" aria-label="대화 찾기 방식">
         <button type="button" role="tab" aria-selected={session.mode === 'KEYWORD'} onClick={() => update({ mode: 'KEYWORD' })}><Search size={16}/>대화 검색</button>
@@ -96,8 +102,8 @@ export default function ChatSearchPanel({ context, memory, onClose, onSource }: 
       <form className="tg-search-form" onSubmit={event => { event.preventDefault(); if (session.mode === 'AI') void ask(); }}>
         <label className="tg-search-input"><span className="ui-sr-only">{session.mode === 'AI' ? 'AI에게 질문할 내용' : '대화 검색어'}</span><Search size={17}/><input ref={input} aria-label={session.mode === 'AI' ? 'AI에게 질문할 내용' : '대화 검색어'} maxLength={500} value={session.mode === 'AI' ? session.question : session.query} placeholder={session.mode === 'AI' ? '예: 집결 시간이 몇 시로 바뀌었어?' : '내용·사람 이름으로 검색'} onChange={event => update(session.mode === 'AI' ? { question: event.target.value } : { query: event.target.value })}/>{(session.mode === 'AI' ? session.question : session.query) && <button type="button" aria-label="검색 입력 지우기" onClick={() => update(session.mode === 'AI' ? { question: '' } : { query: '' })}><X size={16}/></button>}</label>
         <details open={session.filtersOpen} onToggle={event => { const next = { ...value.current, filtersOpen: event.currentTarget.open }; value.current = next; memory.write(current.current, next); setSession(next); }}>
-          <summary>검색 조건<span>{session.filters.authorId ? name(session.filters.authorId) : '모든 멤버'} · {session.filters.scope === 'all' ? '전체 기간' : session.filters.scope === 'today' ? '오늘' : session.filters.scope === 'recent7' ? '최근 7일' : '날짜 지정'}</span></summary>
-          <div className="tg-search-filters"><label>발언한 사람<select aria-label="대화 검색 대상" value={session.filters.authorId || ''} onChange={event => updateFilters({ authorId: event.target.value || undefined })}><option value="">모든 멤버</option>{authorIds.map(id => <option key={id} value={id}>{name(id)}</option>)}</select></label><label>기간<select aria-label="대화 검색 기간" value={session.filters.scope} onChange={event => updateFilters({ scope: event.target.value as ChatSearchFilters['scope'] })}><option value="all">전체 기간</option><option value="today">오늘</option><option value="recent7">최근 7일</option><option value="date">날짜 지정</option></select></label>
+          <summary>검색 조건<span>{session.filters.authorId ? name(session.filters.authorId) : '모든 멤버'} · {session.filters.scope === 'all' ? paged ? '최근 90일' : '전체 기간' : session.filters.scope === 'today' ? '오늘' : session.filters.scope === 'recent7' ? '최근 7일' : '날짜 지정'}</span></summary>
+          <div className="tg-search-filters"><label>발언한 사람<select aria-label="대화 검색 대상" value={session.filters.authorId || ''} onChange={event => updateFilters({ authorId: event.target.value || undefined })}><option value="">모든 멤버</option>{authorIds.map(id => <option key={id} value={id}>{name(id)}</option>)}</select></label><label>기간<select aria-label="대화 검색 기간" value={session.filters.scope} onChange={event => updateFilters({ scope: event.target.value as ChatSearchFilters['scope'] })}><option value="all">{paged ? '최근 90일' : '전체 기간'}</option><option value="today">오늘</option><option value="recent7">최근 7일</option><option value="date">날짜 지정</option></select></label>
           {session.filters.scope === 'date' && <><label>시작 날짜<input type="date" aria-label="검색 시작 날짜" value={session.filters.from || ''} onChange={event => updateFilters({ from: event.target.value })}/></label><label>종료 날짜<input type="date" aria-label="검색 종료 날짜" value={session.filters.to || ''} onChange={event => updateFilters({ to: event.target.value })}/></label></>}
           {session.mode === 'KEYWORD' && <label>내용 종류<select aria-label="검색할 내용 종류" value={session.filters.kind} onChange={event => updateFilters({ kind: event.target.value as ChatSearchFilters['kind'] })}>{kindOptions.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>}</div>
         </details>

@@ -209,3 +209,95 @@ test('private appointment and board records stay scoped, update across accounts 
   assert.deepEqual(memberRepository.getSnapshot().posts, []);
   assert.deepEqual(await memberRepository.loadPhotos(groupId, post.id, new AbortController().signal), []);
 });
+import { historyFilters, filterRecentPosts } from '../src/together/historySearch.ts';
+import { selectChatSearchMessages } from '../src/together/chatSearch.ts';
+
+const pageMessage = i => ({ ...message, id: '55555555-5555-4555-8555-' + String(1000 - i).padStart(12, '0'), body: '메시지 ' + i });
+const pagePost = i => ({ id: 'post-' + i, groupId, authorId: applicant, title: '오늘 ' + i, body: '점심 메뉴', category: 'FREE', createdAt: date, likes: [], comments: [], photoCount: 0 });
+const thirty = make => Array.from({ length: 30 }, (_, i) => make(i + 30));
+const recent = { members: [member], messages: thirty(pageMessage), cover: '/api/media/' + messageId };
+const board = { activities: [], messages: [], posts: thirty(pagePost).reverse() };
+
+test('server pages use stable cursors, deduplicate, preserve equal-time ordering and update without full polling', async () => {
+  const calls = [];
+  const store = memory(applicant);
+  const repository = createMoiminCloudRepository(store, applicant, async (_, endpoint, args) => {
+    calls.push([endpoint, args]);
+    if (endpoint === 'moimin_group_feed') return [cloud(recent)];
+    if (endpoint === 'moimin_workspace_feed') return board;
+    if (endpoint === 'moimin_history') {
+      assert.equal(args.p_limit, 30);
+      assert.equal(args.p_group_id, groupId);
+      assert.equal(args.p_activity_id, null);
+      if (args.p_kind === 'posts') {
+        assert.equal(args.p_before, 'post-30');
+        return { items: [pagePost(29),pagePost(28)], hasMore: false };
+      }
+      if (args.p_before) {
+        assert.equal(args.p_before, pageMessage(30).id);
+        return { items: [pageMessage(28), pageMessage(29)], hasMore: false };
+      }
+      assert.equal(args.p_after, pageMessage(59).id);
+      return { items: [pageMessage(59), pageMessage(60)], hasMore: false };
+    }
+    assert.fail(endpoint);
+  }, true, true);
+  assert.equal(await repository.refresh(groupId), true);
+  assert.equal(repository.getSnapshot().groups[0].cover, recent.cover);
+  assert.equal(repository.historyState('messages'), 'older');
+  await repository.loadOlder('messages');
+  await repository.loadOlder('messages');
+  assert.equal(repository.historyState('messages'), undefined);
+  await repository.loadOlder('posts');
+  assert.equal(repository.getSnapshot().posts[0].id, 'post-28');
+  assert.equal(repository.getSnapshot().messages[0].id, pageMessage(28).id);
+  await repository.invalidate({ kind: 'send', groupId });
+  assert.equal(repository.getSnapshot().messages.length, 33);
+  assert.equal(repository.getSnapshot().messages.at(-1).id, pageMessage(60).id);
+  assert.deepEqual(calls.map(row => row[0]), ['moimin_workspace_feed', 'moimin_group_feed', 'moimin_history', 'moimin_history', 'moimin_history']);
+  assert.deepEqual(store.getSnapshot().posts, []);
+  assert.deepEqual(store.getSnapshot().messages, []);
+  const context = { state: repository.getSnapshot(), userId: applicant, groupId, roomId: message.roomId };
+  const filters = historyFilters({ kind:'ALL', scope:'all' }, Date.parse(date));
+  for(let i=0; i<100; i++) {
+    assert.equal(selectChatSearchMessages(context, '메시지 60', filters).length, 1);
+    assert.equal(filterRecentPosts(context.state.posts, '오늘 29', Date.parse(date)).length, 1);
+  }
+  assert.equal(calls.length, 5);
+});
+
+test('stale chat pages cannot restore data after logout, and unauthorized history clears the projection', async () => {
+  let resolvePage;
+  let denied = false;
+  const repository = createMoiminCloudRepository(memory(applicant), applicant, async (_, endpoint) => {
+    if (endpoint === 'moimin_group_feed') return [cloud(recent)];
+    if (endpoint === 'moimin_workspace_feed') return board;
+    if (denied) throw new MoiminCloudError('42501');
+    return new Promise(resolve => { resolvePage = resolve; });
+  }, true, true);
+  await repository.refresh(groupId);
+  const result = repository.loadOlder('messages');
+  await repository.invalidate({ kind: 'signed-out' });
+  resolvePage({items:[pageMessage(28)],hasMore:false});
+  await result;
+  assert.equal(repository.getSnapshot().messages.length, 0);
+  assert.equal(repository.getSnapshot().posts.length, 0);
+  assert.equal(repository.historyState('messages'), undefined);
+  await repository.refresh(groupId);
+  denied = true;
+  await assert.rejects(repository.loadOlder('posts'), { code:'42501' });
+  assert.equal(repository.getSnapshot().messages.length, 0);
+  assert.equal(repository.getSnapshot().posts.length, 0);
+});
+
+test('local board and chat search use a 90-day KST window and reject excessive custom periods', () => {
+  const now = Date.parse('2026-12-16T23:00:00+09:00');
+  const filters = historyFilters({ kind:'ALL',scope:'all' }, now);
+  assert.equal(filters.from, '2026-09-18');
+  assert.equal(filters.to, '2026-12-16');
+  assert.throws(() => historyFilters({ kind:'ALL', scope:'date', from:'2026-09-17', to:'2026-12-16' }, now), /90일/);
+  const old = { ...pagePost(1), createdAt:'2026-09-17T23:59:59+09:00' };
+  const current = { ...pagePost(2), createdAt:'2026-09-18T00:00:00+09:00' };
+  assert.deepEqual(filterRecentPosts([old,current], '점심', now), [current]);
+  assert.deepEqual(filterRecentPosts([old,current], '', now), [old,current]);
+});

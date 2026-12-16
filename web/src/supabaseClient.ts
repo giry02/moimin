@@ -1,3 +1,4 @@
+import { isLocalBackend } from './localBackend.ts';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 export interface SpotlogSupabasePublicSettings { url: string; anonKey: string }
@@ -22,7 +23,7 @@ export function parseSpotlogSupabasePublicSettings(rawUrl: string, rawKey: strin
   } catch { return null; }
 }
 
-const publicValues = () => ({ url: import.meta.env?.VITE_SUPABASE_URL ?? '', key: import.meta.env?.VITE_SUPABASE_ANON_KEY ?? '' });
+const publicValues = () => isLocalBackend() || import.meta.env?.VITE_MOIMIN_BACKEND === 'review' ? { url: '', key: '' } : ({ url: import.meta.env?.VITE_SUPABASE_URL ?? '', key: import.meta.env?.VITE_SUPABASE_ANON_KEY ?? '' });
 /** A partial/invalid setting is still an explicit request, never review fallback. */
 export function hasSpotlogSupabaseSettings(): boolean {
   const values = publicValues();

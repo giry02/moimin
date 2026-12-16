@@ -1,5 +1,7 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, BarChart3, Bell, BellOff, BookOpen, CalendarDays, Check, ChevronDown, ChevronRight, ClipboardList, Copy, Dices, Flag, Heart, ImagePlus, MapPin, MessageCircle, MoreHorizontal, Pencil, Plus, ReceiptText, Send, Share2, Smile, Sparkles, Star, Trophy, Users, X } from 'lucide-react';
+import { isLocalBackend } from '../localBackend';
+import { requestJson } from '../serviceRequest';
 import type { Journey, Place } from '../data';
 import { BottomSheet } from '../BottomSheet';
 import { AppMenuButton } from '../AppMenu';
@@ -30,6 +32,8 @@ import { captureWorkspaceReturn, navigateFromChat, resolveWorkspaceReturn, type 
 import { selectJoinOnboarding, selectPendingMemberships, type DirectJoinEntry } from './joinOnboarding';
 import type { PublicActivityIntent } from './model';
 import ChatWorkspace from './ChatWorkspace';
+import HistoryButton from './HistoryButton';
+import { filterRecentPosts } from './historySearch';
 import { pageChatDraftMemory } from './chatDrafts';
 import ConversationSummary from './ConversationSummary';
 import { createChatSummaryMemory } from './summaryMemory';
@@ -114,7 +118,7 @@ import ReviewPostComposer, { PostPhotoGallery, SharedBoardPhotos, TogetherPhotoP
 import GroupMembersPanel, { GroupManagersPanel, MemberAvatar } from './GroupMembersPanel';
 import PublicGroupIntroduction from './PublicGroupIntroduction';
 import { addGroupPost, changeGroupRole, selectReviewDraftFacts, withdrawPublicReviewPreview } from './groupContent';
-import { isSafeTogetherImageUrl } from './contentMedia';
+import { isSafeTogetherImageUrl, readTogetherPhoto } from './contentMedia';
 import { memberActivityPhoto, publicExampleActivityPhoto } from './groupPhotoAssets';
 import { canUseRoomProfiles, resolveRoomIdentity } from './roomIdentity';
 import { generateScopedReviewDraft } from './reviewAiDraft';
@@ -232,6 +236,8 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
   const [activityTab, setActivityTab] = useState('schedule');
   const [recordView, setRecordView] = useState<'posts' | 'media'>('posts');
   const [boardCategory, setBoardCategory] = useState('ALL');
+  const [boardSearch, setBoardSearch] = useState('');
+  useEffect(() => setBoardSearch(''), [route, viewer?.id]);
   const [,refreshRecentGroups] = useState(0);
   const groupTabs = useRef<Record<string, string>>({});
   const activityTabs = useRef<Record<string, string>>({});
@@ -849,7 +855,7 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
     pendingMemberComment.current = null;
     pendingDashboardRecord.current = { viewerId: uid, groupId: group.id, type, id };
     setDashboardRecordRequest(value => value + 1);
-    setBoardCategory('ALL'); setRecordView(destination.recordView);
+    setBoardCategory('ALL'); setBoardSearch(''); setRecordView(destination.recordView);
     if (destination.activityId) { activityTabs.current[destination.activityId] = 'record'; setActivityTab('record'); }
     else { groupTabs.current[group.id] = destination.view; setGroupTab(destination.view); }
     if (destination.route !== route) nav(destination.route);
@@ -872,7 +878,7 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
     } else {
       if (target.kind !== 'COMMENT') return;
       pendingMemberComment.current = { viewerId: uid, groupId: group.id, authorId, activityId: scopeId, postId: target.postId, commentId: target.commentId };
-      setBoardCategory('ALL'); setRecordView('posts');
+      setBoardCategory('ALL'); setBoardSearch(''); setRecordView('posts');
       if (destination.activityId) { activityTabs.current[destination.activityId] = 'record'; setActivityTab('record'); }
       else { groupTabs.current[group.id] = 'board'; setGroupTab('board'); }
     }
@@ -950,11 +956,17 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
   const postList = (activityOnly: boolean, authorId?: string, recordKind?: 'JOURNAL' | 'POST', recordScopeId?: string, embeddedHeader = false) => {
     const authored = authorId && group ? selectMemberRecords(state, uid, group.id, authorId, activityOnly ? recordScopeId || activity?.id : undefined) : null;
     const allPosts = authorId ? authored?.posts || [] : state.posts.filter(item => item.groupId === group?.id && (!activityOnly || item.activityId === activity?.id));
-    const posts = recordKind === 'JOURNAL' ? [] : allPosts.filter(item => authorId || boardCategory === 'ALL' || item.category === boardCategory).slice().sort((a,b) => Number(b.category === 'NOTICE') - Number(a.category === 'NOTICE') || b.createdAt.localeCompare(a.createdAt));
-    const journals = recordKind === 'POST' ? [] : authorId ? authored?.journals || [] : boardCategory === 'ALL' || boardCategory === 'JOURNAL' ? state.sharedJournals.filter(item => item.groupId === group?.id && (!activityOnly || item.activityId === activity?.id)) : [];
+    const searchable = Boolean(!authorId && onlineWorkspace && isLocalBackend() && boardCategory !== 'JOURNAL');
+    const search = searchable ? boardSearch.trim() : '';
+    const posts = recordKind === 'JOURNAL' ? [] : filterRecentPosts(allPosts, search).filter(item => authorId || boardCategory === 'ALL' || item.category === boardCategory).slice().sort((a,b) => Number(b.category === 'NOTICE') - Number(a.category === 'NOTICE') || b.createdAt.localeCompare(a.createdAt));
+    const journals = search || recordKind === 'POST' ? [] : authorId ? authored?.journals || [] : boardCategory === 'ALL' || boardCategory === 'JOURNAL' ? state.sharedJournals.filter(item => item.groupId === group?.id && (!activityOnly || item.activityId === activity?.id)) : [];
     const boardFilters = activityOnly ? [['ALL','전체'],['REVIEW','후기'],['JOURNAL','여행기']] : [['ALL','전체'],['NOTICE','공지'],['FREE','이야기'],['QUESTION','질문'],['REVIEW','후기'],['JOURNAL','여행기']];
-    const boardNotices = !authorId && (boardCategory === 'ALL' || boardCategory === 'NOTICE') ? state.notices.filter(item => item.groupId === group?.id && (activityOnly ? item.activityId === activity?.id : !item.activityId)) : [];
-    return <div className="tg-stack">{!authorId && !embeddedHeader && <div className="tg-section"><h2>{activityOnly ? '함께 남긴 기록' : '모임 게시판'}</h2>{member && !group?.archived && <button onClick={() => open('post', { category: activityOnly ? 'REVIEW' : 'FREE' })}><Plus size={16} />글쓰기</button>}</div>}{!authorId && <div className="tg-board-filters" role="group" aria-label="게시판 분류">{boardFilters.map(([id,label]) => <button key={id} type="button" aria-pressed={boardCategory === id} onClick={() => setBoardCategory(id)}>{label}</button>)}</div>}{boardNotices.length > 0 && <div className="tg-board-notices">{boardNotices.slice().reverse().map(item => <details key={item.id}><summary><Bell size={14}/><strong>{item.title}</strong><ChevronDown size={15}/></summary><p>{item.body}</p></details>)}</div>}{journals.map(item => <article className="tg-card tg-shared-journal" key={item.id} id={`tg-journal-${item.id}`} data-dashboard-record-highlight={dashboardRecordHighlight === `tg-journal-${item.id}` ? 'true' : undefined}><small>공유 여행기 · {memberName(state, item.authorId, item.groupId, item.activityId)}</small><h3>{item.journey.title}</h3><p>{item.journey.summary}</p><details><summary>여행기 내용 보기</summary><div className="tg-stack">{item.journey.story && <p>{item.journey.story}</p>}{item.journey.days.map(day => <section className="tg-stack" key={day.dayId || day.day}><h3>DAY {day.day} · {day.title}</h3>{day.story && <p>{day.story}</p>}{day.blocks.filter(block => block.type !== 'PLACE').map(block => <div key={block.id}>{block.heading && <h3>{block.heading}</h3>}{block.body && <p>{block.body}</p>}{block.image && <><img className="tg-journal-image" src={block.image} alt={block.caption || ''} /><PhotoCredit image={block.image} /></>}{block.images?.map(image => <figure key={image.id}><img className="tg-journal-image" src={image.image} alt={image.caption || ''} /><figcaption>{image.caption}</figcaption><PhotoCredit image={image.image} /></figure>)}</div>)}</section>)}</div></details><details><summary>공유된 동선 보기</summary><div className="tg-stack">{item.journey.days.map(day => <div key={day.dayId || day.day}><h3>DAY {day.day}</h3>{day.places.map(place => <PlaceRow key={place.visitId || place.id} place={place} onSave={onSavePlace} />)}</div>)}</div></details><div className="tg-row">{onCopyJourney && <button onClick={() => onCopyJourney(item.journey)}>내 여행으로 만들기</button>}{(item.authorId === uid || manager) && <button className="tg-text-button" onClick={() => mutate(draft => { draft.sharedJournals = draft.sharedJournals.filter(value => value.id !== item.id); }, '모임 공유를 해제했어요.')}>공유 해제</button>}</div></article>)}{!posts.length && !journals.length && !boardNotices.length && <Empty title={boardCategory === 'ALL' ? '첫 이야기를 남겨보세요' : '이 분류의 글이 없어요'}>질문이나 모임 후기, 함께 볼 내용을 나눌 수 있어요.</Empty>}{posts.map(post => <article className="tg-post" key={post.id} id={`tg-post-${post.id}`} data-dashboard-record-highlight={dashboardRecordHighlight === `tg-post-${post.id}` ? 'true' : undefined}><div className="tg-between"><small className="tg-post-author"><MemberAvatar name={memberName(state, post.authorId, post.groupId, post.activityId)} avatar={resolveRoomIdentity(state, post.authorId, post.groupId, post.activityId).avatar}/>{memberName(state, post.authorId, post.groupId, post.activityId)} · {post.category === 'REVIEW' ? '후기' : post.category === 'QUESTION' ? '질문' : post.category === 'NOTICE' ? '공지' : '자유글'}</small>{post.authorId !== uid && <button className="tg-text-button" onClick={() => report('POST', post.id)}><Flag size={14} />신고</button>}</div>{onlineWorkspace?.isSharedPost(post.id) ? <SharedBoardPhotos key={post.id} repository={onlineWorkspace} groupId={post.groupId} postId={post.id} count={onlineWorkspace.photoCount(post.id)}/> : <PostPhotoGallery attachments={post.attachments}/>}{post.publicPreview && (post.authorId === uid || manager) && <button type="button" className="tg-public-review-withdraw" onClick={() => mutate(draft => { withdrawPublicReviewPreview(draft, uid, post.id); }, '모임 소개에서 짧은 후기를 내렸어요. 게시글은 유지돼요.')}>소개에 공개 중 · 공개 해제</button>}<details className="tg-post-detail"><summary><span><h3>{post.title}</h3><span className="tg-post-preview">{post.body}</span>{post.placeRatings?.[0] && <span className="tg-post-place-score"><Star size={14} fill="currentColor" aria-hidden="true"/><span>{post.placeRatings[0].placeName}</span><strong>{post.placeRatings[0].rating}/5</strong>{post.placeRatings.length > 1 && <span>외 {post.placeRatings.length - 1}곳</span>}</span>}<small>좋아요 {post.likes.length} · 댓글 {post.comments.length}</small></span><ChevronDown size={16}/></summary><div className="tg-post-expanded"><p>{post.body}</p>{(post.placeRatings?.length ?? 0) > 1 && <ul className="tg-post-place-scores" aria-label="업체별 작성 별점">{post.placeRatings?.map(item => <li className="tg-post-place-score" key={item.placeId}><Star size={14} fill="currentColor" aria-hidden="true"/><span>{item.placeName}</span><strong>{item.rating}/5</strong></li>)}</ul>}<button className="tg-text-button" aria-pressed={post.likes.includes(uid)} disabled={group?.archived || state.activities.some(item => item.id === post.activityId && item.status === 'CANCELLED')} onClick={() => onlineWorkspace?.isSharedPost(post.id)
+    const boardNotices = !search && !authorId && (boardCategory === 'ALL' || boardCategory === 'NOTICE') ? state.notices.filter(item => item.groupId === group?.id && (activityOnly ? item.activityId === activity?.id : !item.activityId)) : [];
+    return <div className="tg-stack">{!authorId && !embeddedHeader && <div className="tg-section"><h2>{activityOnly ? '함께 남긴 기록' : '모임 게시판'}</h2>{member && !group?.archived && <button onClick={() => open('post', { category: activityOnly ? 'REVIEW' : 'FREE' })}><Plus size={16} />글쓰기</button>}</div>}{!authorId && <div className="tg-board-filters" role="group" aria-label="게시판 분류">{boardFilters.map(([id,label]) => <button key={id} type="button" aria-pressed={boardCategory === id} onClick={() => setBoardCategory(id)}>{label}</button>)}</div>}{searchable && <details className="tg-board-search" onToggle={event => { if (!event.currentTarget.open) setBoardSearch(''); }}>
+        <summary>게시글 검색</summary>
+        <input type="search" aria-label="게시글 제목과 내용 검색" placeholder="제목·내용으로 찾기" value={boardSearch} maxLength={100} onChange={event => setBoardSearch(event.target.value)} />
+        <small>불러온 글 중 최근 90일만 검색해요. 이전 글은 목록 아래에서 불러오세요.</small>
+      </details>}{boardNotices.length > 0 && <div className="tg-board-notices">{boardNotices.slice().reverse().map(item => <details key={item.id}><summary><Bell size={14}/><strong>{item.title}</strong><ChevronDown size={15}/></summary><p>{item.body}</p></details>)}</div>}{journals.map(item => <article className="tg-card tg-shared-journal" key={item.id} id={`tg-journal-${item.id}`} data-dashboard-record-highlight={dashboardRecordHighlight === `tg-journal-${item.id}` ? 'true' : undefined}><small>공유 여행기 · {memberName(state, item.authorId, item.groupId, item.activityId)}</small><h3>{item.journey.title}</h3><p>{item.journey.summary}</p><details><summary>여행기 내용 보기</summary><div className="tg-stack">{item.journey.story && <p>{item.journey.story}</p>}{item.journey.days.map(day => <section className="tg-stack" key={day.dayId || day.day}><h3>DAY {day.day} · {day.title}</h3>{day.story && <p>{day.story}</p>}{day.blocks.filter(block => block.type !== 'PLACE').map(block => <div key={block.id}>{block.heading && <h3>{block.heading}</h3>}{block.body && <p>{block.body}</p>}{block.image && <><img className="tg-journal-image" src={block.image} alt={block.caption || ''} /><PhotoCredit image={block.image} /></>}{block.images?.map(image => <figure key={image.id}><img className="tg-journal-image" src={image.image} alt={image.caption || ''} /><figcaption>{image.caption}</figcaption><PhotoCredit image={image.image} /></figure>)}</div>)}</section>)}</div></details><details><summary>공유된 동선 보기</summary><div className="tg-stack">{item.journey.days.map(day => <div key={day.dayId || day.day}><h3>DAY {day.day}</h3>{day.places.map(place => <PlaceRow key={place.visitId || place.id} place={place} onSave={onSavePlace} />)}</div>)}</div></details><div className="tg-row">{onCopyJourney && <button onClick={() => onCopyJourney(item.journey)}>내 여행으로 만들기</button>}{(item.authorId === uid || manager) && <button className="tg-text-button" onClick={() => mutate(draft => { draft.sharedJournals = draft.sharedJournals.filter(value => value.id !== item.id); }, '모임 공유를 해제했어요.')}>공유 해제</button>}</div></article>)}{!posts.length && !journals.length && !boardNotices.length && <Empty title={search ? '검색 결과가 없어요' : boardCategory === 'ALL' ? '첫 이야기를 남겨보세요' : '이 분류의 글이 없어요'}>{search ? '다른 검색어를 입력하거나 이전 글을 불러오세요.' : '질문이나 모임 후기, 함께 볼 내용을 나눌 수 있어요.'}</Empty>}{posts.map(post => <article className="tg-post" key={post.id} id={`tg-post-${post.id}`} data-dashboard-record-highlight={dashboardRecordHighlight === `tg-post-${post.id}` ? 'true' : undefined}><div className="tg-between"><small className="tg-post-author"><MemberAvatar name={memberName(state, post.authorId, post.groupId, post.activityId)} avatar={resolveRoomIdentity(state, post.authorId, post.groupId, post.activityId).avatar}/>{memberName(state, post.authorId, post.groupId, post.activityId)} · {post.category === 'REVIEW' ? '후기' : post.category === 'QUESTION' ? '질문' : post.category === 'NOTICE' ? '공지' : '자유글'}</small>{post.authorId !== uid && <button className="tg-text-button" onClick={() => report('POST', post.id)}><Flag size={14} />신고</button>}</div>{onlineWorkspace?.isSharedPost(post.id) ? <SharedBoardPhotos key={post.id} repository={onlineWorkspace} groupId={post.groupId} postId={post.id} count={onlineWorkspace.photoCount(post.id)}/> : <PostPhotoGallery attachments={post.attachments}/>}{post.publicPreview && (post.authorId === uid || manager) && <button type="button" className="tg-public-review-withdraw" onClick={() => mutate(draft => { withdrawPublicReviewPreview(draft, uid, post.id); }, '모임 소개에서 짧은 후기를 내렸어요. 게시글은 유지돼요.')}>소개에 공개 중 · 공개 해제</button>}<details className="tg-post-detail"><summary><span><h3>{post.title}</h3><span className="tg-post-preview">{post.body}</span>{post.placeRatings?.[0] && <span className="tg-post-place-score"><Star size={14} fill="currentColor" aria-hidden="true"/><span>{post.placeRatings[0].placeName}</span><strong>{post.placeRatings[0].rating}/5</strong>{post.placeRatings.length > 1 && <span>외 {post.placeRatings.length - 1}곳</span>}</span>}<small>좋아요 {post.likes.length} · 댓글 {post.comments.length}</small></span><ChevronDown size={16}/></summary><div className="tg-post-expanded"><p>{post.body}</p>{(post.placeRatings?.length ?? 0) > 1 && <ul className="tg-post-place-scores" aria-label="업체별 작성 별점">{post.placeRatings?.map(item => <li className="tg-post-place-score" key={item.placeId}><Star size={14} fill="currentColor" aria-hidden="true"/><span>{item.placeName}</span><strong>{item.rating}/5</strong></li>)}</ul>}<button className="tg-text-button" aria-pressed={post.likes.includes(uid)} disabled={group?.archived || state.activities.some(item => item.id === post.activityId && item.status === 'CANCELLED')} onClick={() => onlineWorkspace?.isSharedPost(post.id)
           ? void runWorkspace(post.groupId, 'like', { postId: post.id, selected: !post.likes.includes(uid) })
           : mutate(draft => { const target = draft.posts.find(item => item.id === post.id)!; target.likes = target.likes.includes(uid) ? target.likes.filter(id => id !== uid) : [...target.likes, uid]; })}><Heart size={16} fill={post.likes.includes(uid) ? 'currentColor' : 'none'} />{post.likes.length} · 댓글 {post.comments.length}</button><details><summary>댓글 보기·남기기</summary>
       <TogetherCommentThread key={`${uid}:${post.id}`} comments={post.comments} canWrite={Boolean(member && !group?.archived && !state.activities.some(item => item.id === post.activityId && item.status === 'CANCELLED'))}
@@ -965,7 +977,8 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
           ? runWorkspace(post.groupId, 'comment', { id: togetherId('comment'), postId: post.id, body, parentId }, parentId ? '답글을 등록했어요.' : '댓글을 등록했어요.')
           : mutate(draft => { addTogetherPostComment(draft, uid, post.groupId, post.id, body, parentId, activityOnly ? recordScopeId || activity?.id : undefined); },
             parentId ? '답글을 등록했어요.' : '댓글을 등록했어요.')}/>
-    </details></div></details></article>)}</div>;
+    </details></div></details></article>)}
+      {searchable && onlineWorkspace && <HistoryButton kind="posts" repository={onlineWorkspace}/>}</div>;
   };
 
   const mainScreen = () => {
@@ -1170,7 +1183,7 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
     if (!group || (route.startsWith('activitychat-') && !activity)) return viewer ? missing() : loginWorkspace();
     if (!member) return denied();
     return <>
-      <ChatWorkspace key={`${uid}:${group.id}:${roomId}`} draftMemory={pageChatDraftMemory} searchMemory={searchMemory} summaryResumable={Boolean(summaryReturn && summaryReturn.userId === uid && summaryReturn.groupId === group.id && summaryReturn.roomId === roomId)} places={places} state={state} userId={uid} group={group} activity={activity} roomId={roomId} messages={messages} notices={notices} highlight={highlight} canManage={activity ? editor : manager} error={error}
+      <ChatWorkspace history={(!activity || onlineActivity) && isLocalBackend() ? onlineWorkspace : undefined} key={`${uid}:${group.id}:${roomId}`} draftMemory={pageChatDraftMemory} searchMemory={searchMemory} summaryResumable={Boolean(summaryReturn && summaryReturn.userId === uid && summaryReturn.groupId === group.id && summaryReturn.roomId === roomId)} places={places} state={state} userId={uid} group={group} activity={activity} roomId={roomId} messages={messages} notices={notices} highlight={highlight} canManage={activity ? editor : manager} error={error}
         onBack={returnFromChat}
         onCheckReply={messageId => canReplyToMessage(repository.getSnapshot(), uid, roomId, messageId)}
         onOpenPlaceProposal={messageId => {
@@ -1324,7 +1337,9 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
       if (!details) return <Empty title="이 사진·영상을 볼 수 없어요"/>;
       const { item, canComment } = details;
       return <AlbumMediaDetail key={item.id} item={item} state={state} canComment={canComment}
-        onComment={(body, parentId) => mutate(draft => {
+        onComment={(body, parentId) => onlineWorkspace && isLocalBackend() && item.url === '/api/media/' + item.id
+          ? runWorkspace(group.id, 'album-comment', { postId: item.id, activityId: item.activityId, id: togetherId('media-comment'), body, parentId }, parentId ? '답글을 등록했어요.' : '댓글을 등록했어요.')
+          : mutate(draft => {
           addAlbumMediaComment(draft, uid, group.id, item.id, body, albumActivityId, parentId);
         }, parentId ? '답글을 등록했어요.' : '댓글을 등록했어요.')}
         onReport={item.authorId !== uid ? () => report('MEDIA', item.id) : undefined}/>;
@@ -1537,6 +1552,10 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
         <h3>{confirmArchive ? '이 모임을 보관할까요?' : '이 모임에서 나갈까요?'}</h3>
         {confirmArchive ? <><p>기존 글·사진·일정은 남고, 새 대화와 활동 추가는 중단돼요.</p><p>진행 중인 내 모임 목록에서 제외되며 기존 기록은 계속 볼 수 있어요.</p></> : <><p>이 모임의 대화·게시판·앨범을 더 이상 볼 수 없어요. 다시 참여하려면 가입하거나 초대를 받아야 해요.</p><p>모임에 남긴 기록과 개인 여행 원본은 삭제되지 않아요.</p></>}
         <div className="tg-manage-confirm__actions"><button type="button" onClick={() => open('manage')}>모임 메뉴로</button><button type="button" className={confirmLeave ? 'tg-manage-confirm__leave' : 'tg-manage-confirm__primary'} onClick={() => {
+          if (confirmLeave && onlineGroup && isLocalBackend()) {
+            void runCloud(group.id, 'leave').then(ok => { if (ok) { setModal(null); nav('together'); setToast('모임을 나왔어요.'); } });
+            return;
+          }
           const ok = mutate(draft => {
             const target = draft.groups.find(item => item.id === group.id);
             if (!target || target.spaceType === 'ACTIVITY' || !draft.members.some(item => item.id === uid) || !isMember(draft, uid, target.id) || target.blockedMemberIds?.includes(uid)) throw new Error('현재 참여 중인 모임을 다시 확인해 주세요.');
@@ -1569,7 +1588,7 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
           <button type="button" onClick={() => open('edit-group')}><span>기본 정보·가입 방식</span><ChevronRight size={16}/></button>
           <button type="button" onClick={() => open('join-settings')}><span>가입 질문·환영 안내</span><ChevronRight size={16}/></button>
           <button type="button" onClick={() => open('promotion', { introduction: group.introduction })}><span>공개 모집·홍보<small>{publicState}</small></span><ChevronRight size={16}/></button>
-          {owner && <button type="button" onClick={() => open('managers')}><span>운영진·권한 관리<small>운영진 임명 · 모임장 위임</small></span><ChevronRight size={16}/></button>}
+          {owner && <button type="button" onClick={() => open('managers')}><span>운영진·권한 관리<small>{onlineGroup && isLocalBackend() ? '모임장 위임' : '운영진 임명 · 모임장 위임'}</small></span><ChevronRight size={16}/></button>}
         </div></section></>}
         {(manager || !owner) && <details className="tg-manage-lifecycle"><summary>보관·나가기<ChevronDown size={16}/></summary><div>
           {manager && <button type="button" onClick={() => open('manage', { confirmAction: 'ARCHIVE' })}>모임 보관</button>}
@@ -1586,6 +1605,23 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
         <h3>제안할 때 공유한 정보</h3>
         <p>{chatProposal.body || '공유된 추가 정보가 없어요.'}</p>
       </section>;
+    }
+    if (modal === 'managers' && group && member && onlineGroup && isLocalBackend()) {
+      const candidates = group.memberIds.filter(id => id !== uid);
+      if (group.ownerId !== uid) return denied();
+      return <div className="tg-form">
+        <p>다른 멤버에게 모임장을 넘기면 내 계정은 일반 멤버로 남아요. 새 모임장이 가입 승인과 모임 설정을 관리해요.</p>
+        {candidates.length ? <>
+          <label>새 모임장<select value={form.successor || ''} onChange={event => { set('successor', event.target.value); set('confirmOwner', ''); }}>
+            <option value="">멤버 선택</option>
+            {candidates.map(id => <option key={id} value={id}>{memberName(state, id, group.id)}</option>)}
+          </select></label>
+          <button type="button" className="tg-primary" disabled={!candidates.includes(form.successor)} onClick={async () => {
+            if (form.confirmOwner !== form.successor) { set('confirmOwner', form.successor); return; }
+            if (await runCloud(group.id, 'transfer', { userId: form.successor })) { setModal(null); setToast('모임장을 넘겼어요.'); }
+          }}>{form.successor && form.confirmOwner === form.successor ? '확인하고 위임하기' : '모임장 위임'}</button>
+        </> : <p>다른 멤버가 없어 위임할 필요가 없어요.</p>}
+      </div>;
     }
     if (modal === 'managers' && group && member) return <GroupManagersPanel state={state} viewerId={uid} groupId={group.id} onChangeRole={(memberId, role) => mutate(draft => { changeGroupRole(draft, uid, group.id, memberId, role); }, role === 'OWNER' ? '모임장을 위임했어요.' : role === 'MANAGER' ? '운영진으로 임명했어요.' : '운영진 권한을 해제했어요.')}/>;
     if (modal === 'members' && group && member) return <div className="tg-stack"><GroupMembersPanel state={state} viewerId={uid} groupId={group.id} activityId={activity?.id} onViewRecords={memberId => open('member-records', { memberId, recordActivityId: activity?.id || '' })} onEditProfile={canUseRoomProfiles(group) && activity?.status !== 'CANCELLED' ? () => open('member-profile-edit', { recordActivityId: activity?.id || '' }) : undefined} onOpenManagers={() => open('managers')} onManageMember={memberId => open('remove-member', { memberId })} onOpenApplications={() => open('applications')}/>{manager && Boolean(group.blockedMemberIds?.length) && <><h3>가입 제한 중</h3>{group.blockedMemberIds!.map(id => <div className="tg-member" key={id}><div><strong>{memberName(state, id, group.id)}</strong><small>기존 초대로 다시 가입할 수 없어요.</small></div><button type="button" onClick={() => open('restore-member', { memberId: id })}>제한 해제</button></div>)}</>}</div>;
@@ -1615,7 +1651,8 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
           const ok = await runCloud(group.id, 'publish', {
             revision: cloudGroups.revision(group.id), name: group.name, kind: group.kind,
             ...(group.memberPresentations?.[uid]?.nickname ? { nickname: group.memberPresentations[uid].nickname } : {}),
-            region: form.region.trim(), introduction: form.introduction.trim(), cover: cover?.protocol === 'https:' ? cover.href : '',
+            region: form.region.trim(), introduction: form.introduction.trim(), cover: isLocalBackend() && isSafeTogetherImageUrl(rawCover)
+              ? rawCover : cover?.protocol === 'https:' ? cover.href : '',
             publicActivities,
             discovery: { topics: parentTopics, subtopics: chosenSubtopics, district: form.district?.trim() || '',
               ...(form.neighborhood?.trim() ? { neighborhood: form.neighborhood.trim() } : {}),
@@ -1745,6 +1782,27 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
       return;
     }
     if (mutate(applyEdit, group?.promotionActivityIds?.includes(activity.id) ? '수정했어요. 공개했던 내용은 모임 관리에서 다시 확인해 주세요.' : '모임 내용을 수정했어요.')) setModal(null); })}>{activityCoverEditor()}{field('title', '모임·활동 이름', 'text', true)}<div className="tg-promotion-location">{field('date', '모임 날짜', 'date')}{field('startTime', '시작 시간 · 선택', 'time')}{field('endTime', '종료 시간 · 선택', 'time')}</div>{activityKind(activity) === 'TRIP' && field('endDate', '마지막 날짜 · 선택', 'date')}{field('meetingPoint', '모임 장소')}{field('capacity', '최대 참석 인원 · 선택', 'number')}{area('description', '일정 소개')}{group?.promotionActivityIds?.includes(activity.id) && <small>제목·날짜·시간·소개를 바꾸면 기존 공개 소개에서 이 일정이 내려가요. 모임 관리에서 내용을 확인하고 다시 공개할 수 있어요.</small>}<h3>함께 수정할 사람</h3><small>일정 담당자와 모임 운영진 외에 편집할 사람을 선택해요.</small>{group?.memberIds.filter(id => id !== activity.leadId).map(id => <label className="tg-check" key={id}><input type="checkbox" checked={selectedIds.includes(id)} onChange={() => toggleSelected(id)} />{memberName(state, id, group?.id)}</label>)}<button className="tg-primary" type="submit">변경 저장</button><details className="tg-activity-management-extra"><summary>일정 상태·다시 만들기<ChevronDown size={16}/></summary><div className="tg-stack">{group && selectActivityParticipation(state, uid, group.id, activity.id)?.canRepeat && <button type="button" onClick={() => open('repeat-activity')}>반복 약속 만들기</button>}{activity.status === 'PLANNED' && <button type="button" onClick={() => { void changeSharedAppointmentStatus('COMPLETED', '완료한 일정으로 표시했어요. 채팅과 기록은 유지돼요.'); }}>일정 완료로 표시</button>}{activity.status !== 'PLANNED' && <button type="button" onClick={() => { void changeSharedAppointmentStatus('PLANNED', '진행 중 일정으로 되돌렸어요. 대화와 기록은 유지해요.'); }}>진행 중으로 되돌리기</button>}<button type="button" onClick={() => { let id = ''; if (mutate(draft => { const source = assertCurrentActivityEditor(draft, uid, group!.id, activity.id, Number(form.expectedRevision)); id = togetherId('activity'); draft.activities.push({ ...structuredClone(source), id, title: `${source.title} 다시 함께하기`, date: '', endDate: '', startTime: undefined, endTime: undefined, waitlist: [], repeat: undefined, memberPresentations: undefined, status: 'PLANNED', participants: {}, arrivedIds: [], leadId: uid, editorIds: [], revision: 1, journey: source.journey ? (() => { const copied = setPlanDates(copyJourneyForGroup(source.journey!, viewer!.name), ''); return { ...copied, days: copied.days.map(day => ({ ...day, places: day.places.map(place => ({ ...place, bookingFixed: undefined })) })) }; })() : undefined }); }, '날짜 미정의 새 일정으로 복사했어요.')) { setModal(null); nav(`activity-${id}`); } }}>같은 모임 다시 열기</button>{activity.status !== 'CANCELLED' && <button className="tg-danger" type="button" onClick={() => { if (form.confirmCancel !== 'yes') return set('confirmCancel', 'yes'); void changeSharedAppointmentStatus('CANCELLED', '일정을 취소했어요. 기존 기록은 유지해요.'); }}>{form.confirmCancel === 'yes' ? '일정 취소 확인' : '일정 취소'}</button>}</div></details></form> : <div className="tg-stack"><p>동선과 일정 수정은 담당자가 할 수 있어요. 바꾸고 싶은 내용을 채팅으로 제안해 주세요.</p><button className="tg-primary" onClick={() => { setModal(null); nav(`activitychat-${activity.id}`); }}>이 모임 채팅에서 제안</button></div>;
+    if (modal === 'upload' && group && onlineWorkspace && isLocalBackend() && (!activity || onlineActivity)) {
+      const scopeId = form.recordReturn === 'yes' ? memberRecordScopeId : activity?.id;
+      return <div className="tg-form">
+        {memberRecordDestination('사진')}{field('caption', '사진 설명 · 선택')}
+        <input ref={uploadRef} type="file" hidden accept="image/jpeg,image/png,image/webp" onChange={async event => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (!file) return;
+          const epoch = uploadEpoch.current;
+          setError('');
+          try {
+            const url = await readTogetherPhoto(file);
+            if (epoch !== uploadEpoch.current) return;
+            const ok = await runWorkspace(group.id, 'album-photo', { activityId: scopeId, url, caption: form.caption?.trim() || '' }, '모임 앨범에 사진을 올렸어요.');
+            if (ok && epoch === uploadEpoch.current) { setModal(null); if (activity) changeActivityView('album'); else changeGroupView('album'); }
+          } catch (reason) { if (epoch === uploadEpoch.current) setError(reason instanceof Error ? reason.message : '사진을 전송하지 못했어요.'); }
+        }}/>
+        <button type="button" onClick={() => uploadRef.current?.click()}><ImagePlus size={16}/>앨범에 사진 올리기</button>
+        <small>선택한 사진을 모임 멤버와 공유해요. JPG, PNG, WebP 파일을 5MB까지 올릴 수 있어요.</small>
+      </div>;
+    }
     if (modal === 'upload' && group) return <div className="tg-form">{memberRecordDestination('사진·영상')}{field('caption', '사진·영상 설명 · 선택')}<input ref={uploadRef} type="file" accept="image/*,video/*" hidden onChange={async event => { const file = event.target.files?.[0]; if (!file) return; if (file.size > 5 * 1024 * 1024) return setError('현재 기기 저장은 5MB 이하의 파일을 선택해 주세요.'); if (!/^(image|video)\//.test(file.type)) return setError('사진 또는 영상 파일을 선택해 주세요.'); const epoch = uploadEpoch.current; const reader = new FileReader(); activeReader.current = reader; reader.onload = () => { if (epoch !== uploadEpoch.current || typeof reader.result !== 'string') return; const url = reader.result; if (mutate(draft => { assertMemberRecordWriteAccess(draft, uid, group.id, form.recordReturn === 'yes' ? memberRecordScopeId : activity?.id); draft.media.push({ id: togetherId('media'), groupId: group.id, activityId: form.recordReturn === 'yes' ? memberRecordScopeId : activity?.id, authorId: uid, url, kind: file.type.startsWith('video/') ? 'VIDEO' : 'PHOTO', caption: form.caption || file.name, createdAt: now() }); }, '선택한 파일을 이 기기에 저장했어요.')) { if (form.recordReturn === 'yes') open('member-records', { memberId: uid, recordTab: 'media', recordActivityId: memberRecordScopeId || '' }); else setModal(null); } }; reader.onerror = () => { if (epoch === uploadEpoch.current) setError('파일을 읽지 못했어요.'); }; reader.readAsDataURL(file); }} /><button className="tg-primary" onClick={() => uploadRef.current?.click()}><ImagePlus size={18} />기기에서 선택</button><small>현재는 이 브라우저에 저장돼요. 다른 모임원과 파일을 공유하려면 서버 연결이 필요해요.</small></div>;
     if (modal === 'report') {
       const resolveTarget = (snapshot: TogetherState) => {
@@ -1758,7 +1816,21 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
         return undefined;
       };
       const target = resolveTarget(state);
-      return <form className="tg-form" onSubmit={event => submit(event, () => { if (mutate(draft => { if (!resolveTarget(draft)) throw new Error('지금 신고할 수 있는 내용인지 다시 확인해 주세요.'); draft.reports ??= []; draft.reports.push({ id: togetherId('report'), targetType: form.targetType as 'MESSAGE' | 'POST' | 'COMMENT' | 'MEDIA', targetId: form.targetId, groupId: group?.id || '', reporterId: uid, reason: form.reason, createdAt: now() }); }, '신고 내용을 이 기기에 저장했어요. 운영자 전송은 서버 연결 후 가능해요.')) setModal(null); })}><section className="tg-publish-context"><small>{target ? `${target.label} 신고 · ${memberName(state, target.authorId, group?.id)}` : '신고 대상 확인 필요'}</small><strong>{target ? target.text.slice(0,180) || '선택한 내용' : '지금 이 내용을 확인할 수 없어요.'}</strong><p>{activity?.title || group?.name}</p></section><label>신고 사유<select value={form.reason || ''} required onChange={event => set('reason', event.target.value)}><option value="">사유 선택</option><option>욕설·괴롭힘</option><option>광고·도배</option><option>개인정보 노출</option><option>부적절한 사진·내용</option><option>기타</option></select></label><small>현재는 이 기기에 저장해요. 운영자 접수·처리와는 별개예요.</small><button className="tg-primary" type="submit" disabled={!target}>신고 내용 저장</button></form>;
+      const sendToServer = Boolean(isLocalBackend() && onlineWorkspace && group && (
+        form.targetType === 'MESSAGE' && (!activity || onlineActivity)
+        || form.targetType === 'MEDIA' && state.media.some(item => item.id === form.targetId && item.url === '/api/media/' + item.id)
+        || form.targetType === 'POST' && onlineWorkspace.isSharedPost(form.targetId)
+        || form.targetType === 'COMMENT' && state.posts.some(post => onlineWorkspace.isSharedPost(post.id) && post.comments.some(c => c.id === form.targetId))));
+      return <form className="tg-form" onSubmit={event => submit(event, () => {
+        if (sendToServer) {
+          if (!target || target.authorId === uid) { setError('신고할 수 있는 다른 멤버의 글을 선택해 주세요.'); return; }
+          void requestJson('/api/reports', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'Spotlog', 'X-Moimin-Actor': uid },
+            body: JSON.stringify({ groupId: group?.id, targetType: form.targetType, targetId: form.targetId, reason: form.reason }) })
+            .then(() => { setModal(null); setToast('신고를 접수했어요.'); })
+            .catch(() => setError('신고를 접수하지 못했어요. 로그인과 모임 참여 상태를 확인해 주세요.'));
+          return;
+        }
+        if (mutate(draft => { if (!resolveTarget(draft)) throw new Error('지금 신고할 수 있는 내용인지 다시 확인해 주세요.'); draft.reports ??= []; draft.reports.push({ id: togetherId('report'), targetType: form.targetType as 'MESSAGE' | 'POST' | 'COMMENT' | 'MEDIA', targetId: form.targetId, groupId: group?.id || '', reporterId: uid, reason: form.reason, createdAt: now() }); }, '신고 내용을 이 기기에 저장했어요. 운영자 전송은 서버 연결 후 가능해요.')) setModal(null); })}><section className="tg-publish-context"><small>{target ? `${target.label} 신고 · ${memberName(state, target.authorId, group?.id)}` : '신고 대상 확인 필요'}</small><strong>{target ? target.text.slice(0,180) || '선택한 내용' : '지금 이 내용을 확인할 수 없어요.'}</strong><p>{activity?.title || group?.name}</p></section><label>신고 사유<select value={form.reason || ''} required onChange={event => set('reason', event.target.value)}><option value="">사유 선택</option><option>욕설·괴롭힘</option><option>광고·도배</option><option>개인정보 노출</option><option>부적절한 사진·내용</option><option>기타</option></select></label><small>{sendToServer ? '신고 대상과 사유를 운영자에게 전달해요.' : '이 기기에만 있는 기록은 운영자에게 전송되지 않아요.'}</small><button className="tg-primary" type="submit" disabled={!target || sendToServer && target.authorId === uid}>{sendToServer ? '신고 접수' : '신고 내용 저장'}</button></form>;
     }
     if (modal === 'ai') {
       if (!group || !member) return denied();

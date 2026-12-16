@@ -12,7 +12,7 @@ interface Props {
   item: TogetherMedia;
   state: TogetherState;
   canComment: boolean;
-  onComment: (body: string, parentId?: string) => boolean;
+  onComment: (body: string, parentId?: string) => boolean | Promise<boolean>;
   onReport?: () => void;
 }
 

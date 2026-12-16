@@ -88,6 +88,7 @@ export function AccountProvider({ children, adapter = defaultAdapter }: { childr
     if (status === 'READY' && session.state === 'SIGNED_IN') return true;
     openAccount('login', reason); return false;
   } }}>{children}{sheet && <AccountSheet key={sheet.instance + ':' + sessionIdentity} adapter={adapter} initialView={sheet.view} initialEntry={sheet.entry} reason={sheet.reason} authFeedback={sheet.authFeedback}
+    onDeleted={() => setSheet({ view: 'login', instance: ++sheetInstance.current, authFeedback: '탈퇴가 완료됐어요.' })}
     onSignedIn={user => {
       if (sheetInstance.current !== sheet.instance || completedSheet.current === sheet.instance) return;
       completedSheet.current = sheet.instance;

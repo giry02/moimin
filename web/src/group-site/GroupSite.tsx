@@ -1,3 +1,4 @@
+import { isLocalBackend } from '../localBackend';
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowLeft, ArrowRight, Bookmark, CalendarDays, ChevronRight, CircleUserRound, Compass, House, ListChecks, LogIn, MapPin, MessageCircle, Plus, Sparkles, Users } from 'lucide-react';
 import { AppMenuButton, AppMenuContext } from '../AppMenu';
@@ -20,7 +21,7 @@ import { createConversationInboxView } from '../together/conversationInboxState'
 import type { GroupDiscoveryFilters } from '../together/groupDiscoveryModel';
 import { createPublicActivityIntent } from '../together/publicActivityIntent';
 import { createTogetherRepository } from '../together/repository';
-import { createMoiminCloudRepository, moiminCloudEnabled } from '../together/moiminCloudGroups';
+import { createMoiminCloudRepository, moiminCloudEnabled, type GroupChange } from '../together/moiminCloudGroups';
 import TemporaryRoomForm from '../together/TemporaryRoomForm';
 import { createTemporaryRoom, type TemporaryRoomInput } from '../together/temporaryRooms';
 import { isTogetherWorkspaceSwitch } from '../together/workspaceNavigation';
@@ -98,22 +99,81 @@ export default function GroupSite() {
   const state = useSyncExternalStore(repository.subscribe, repository.getSnapshot, repository.getSnapshot);
   const [route, setRoute] = useState(readRoute);
   useEffect(() => {
-    if (!cloudGroups) return;
+    if (!cloudGroups || account.status !== 'READY') return;
     const groupId = /^group(?:chat|board|album|summary)?-(?!invite-)([a-z0-9_-]+)$/i.exec(route)?.[1];
     const activityId = /^activity(?:chat|summary|settlement)?-([a-z0-9_-]+)$/i.exec(route)?.[1];
+    let stream: EventSource | undefined;
+    let debounce: number | undefined;
+    let initial: number | undefined;
+    let pending: GroupChange | undefined;
+    let ended = false;
     const refresh = () => {
-      if (document.visibilityState === 'visible') void cloudGroups.refresh(groupId, activityId);
+      window.clearTimeout(initial);
+      if (!ended && document.visibilityState === 'visible') void cloudGroups.refresh(groupId, activityId);
     };
-    refresh();
-    const timer = window.setInterval(refresh, groupId || activityId ? 4500 : 9000);
-    document.addEventListener('visibilitychange', refresh);
-    window.addEventListener('focus', refresh);
+    const onMessage = (event: MessageEvent<string>) => {
+      if (ended) return;
+      let change: GroupChange;
+      try { change = JSON.parse(event.data); } catch { return; }
+      if (!change || typeof change.kind !== 'string') return;
+      if (change.kind === 'signed-out') {
+        ended = true;
+        stream?.close();
+        window.clearTimeout(debounce);
+        void cloudGroups.invalidate(change);
+        window.dispatchEvent(new Event('moimin-session-changed'));
+        return;
+      }
+      // Collapse bursts into a single delta. Mixed changes need one fresh window.
+      if (pending) {
+        if (pending.kind !== change.kind || pending.groupId !== change.groupId || pending.activityId !== change.activityId) pending = {};
+        return;
+      }
+      pending = change;
+      debounce = window.setTimeout(() => {
+        const next = pending;
+        pending = undefined;
+        if (!ended && next) void cloudGroups.invalidate(next);
+      }, 180);
+    };
+    const connect = () => {
+      if (ended || document.visibilityState !== 'visible') return;
+      if (!uid || !isLocalBackend() || typeof EventSource === 'undefined') { refresh(); return; }
+      if (stream && stream.readyState !== EventSource.CLOSED) return;
+      const params = new URLSearchParams({ actorId: uid });
+      if (groupId) params.set('groupId', groupId);
+      if (activityId) params.set('activityId', activityId);
+      stream = new EventSource('/api/events?' + params);
+      stream.onmessage = onMessage;
+      // A reconnect can miss a delete or a permission change. Fetch a fresh page.
+      stream.onopen = refresh;
+      stream.onerror = () => {
+        if (stream?.readyState === EventSource.CLOSED) refresh();
+      };
+      initial = window.setTimeout(refresh, 1200);
+    };
+    const visibility = () => {
+      if (document.visibilityState === 'visible') connect();
+      else {
+        stream?.close();
+        stream = undefined;
+        window.clearTimeout(initial);
+        window.clearTimeout(debounce);
+        pending = undefined;
+      }
+    };
+    connect();
+    document.addEventListener('visibilitychange', visibility);
+    window.addEventListener('focus', connect);
     return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', refresh);
-      window.removeEventListener('focus', refresh);
+      ended = true;
+      stream?.close();
+      window.clearTimeout(initial);
+      window.clearTimeout(debounce);
+      document.removeEventListener('visibilitychange', visibility);
+      window.removeEventListener('focus', connect);
     };
-  }, [cloudGroups, route]);
+  }, [cloudGroups, route, uid, account.status]);
   const [homeAppointmentView, setHomeAppointmentView] = useState(initialHomeAppointmentView);
   const content = useRef<HTMLElement>(null);
   const [filters, setFilters] = useState<GroupDiscoveryFilters>({ useMyRegion: true });

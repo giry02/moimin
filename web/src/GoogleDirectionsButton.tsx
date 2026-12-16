@@ -1,3 +1,5 @@
+import { isLocalBackend } from './localBackend';
+import { ServiceError } from './serviceRequest';
 import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { ArrowUpRight, Car, LocateFixed, Navigation, TrainFront, Footprints } from 'lucide-react';
 import { ROUTE_DIRECTIONS_CONSENT_VERSION } from '../../shared/hybridBridge.ts';
@@ -17,10 +19,10 @@ import './google-directions.css';
 const KakaoDirectionsMap = lazy(() => import('./KakaoDirectionsMap'));
 const kakaoMapKey = import.meta.env.VITE_KAKAO_MAP_JAVASCRIPT_KEY?.trim();
 const kakaoEndpoint = typeof window !== 'undefined'
-  ? placeDirectionsEndpoint(import.meta.env.VITE_PLACE_DIRECTIONS_ENDPOINT?.trim(), window.location.origin)
+  ? placeDirectionsEndpoint(isLocalBackend() ? '/api/routes/directions' : import.meta.env.VITE_PLACE_DIRECTIONS_ENDPOINT?.trim(), window.location.origin)
   : null;
 const drivingEndpoint = typeof window !== 'undefined'
-  ? kakaoDayRouteEndpoint(import.meta.env.VITE_KAKAO_ROUTE_ENDPOINT?.trim() || '', window.location.origin)
+  ? kakaoDayRouteEndpoint(isLocalBackend() ? '/api/routes/day' : import.meta.env.VITE_KAKAO_ROUTE_ENDPOINT?.trim() || '', window.location.origin)
   : null;
 
 const modes = [
@@ -41,7 +43,7 @@ type Props = {
 type RouteState = {
   origin?: RouteCoordinates;
   route?: KakaoRoute;
-  phase: 'idle' | 'locating' | 'loading' | 'ready' | 'location-error' | 'route-error' | 'no-route';
+  phase: 'idle' | 'locating' | 'loading' | 'ready' | 'location-error' | 'route-error' | 'login-required' | 'no-route';
 };
 
 function getCurrentPosition(signal: AbortSignal): Promise<{ latitude: number; longitude: number }> {
@@ -109,8 +111,9 @@ function DirectionsOptions({ place, en, beforeLaunch }: Pick<Props, 'place' | 'e
       origin = directionsCoordinates({ name: '', lat: position.latitude, lng: position.longitude }) ?? undefined;
       if (!origin) throw new Error('Invalid device location');
       await queryRoute(origin, controller);
-    } catch {
-      if (!signal.aborted) setState(origin ? { phase: 'route-error', origin } : { phase: 'location-error' });
+    } catch (error) {
+      if (!signal.aborted && error instanceof ServiceError && error.status === 401) setState({ phase: 'login-required' });
+      else if (!signal.aborted) setState(origin ? { phase: 'route-error', origin } : { phase: 'location-error' });
     } finally {
       if (activeRequest.current === controller) activeRequest.current = null;
     }
@@ -158,6 +161,7 @@ function DirectionsOptions({ place, en, beforeLaunch }: Pick<Props, 'place' | 'e
         onClick={locate} disabled={busy}>{locationLabel}</button>
     </div>}
     {busy && <p className="sr-only" role="status">{locationLabel}</p>}
+    {state.phase === 'login-required' && <p role="status">{en ? 'Sign in to get directions in the app.' : '앱에서 길찾기를 이용하려면 먼저 로그인해 주세요.'}</p>}
     {state.phase === 'location-error' && <p className="google-directions-note" role="status">{en
       ? 'We couldn’t get your location. Check device location and app permissions, then try again.'
       : '현재 위치를 확인하지 못했어요. 기기의 위치 설정과 권한을 확인하고 다시 눌러 주세요.'}</p>}

@@ -16,8 +16,8 @@ import java.io.*;
 import java.util.concurrent.*;
 
 abstract class NativeUi extends Activity {
-    static final int WHITE=0xffffffff,INK=0xff191b20, GRAY=0xff636971, LIGHT=0xfff5f6f7,
-        LINE=0xffe9eaec, CORAL=0xffea593e, RED=0xffb63b25, BLUSH=0xffffeee9, MID=0xff858991,
+    static final int WHITE=0xffffffff,INK=0xff171716, GRAY=0xff6f6f69, LIGHT=0xfff1f1ee,
+        PAPER=0xfff8f8f6, LINE=0xffe9e9e5, CORAL=0xffff5a3d, RED=0xffb63b25, BLUSH=0xffffeee9, MID=0xff858991,
         TEAL=0xff13715e, MATCH=-1, WRAP=-2;
     LinearLayout header;
     abstract void go(String target);
@@ -57,8 +57,8 @@ abstract class NativeUi extends Activity {
     }
     TextView limit(TextView v,int lines){v.setMaxLines(lines);v.setEllipsize(TextUtils.TruncateAt.END);return v;}
     TextView btn(String s,boolean dark,Runnable r){
-        TextView v=txt(s,15,dark?WHITE:INK,true);v.setGravity(Gravity.CENTER);v.setMinHeight(dp(49));
-        v.setBackground(dark?bg(INK,14):border(WHITE,14));pad(v,13,11);tappable(v,r);return v;
+        TextView v=txt(s,15,dark?WHITE:INK,true);v.setGravity(Gravity.CENTER);v.setMinHeight(dp(44));
+        v.setBackground(dark?bg(INK,10):border(WHITE,10));pad(v,12,9);tappable(v,r);return v;
     }
     TextView chip(String s,boolean on,Runnable r){
         TextView v=txt(s,13,on?WHITE:GRAY,true);v.setGravity(Gravity.CENTER);
@@ -106,32 +106,32 @@ abstract class NativeUi extends Activity {
     }
     LinearLayout scroll(LinearLayout parent){
         ScrollView sv=new ScrollView(this);sv.setVerticalScrollBarEnabled(false);sv.setFillViewport(true);
-        LinearLayout v=col();v.setPadding(dp(18),0,dp(18),dp(28));sv.addView(v,MATCH,WRAP);parent.addView(sv,rest());return v;
+        LinearLayout v=col();v.setPadding(dp(16),0,dp(16),dp(28));sv.addView(v,MATCH,WRAP);parent.addView(sv,rest());return v;
     }
     LinearLayout screen(String title,boolean leading){
         dismissKeys();
-        LinearLayout root=col();root.setBackgroundColor(WHITE);root.setFocusableInTouchMode(true);
-        header=row();header.setPadding(dp(leading?4:18),dp(4),dp(10),dp(4));header.setMinimumHeight(dp(56));
+        LinearLayout root=col();root.setBackgroundColor(PAPER);root.setFocusableInTouchMode(true);
+        header=row();header.setPadding(dp(leading?4:16),dp(4),dp(10),dp(4));header.setMinimumHeight(dp(56));
         if(leading)header.addView(action("arrowleft","뒤로",this::back));
         if(!TextUtils.isEmpty(title)){
-            header.addView(limit(txt(title,leading?19:23,INK,true),2),fill());root.addView(header,MATCH,WRAP);
+            header.addView(limit(txt(title,leading?20:22,INK,true),2),fill());root.addView(header,MATCH,WRAP); line(root);
         }
         LinearLayout body=col();root.addView(body,rest());
         if(showNav()){
-            line(root);LinearLayout nav=row();pad(nav,2,2);
+            line(root);LinearLayout nav=row();nav.setBackgroundColor(WHITE);pad(nav,4,2);
             String[] targets={"home","find","mine","chats","profile"};
             String[] labels={"홈","모임 찾기","내 모임","대화함","마이"};
             String[] icons={"house","compass","users","messagecircle","circleuserround"};
             for(int i=0;i<targets.length;i++){
                 String target=targets[i];boolean active=target.equals(activeTab());int tint=active?INK:GRAY;
-                LinearLayout item=col();item.setGravity(Gravity.CENTER);item.setMinimumHeight(dp(59));pad(item,0,6);
-                item.addView(icon(icons[i],22,active?CORAL:tint));gap(item,4);
-                TextView t=txt(labels[i],11,tint,active);t.setGravity(Gravity.CENTER);item.addView(t);
+                LinearLayout item=col();item.setGravity(Gravity.CENTER);item.setMinimumHeight(dp(66));pad(item,0,6);
+                item.addView(icon(icons[i],22,tint));gap(item,4);
+                TextView t=txt(labels[i],12,tint,active);t.setGravity(Gravity.CENTER);item.addView(t);
                 item.setSelected(active);tappable(item,()->go(target));nav.addView(item,fill());
             }
             root.addView(nav,MATCH,WRAP);
         }
-        setContentView(root);root.requestFocus();return body;
+        setContentView(root);SafeInsets.apply(getWindow(),root);root.requestFocus();return body;
     }
     private InputStream imageStream(String path) throws Exception{
         if(path.startsWith("content://"))return getContentResolver().openInputStream(Uri.parse(path));

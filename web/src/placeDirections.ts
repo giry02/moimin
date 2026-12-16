@@ -1,3 +1,4 @@
+import { routeAuth } from './routeAuth.ts';
 import type { Place } from './data';
 import { fetchKakaoDrivingRoute } from './routeData.ts';
 import { ServiceError } from './serviceRequest.ts';
@@ -101,9 +102,9 @@ export function googleTransitEmbedUrl(key: string, origin: RouteCoordinates, pla
 export function placeDirectionsEndpoint(value: string | undefined, siteOrigin: string): URL | null {
   if (!value) return null;
   try {
-    if (value !== '/api/place-directions' && !value.startsWith('https://')) return null;
+    if (value !== '/api/routes/directions' && value !== '/api/place-directions' && !value.startsWith('https://')) return null;
     const url = new URL(value, siteOrigin);
-    const pathAllowed = url.pathname === '/api/place-directions'
+    const pathAllowed = url.pathname === '/api/place-directions' || (url.origin === siteOrigin && url.pathname === '/api/routes/directions')
       || url.origin === 'https://qefqqfonuljtxocjewkf.supabase.co' && url.pathname === '/functions/v1/moimin-place-directions';
     if (url.username || url.password || url.search || url.hash || !pathAllowed ||
       (url.protocol !== 'https:' && (url.origin !== siteOrigin || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))) return null;
@@ -160,17 +161,18 @@ export function fetchKakaoCarDirections(endpoint: URL, origin: RouteCoordinates,
 export function fetchKakaoDirections(endpoint: URL, mode: KakaoRouteMode, origin: RouteCoordinates, destination: RouteCoordinates,
   signal: AbortSignal): Promise<KakaoRoute | null> {
   return directionsRequest(signal, async requestSignal => {
+    const auth = await routeAuth(endpoint);
+    requestSignal.throwIfAborted();
     const response = await fetch(endpoint, {
       method: 'POST',
       body: JSON.stringify({ mode, origin, destination }),
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'omit',
+      ...auth,
       redirect: 'error',
       cache: 'no-store',
       signal: requestSignal,
     });
     if (response.status === 404) return null;
-    if (!response.ok) throw new Error('Kakao directions request failed');
+    if (!response.ok) throw new ServiceError(response.status, 'Kakao directions request failed');
     const value: unknown = await response.json();
     if (!isKakaoRoute(value)) throw new Error('Invalid Kakao directions');
     const matchesMode = mode === 'transit' ? value.mode === 'transit' && value.steps?.some(step => step.mode === 'BUS' || step.mode === 'SUBWAY')

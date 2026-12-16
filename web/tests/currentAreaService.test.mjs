@@ -23,6 +23,30 @@ test('current area rejects IP responses and unverified lookup sources', () => {
   }
 });
 
+test('current area activates GPS on the first consented lookup without using a cached position', async () => {
+  let positionRequests = 0;
+  let reverseGeocodingRequests = 0;
+  const area = await acquireCurrentArea({
+    consent: { accepted: true, purpose: 'GROUP_NEARBY', version: CURRENT_AREA_CONSENT_VERSION },
+    secureContext: true,
+    geolocation: {
+      getCurrentPosition(success, failure, options) {
+        positionRequests += 1;
+        assert.equal(options.maximumAge, 0);
+        if (!options.enableHighAccuracy) return failure({ code: 3 });
+        success({ coords: { latitude: 35.159, longitude: 129.16, accuracy: 30 } });
+      },
+    },
+    fetch: async () => {
+      reverseGeocodingRequests += 1;
+      return Response.json({ ...response, lookupSource: 'coordinates' });
+    },
+  });
+  assert.equal(positionRequests, 1);
+  assert.equal(reverseGeocodingRequests, 1);
+  assert.equal(area.neighborhood, '우동');
+});
+
 test('current area sends only the consented device position and never retries an IP lookup', async () => {
   const requests = [];
   const options = {

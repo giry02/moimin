@@ -24,7 +24,7 @@ function providerRoute(route) {
   })) }] };
 }
 
-test('ordinary guest DAY route uses a single ordered Kakao GET with road points and ID-bound legs', async () => {
+test('internal DAY route adapter uses one ordered Kakao GET with road points and ID-bound legs', async () => {
   let calls = 0;
   const handle = createDayRouteHandler({ apiKey: secret, fetcher: async (url, init) => {
     calls++;

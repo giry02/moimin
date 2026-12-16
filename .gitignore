@@ -15,3 +15,7 @@ test-results/
 .vite/
 .DS_Store
 Thumbs.db
+__pycache__/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

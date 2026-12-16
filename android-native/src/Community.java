@@ -8,11 +8,16 @@ import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.text.Editable;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
+import android.view.ViewConfiguration;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -86,7 +91,7 @@ final class Community {
         return item;
     }
     private boolean member(JSONObject group) {
-        return group != null && !TextUtils.isEmpty(a.uid) && a.find("members", a.uid) != null
+        return a.signedIn() && group != null && !TextUtils.isEmpty(a.uid) && a.find("members", a.uid) != null
                 && has(array(group, "memberIds"), a.uid) && !has(array(group, "blockedMemberIds"), a.uid)
                 && !"TRASH".equals(object(group, "temporaryRoom").optString("disposition"));
     }
@@ -157,8 +162,14 @@ final class Community {
     }
     private void watch(EditText v, Consumer<String> listener) {
         v.addTextChangedListener(new TextWatcher() {
+            final Handler ui = new Handler(Looper.getMainLooper());
+            final Runnable changed = () -> { if (v.isAttachedToWindow()) listener.accept(v.getText().toString().trim()); };
             public void beforeTextChanged(CharSequence s,int start,int count,int after) {}
-            public void onTextChanged(CharSequence s,int start,int before,int count) { listener.accept(s.toString()); }
+            public void onTextChanged(CharSequence s,int start,int before,int count) {
+                ui.removeCallbacks(changed);
+                if (s.length() == 0) listener.accept("");
+                else ui.postDelayed(changed, 280);
+            }
             public void afterTextChanged(Editable s) {}
         });
     }
@@ -208,35 +219,53 @@ final class Community {
         int unread;
         JSONObject last;
         final StringBuilder history = new StringBuilder();
+        int indexed;
     }
+    private static final long SEARCH_PERIOD_MS = 30L * 24 * 60 * 60 * 1000;
+    private static final int SEARCH_LIMIT = 500;
     private Room room(JSONObject group, JSONObject activity) {
         boolean meeting = activity != null;
         String id = (meeting ? activity : group).optString("id");
-        String roomId = (meeting ? "activity:" : "group:") + id;
         Room item = new Room();
         item.route = (meeting ? "talk:" : "chat:") + id;
         item.title = meeting ? activity.optString("title") : group.optString("name");
         item.cover = meeting && !activity.optString("cover").isEmpty() ? activity.optString("cover") : group.optString("cover");
         item.context = meeting ? "약속  ·  " + group.optString("name") : "모임";
-        long cursor = time(object(a.state, "readCursors").optString(roomId));
-        for (JSONObject message : rows("messages")) {
-            if (message.optBoolean("deleted") || !roomId.equals(message.optString("roomId"))) continue;
-            if (item.last == null || time(message) >= time(item.last)) item.last = message;
-            item.history.append(preview(message)).append('\n');
-            if (!message.optString("authorId").equals(a.uid) && time(message) > cursor) item.unread++;
-        }
         return item;
+    }
+    // Build the inbox index once, not once for every room and every keystroke.
+    private void indexRooms(ArrayList<Room> rooms) {
+        HashMap<String,Room> byId = new HashMap<>();
+        for (Room room: rooms) byId.put(room.route.replaceFirst("^talk:", "activity:").replaceFirst("^chat:", "group:"),room);
+        JSONArray messages = array(a.state,"messages");
+        JSONObject cursors = object(a.state, "readCursors");
+        long cutoff = System.currentTimeMillis() - SEARCH_PERIOD_MS;
+        for (int i = messages.length()-1; i >= 0; i--) {
+            JSONObject message = messages.optJSONObject(i);
+            if (message == null || message.optBoolean("deleted")) continue;
+            String roomId = message.optString("roomId");
+            Room item = byId.get(roomId);
+            if (item == null) continue;
+            long created = time(message);
+            if (item.last == null || created > time(item.last)) item.last = message;
+            if (created >= cutoff && item.indexed < SEARCH_LIMIT) {
+                item.history.append(preview(message)).append('\n'); item.indexed++;
+            }
+            if (!message.optString("authorId").equals(a.uid) && created > time(cursors.optString(roomId))) item.unread++;
+        }
+
     }
     void inbox() {
         LinearLayout body = a.screen("대화함", false);
         LinearLayout bar = box(false); pad(bar, 16, 10);
-        EditText search = field("모임, 약속, 메시지 검색", 100, false);
+        EditText search = field("모임·약속, 최근 30일 대화 검색", 100, false);
         a.withIcon(search,"search",MUTED,18); bar.addView(search); body.addView(bar);
         ArrayList<Room> all = new ArrayList<>();
         for (JSONObject group : rows("groups")) if (member(group)) {
             if (!"ACTIVITY".equals(group.optString("spaceType"))) all.add(room(group, null));
             for (JSONObject item : rows("activities")) if (item.optString("groupId").equals(group.optString("id"))) all.add(room(group, item));
         }
+        indexRooms(all);
         all.sort((l,r) -> Long.compare(r.last == null ? 0 : time(r.last), l.last == null ? 0 : time(l.last)));
         if (all.isEmpty()) {
             body.addView(note("모임에 가입하거나 약속을 만들면\n대화방이 여기에 보여요."));
@@ -286,23 +315,20 @@ final class Community {
         String roomId = direct ? "group:" + groupId : "activity:" + activityId;
         String title = direct ? group.optString("name") : activity.optString("title");
         LinearLayout body = a.screen(title, true);
-        LinearLayout actions = box(true); pad(actions, 14, 4); body.addView(actions);
-        TextView open = button(direct ? "모임 홈  ›" : "약속 보기  ›", false,
-                () -> a.go(direct ? "group:" + groupId : "activity:" + activityId));
-        open.setBackground(null); open.setTextColor(RUST); open.setGravity(Gravity.START | Gravity.CENTER_VERTICAL); pad(open, 3, 0);
-        actions.addView(open, weight(true));
-        EditText query = field("메시지 또는 이름 검색", 100, false);
+        if (direct) a.addGroupTabs(body, groupId, "chat");
+        if (!direct) a.header.addView(a.action("calendardays", "약속 보기", () -> a.go("activity:" + activityId)));
+        EditText query = field("최근 30일 · 최대 500건에서 검색", 100, false);
         LinearLayout search = box(false); pad(search, 14, 6); search.addView(query); search.setVisibility(View.GONE);
-        TextView searchButton = button("대화 검색", false, () -> {});
+        ImageView summary = a.action("sparkles","대화 정리", () -> {});
+        ImageView searchButton = a.action("search", "대화 검색", () -> {});
+        a.header.addView(summary); a.header.addView(searchButton);
         searchButton.setOnClickListener(v -> {
             boolean show = search.getVisibility() != View.VISIBLE;
             search.setVisibility(show ? View.VISIBLE : View.GONE);
-            searchButton.setText(show ? "검색 닫기" : "대화 검색");
+            searchButton.setContentDescription(show ? "검색 닫기" : "대화 검색");
             if (show) focus(query); else { query.setText(""); hideKeyboard(query); }
         });
-        TextView summary = button("대화 정리",false,() -> {});
-        actions.addView(summary, WRAP, WRAP); gap(actions, 6);
-        actions.addView(searchButton, WRAP, WRAP); body.addView(search);
+        body.addView(search);
         JSONObject notice = null;
         for (JSONObject n : rows("notices")) if (groupId.equals(n.optString("groupId"))
                 && (direct ? n.optString("activityId").isEmpty() : activityId.equals(n.optString("activityId")))
@@ -339,7 +365,14 @@ final class Community {
         };
         Consumer<String> render = term -> {
             ArrayList<JSONObject> filtered = new ArrayList<>();
-            for (JSONObject m : messages) if (matches(preview(m) + "\n" + author(group,activity,m), term)) filtered.add(m);
+            if (term.isEmpty()) filtered.addAll(messages);
+            else {
+                long cutoff = System.currentTimeMillis() - SEARCH_PERIOD_MS;
+                for (int i=Math.max(0, messages.size()-SEARCH_LIMIT); i<messages.size(); i++) {
+                    JSONObject m = messages.get(i);
+                    if (time(m)>=cutoff && matches(preview(m) + "\n" + author(group,activity,m),term)) filtered.add(m);
+                }
+            }
             history.setAdapter(adapter(Math.max(1,filtered.size()), i -> {
                 if (filtered.isEmpty()) return note(term.isEmpty() ? "첫 대화를 시작해 보세요." : "검색한 메시지가 없어요.");
                 return bubble(group, activity, filtered.get(i), originals, editable ? reply : null);
@@ -348,11 +381,11 @@ final class Community {
         };
         watch(query, render); render.accept("");
         if (requestedRoom.equals(direct ? "chat:" + groupId : "talk:" + activityId)) {
-            search.setVisibility(View.VISIBLE); searchButton.setText("검색 닫기"); query.setText(requestedTerm);
+            search.setVisibility(View.VISIBLE); searchButton.setContentDescription("검색 닫기"); query.setText(requestedTerm);
         }
         requestedRoom = requestedTerm = "";
         summary.setOnClickListener(v -> showDigest(group,activity,messages,hit -> {
-            search.setVisibility(View.VISIBLE); searchButton.setText("검색 닫기");
+            search.setVisibility(View.VISIBLE); searchButton.setContentDescription("검색 닫기");
             query.setText(hit); hideKeyboard(query);
         }));
         if (!editable) { body.addView(note("이 대화방은 읽기 전용이에요.")); return; }
@@ -368,7 +401,7 @@ final class Community {
             if (time(msg) > time(cursors.optString(roomId))) put(cursors,roomId,msg.optString("createdAt"));
             messages.add(msg); originals.put(msg.optString("id"), msg); a.save();
             replying.performClick(); input.setText("");
-            if (search.getVisibility() == View.VISIBLE) { query.setText(""); search.setVisibility(View.GONE); searchButton.setText("대화 검색"); }
+            if (search.getVisibility() == View.VISIBLE) { query.setText(""); search.setVisibility(View.GONE); searchButton.setContentDescription("대화 검색"); }
             render.accept("");
         };
         TextView sendButton = button("전송", true, send);
@@ -415,6 +448,7 @@ final class Community {
         if (reply != null) {
             bubble.setOnLongClickListener(v -> { reply.accept(message); return true; });
             if (place == null) bubble.setOnClickListener(v -> reply.accept(message));
+            offerSwipeReply(bubble, () -> reply.accept(message));
         }
         column.addView(bubble, WRAP, WRAP);
         JSONObject reactions = object(message,"reactions");
@@ -424,6 +458,56 @@ final class Community {
         }
         gap(column, 3); column.addView(text(info + date(message),11,MUTED,false), WRAP, WRAP);
         return row;
+    }
+
+    void offerSwipeReply(View bubble, Runnable reply) {
+        int slop = ViewConfiguration.get(a).getScaledTouchSlop();
+        int threshold = dp(58);
+        bubble.setOnTouchListener(new View.OnTouchListener() {
+            private float startX;
+            private float startY;
+            private boolean dragging;
+            private boolean rejected;
+            private boolean ready;
+
+            @Override public boolean onTouch(View view, MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        view.animate().cancel(); view.setTranslationX(0);
+                        startX = event.getRawX(); startY = event.getRawY();
+                        dragging = false; rejected = false; ready = false;
+                        return false;
+                    case MotionEvent.ACTION_MOVE:
+                        if (rejected) return false;
+                        float dx = event.getRawX() - startX, dy = event.getRawY() - startY;
+                        if (!dragging) {
+                            if (Math.max(Math.abs(dx), Math.abs(dy)) < slop) return false;
+                            if (dx <= 0 || dx < Math.abs(dy) * 1.3f) { rejected = true; return false; }
+                            dragging = true;
+                            view.getParent().requestDisallowInterceptTouchEvent(true);
+                            view.cancelLongPress(); view.setPressed(false);
+                        }
+                        boolean next = dx >= threshold;
+                        if (next && !ready) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                        ready = next;
+                        float shift = Math.max(0, dx);
+                        if (shift > threshold) shift = Math.min(dp(77), threshold + (shift - threshold) * .24f);
+                        view.setTranslationX(shift);
+                        return true;
+                    case MotionEvent.ACTION_POINTER_DOWN:
+                    case MotionEvent.ACTION_CANCEL:
+                    case MotionEvent.ACTION_UP:
+                        if (!dragging) return false;
+                        boolean send = event.getActionMasked() == MotionEvent.ACTION_UP && ready;
+                        dragging = false; rejected = true; ready = false;
+                        view.getParent().requestDisallowInterceptTouchEvent(false);
+                        view.animate().translationX(0).setDuration(150).start();
+                        if (send) reply.run();
+                        return true;
+                    default: return dragging;
+                }
+            }
+        });
     }
 
     private static boolean scoped(JSONObject item, JSONObject group, JSONObject activity) {
@@ -460,8 +544,10 @@ final class Community {
         java.util.HashSet<String> shown = new java.util.HashSet<>();
         for (int k=0;k<labels.length;k++) {
             java.util.regex.Pattern pattern = java.util.regex.Pattern.compile(patterns[k]);
-            for (int i=messages.size()-1;i>=0;i--) {
+            long cutoff = System.currentTimeMillis() - SEARCH_PERIOD_MS;
+            for (int i=messages.size()-1;i>=Math.max(0,messages.size()-SEARCH_LIMIT);i--) {
                 JSONObject m = messages.get(i);
+                if (time(m)<cutoff) break;
                 String excerpt = preview(m);
                 if (!pattern.matcher(excerpt).find() || !shown.add(excerpt)) continue;
                 gap(content,10); LinearLayout block = box(false); pad(block,13,12); block.setBackground(rounded(LIGHT,12));
@@ -500,9 +586,10 @@ final class Community {
     void board(String groupId, boolean album) {
         JSONObject group = a.find("groups", groupId);
         if (!member(group) || "ACTIVITY".equals(group.optString("spaceType"))) { denied(); return; }
-        LinearLayout body = a.screen(album ? "앨범" : "게시판",true);
+        LinearLayout body = a.screen(group.optString("name"),true);
+        a.addGroupTabs(body, groupId, album ? "album" : "board");
         LinearLayout bar = box(true); pad(bar, 16, 11);
-        bar.addView(lines(group.optString("name"), 16, INK, true, 1),weight(true)); gap(bar, 8);
+        bar.addView(lines(album ? "모임 앨범" : "모임 게시판", 16, INK, true, 1),weight(true)); gap(bar, 8);
         if (writable(group, null)) bar.addView(button(album ? "＋ 사진 추가" : "＋ 글쓰기", true, () -> compose(group,album)), WRAP, WRAP);
         body.addView(bar);
         List<JSONObject> posts = rows("posts");
@@ -574,7 +661,7 @@ final class Community {
         LinearLayout bar = box(true); pad(bar,17,8); page.addView(bar);
         bar.addView(lines(title,19,INK,true,1), weight(true)); gap(bar,9);
         bar.addView(button("닫기", false, dialog::dismiss),WRAP,WRAP);
-        page.addView(content,weight(false)); dialog.setContentView(page);
+        page.addView(content,weight(false)); dialog.setContentView(page); SafeInsets.apply(dialog.getWindow(),page);
         dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         dialog.getWindow().setStatusBarColor(Color.WHITE);
         dialog.getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);

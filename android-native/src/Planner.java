@@ -56,7 +56,7 @@ final class Planner {
         if (ids != null) for (int i=0; i<ids.length(); i++) if (value.equals(ids.optString(i))) return true;
         return false;
     }
-    private boolean signedIn() { return a.uid != null && !a.uid.isEmpty() && a.find("members", a.uid) != null; }
+    private boolean signedIn() { return a.signedIn() && a.uid != null && !a.uid.isEmpty() && a.find("members", a.uid) != null; }
     private boolean member(JSONObject group) {
         if (group == null || !signedIn() || group.optBoolean("archived") || includes(group, "blockedMemberIds", a.uid)
                 || !includes(group, "memberIds", a.uid)) return false;

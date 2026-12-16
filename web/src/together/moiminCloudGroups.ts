@@ -1,17 +1,31 @@
+import { isLocalBackend } from '../localBackend.ts';
 import { reportDataMode } from '../reportSample.ts';
 import { getSpotlogSupabase, isSpotlogSupabaseConfigured, parseSpotlogSupabasePublicSettings } from '../supabaseClient.ts';
 import { isChatStickerId } from './chatExpressionContract.ts';
 import { ALLOWED_MESSAGE_REACTIONS } from './chatActions.ts';
 import { isChatMemberMentions } from './chatMentions.ts';
 import { isSafeTogetherImageUrl, isTogetherPhotoAttachments } from './contentMedia.ts';
-import { roomIdForGroup, roomIdForActivity, type GroupDiscoveryProfile, type GroupPublicActivitySnapshot, type TogetherActivity, type TogetherApplication, type TogetherGroup, type TogetherMember, type TogetherMessage, type TogetherPhotoAttachment, type TogetherPost, type TogetherState } from './model.ts';
+import { roomIdForGroup, roomIdForActivity, type GroupDiscoveryProfile, type GroupPublicActivitySnapshot, type TogetherActivity, type TogetherApplication, type TogetherGroup, type TogetherMember, type TogetherMessage, type TogetherMedia, type TogetherPhotoAttachment, type TogetherPost, type TogetherState } from './model.ts';
 import { isTogetherState, type TogetherRepository } from './repository.ts';
 
-export type MoiminGroupAction = 'publish' | 'unpublish' | 'join' | 'withdraw' | 'approve' | 'decline' | 'block' | 'unblock' | 'send' | 'delete-message';
-export type MoiminWorkspaceAction = 'create-appointment' | 'edit-appointment' | 'appointment-status' | 'send' | 'message-reaction' | 'rsvp' | 'arrival' | 'post' | 'comment' | 'like';
-type RpcName = 'moimin_group_feed' | 'moimin_group_command' | 'moimin_workspace_feed' | 'moimin_workspace_command' | 'moimin_board_photos';
+export type MoiminGroupAction = 'publish' | 'unpublish' | 'transfer' | 'leave' | 'join' | 'withdraw' | 'approve' | 'decline' | 'block' | 'unblock' | 'send' | 'delete-message';
+export type MoiminWorkspaceAction = 'create-appointment' | 'edit-appointment' | 'appointment-status' | 'send' | 'message-reaction' | 'rsvp' | 'arrival' | 'post' | 'comment' | 'like' | 'album-photo' | 'album-comment';
+type RpcName = 'moimin_group_feed' | 'moimin_group_command' | 'moimin_workspace_feed' | 'moimin_workspace_command' | 'moimin_board_photos' | 'moimin_history';
+export type HistoryKind = 'messages' | 'posts';
+const pageSize = 30;
+const windowSize = { messages: 240, posts: 120 };
+export type GroupChange = { groupId?: string; activityId?: string | null; entryId?: string; kind?: string };
+// Use the database sequence order. Two writes may share the same timestamp,
+// and UUIDs do not reflect insertion order.
+function mergePage<T extends { id: string }>(current: T[], page: T[], maximum: number, before: boolean) {
+  const ordered = before ? [...page, ...current] : [...current, ...page];
+  return [...new Map(ordered.map(item => [item.id, item])).values()].slice(-maximum);
+}
 
 export interface MoiminCloudRepository extends TogetherRepository {
+  historyState(kind: HistoryKind): 'older' | 'limit' | undefined;
+  loadOlder(kind: HistoryKind): Promise<void>;
+  invalidate(change: GroupChange): Promise<void>;
   refresh(groupId?: string, activityId?: string): Promise<boolean>;
   command(groupId: string, action: MoiminGroupAction, data?: Record<string, unknown>): Promise<void>;
   workspace(groupId: string, action: MoiminWorkspaceAction, data?: Record<string, unknown>): Promise<void>;
@@ -31,8 +45,8 @@ export class MoiminCloudError extends Error {
   }
 }
 
-export const moiminCloudEnabled = () => import.meta.env?.VITE_MOIMIN_CLOUD_GROUPS === '1'
-  && !reportDataMode && isSpotlogSupabaseConfigured();
+export const moiminCloudEnabled = () => !reportDataMode && (isLocalBackend() ||
+  (import.meta.env?.VITE_MOIMIN_BACKEND === 'legacy' && import.meta.env?.VITE_MOIMIN_CLOUD_GROUPS === '1' && isSpotlogSupabaseConfigured()));
 
 const object = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value));
 const id = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
@@ -59,11 +73,12 @@ interface CloudGroup {
 }
 
 interface WorkspacePost extends TogetherPost { photoCount: number }
-interface WorkspaceFeed { activities: TogetherActivity[]; posts: WorkspacePost[]; messages: TogetherMessage[] }
-const emptyWorkspace: WorkspaceFeed = { activities: [], posts: [], messages: [] };
+interface WorkspaceFeed { media: TogetherMedia[]; activities: TogetherActivity[]; posts: WorkspacePost[]; messages: TogetherMessage[] }
+const emptyWorkspace: WorkspaceFeed = { media: [], activities: [], posts: [], messages: [] };
 
 function publicImage(value: unknown): string {
   if (typeof value !== 'string' || value.length > 1000) return '';
+  if (/^\/api\/media\/[\da-f-]{36}$/i.test(value) || /^\/(?:media|assets)\/[\w./-]+$/.test(value) && isSafeTogetherImageUrl(value)) return value;
   try {
     const url = new URL(value);
     return url.protocol === 'https:' && !url.username && !url.password ? value : '';
@@ -116,7 +131,7 @@ function readMessage(value: unknown, roomId: string): TogetherMessage {
     ...(isChatMemberMentions(body, value.mentions, roomId) ? { mentions: value.mentions } : {}) };
 }
 
-function readWorkspace(value: unknown, activityId?: string): WorkspaceFeed {
+function readWorkspace(value: unknown, activityId?: string, previews = false): WorkspaceFeed {
   if (!object(value) || !Array.isArray(value.activities) || value.activities.length > 150 || !Array.isArray(value.posts)
     || value.posts.length > 80 || !Array.isArray(value.messages) || value.messages.length > 180) return fail();
   const activities = value.activities.map(item => {
@@ -134,10 +149,22 @@ function readWorkspace(value: unknown, activityId?: string): WorkspaceFeed {
     return post as unknown as WorkspacePost;
   });
   const messages = activityId ? value.messages.map(item => readMessage(item, roomIdForActivity(activityId))) : [];
-  return { activities, posts, messages };
+  if (previews && !activityId && value.previews !== undefined) {
+    if (!Array.isArray(value.previews) || value.previews.length > activities.length) return fail();
+    const allowed = new Set(activities.map(activity => roomIdForActivity(activity.id)));
+    for (const item of value.previews) {
+      if (!object(item) || typeof item.roomId !== 'string' || !allowed.delete(item.roomId)) return fail();
+      messages.push(readMessage(item, item.roomId));
+    }
+  }
+  const media = value.media ?? [];
+  if (!Array.isArray(media) || media.length > 60 || media.some(item => !object(item) || !uuid(item.id)
+    || !uuid(item.authorId) || !id(item.groupId) || item.kind !== 'PHOTO' || item.url !== '/api/media/' + item.id
+    || !timestamp(item.createdAt) || activityId && item.activityId !== activityId)) return fail();
+  return { activities, posts, messages, media };
 }
 
-function readFeed(data: unknown, actorId: string, groupId?: string): CloudGroup[] {
+function readFeed(data: unknown, actorId: string, groupId?: string, previews = false): CloudGroup[] {
   if (!Array.isArray(data) || data.length > (groupId ? 1 : 300)) return fail();
   const seen = new Set<string>();
   return data.map(value => {
@@ -158,7 +185,8 @@ function readFeed(data: unknown, actorId: string, groupId?: string): CloudGroup[
     const groupProfiles = value.kind === 'HOBBY' || value.kind === 'GUIDE' ? Object.fromEntries(members.map(member =>
       [member.id, { nickname: boundedText(withoutControl(member.name), 40), introduction: '' }])) : undefined;
     const activities = value.publicActivities.map(item => readActivity(item, value.id as string));
-    const messages = isMember && groupId ? value.messages.map(item => readMessage(item, roomIdForGroup(groupId))) : [];
+    const messages = isMember && groupId ? value.messages.map(item => readMessage(item, roomIdForGroup(groupId)))
+      : isMember && previews ? value.messages.slice(-1).map(item => readMessage(item, roomIdForGroup(value.id as string))) : [];
     return { revision: Number(value.revision), members, applicants: applications.map(item => item.member),
       applications: applications.map(item => item.application), activities, messages,
       group: { id: value.id, name: value.name, region: value.region, introduction: value.introduction, cover: publicImage(value.cover),
@@ -183,7 +211,9 @@ function tokenActor(token: string): string | undefined {
 }
 
 function rpcError(code?: string, status?: number): MoiminCloudError {
-  if (code === '42501' || status === 401 || status === 403) return new MoiminCloudError('42501', '현재 모임에서 할 수 없는 작업이에요. 가입 상태와 로그인 계정을 확인해 주세요.');
+  if (status === 429) return new MoiminCloudError('RATE_LIMIT', '요청이 많아요. 잠시 후 다시 시도해 주세요.');
+  if (code === 'ACCOUNT_CHANGED' || status === 401) return sessionMismatch();
+  if (code === '42501' || status === 403) return new MoiminCloudError('42501', '현재 모임에서 할 수 없는 작업이에요. 가입 상태와 로그인 계정을 확인해 주세요.');
   if (code === 'P0002') return new MoiminCloudError(code, '이 모임을 더 이상 볼 수 없어요.');
   if (code === '40001') return new MoiminCloudError(code, '모임 정보가 바뀌었어요. 최신 내용을 확인하고 다시 시도해 주세요.');
   if (code === '22023' || code === '22P02' || code === '23514') return new MoiminCloudError(code, '모임에 보낼 내용을 다시 확인해 주세요.');
@@ -192,6 +222,19 @@ function rpcError(code?: string, status?: number): MoiminCloudError {
 
 async function rpc(actorId: string, name: RpcName, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
   signal?.throwIfAborted();
+  if (isLocalBackend()) {
+    if (!actorId && name !== 'moimin_group_feed') throw sessionMismatch();
+    const response = await fetch('/api/rpc/' + name, {
+      method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal,
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'Spotlog', 'X-Moimin-Actor': actorId },
+      body: JSON.stringify(args),
+    });
+    const data: unknown = response.status === 204 ? null : await response.json().catch(() => undefined);
+    signal?.throwIfAborted();
+    if (!response.ok) throw rpcError(object(data) && typeof data.code === 'string' ? data.code : undefined, response.status);
+    if (data === undefined) return fail();
+    return data;
+  }
   const client = getSpotlogSupabase();
   if (!client) throw new MoiminCloudError('UNCONFIGURED');
   const verifiedActorToken = async () => {
@@ -262,7 +305,7 @@ function project(base: TogetherState, rows: Iterable<CloudGroup>, knownGroupIds:
     tasks: base.tasks.filter(item => retained(item.groupId)),
     polls: base.polls.filter(item => retained(item.groupId)),
     posts: [...base.posts.filter(item => retained(item.groupId)), ...workspace.posts.filter(post => memberGroups.has(post.groupId))],
-    media: base.media.filter(item => retained(item.groupId)),
+    media: [...base.media.filter(item => retained(item.groupId)), ...workspace.media.filter(item => memberGroups.has(item.groupId))],
     invites: base.invites.filter(item => !item.groupId || retained(item.groupId)),
     sharedJournals: base.sharedJournals.filter(item => retained(item.groupId)),
     ...(base.games ? { games: base.games.filter(item => retained(item.groupId)) } : {}),
@@ -280,7 +323,7 @@ function keepLocalRows<T>(local: readonly T[], before: readonly T[], edited: rea
   return [...edited.filter(item => !protect(item)), ...local.filter(protect)];
 }
 
-export function createMoiminCloudRepository(base: TogetherRepository, actorId: string, transport = rpc, workspaceEnabled = import.meta.env?.VITE_MOIMIN_CLOUD_WORKSPACE === '1'): MoiminCloudRepository {
+export function createMoiminCloudRepository(base: TogetherRepository, actorId: string, transport = rpc, workspaceEnabled = isLocalBackend() || import.meta.env?.VITE_MOIMIN_CLOUD_WORKSPACE === '1', paged = isLocalBackend()): MoiminCloudRepository {
   let rows = new Map<string, CloudGroup>();
   let workspace = emptyWorkspace;
   const knownGroupIds = new Set<string>();
@@ -294,6 +337,15 @@ export function createMoiminCloudRepository(base: TogetherRepository, actorId: s
   let appointmentScope: string | undefined;
   let unsubscribeBase: (() => void) | null = null;
   let fingerprint = '';
+  let historyRequest: AbortController | null = null;
+  let more = { messages: false, posts: false };
+  let scopeRevision = 0;
+  const invalidateRequests = () => {
+    ++scopeRevision;
+    active?.abort();
+    historyRequest?.abort();
+    historyRequest = null;
+  };
 
   const notify = () => listeners.forEach(listener => listener());
   const publish = (force = false) => {
@@ -309,7 +361,9 @@ export function createMoiminCloudRepository(base: TogetherRepository, actorId: s
   };
 
   const revokePrivate = (groupId?: string) => {
+    invalidateRequests();
     workspace = emptyWorkspace;
+    more = { messages: false, posts: false };
     const result = new Map<string, CloudGroup>();
     for (const row of rows.values()) {
       if (groupId && row.group.id !== groupId) { result.set(row.group.id, row); continue; }
@@ -321,11 +375,12 @@ export function createMoiminCloudRepository(base: TogetherRepository, actorId: s
 
   const refresh = async (groupId?: string, activityId?: string): Promise<boolean> => {
     if (groupId !== undefined && !id(groupId) || activityId !== undefined && !id(activityId)) return false;
-    active?.abort();
+    invalidateRequests();
     if (roomScope !== groupId || appointmentScope !== activityId) {
       roomScope = groupId;
       appointmentScope = activityId;
-      workspace = { ...workspace, messages: [] };
+      more = { messages: false, posts: false };
+      workspace = { ...workspace, messages: [], posts: [], media: [] };
       rows = new Map([...rows].map(([key, row]) => [key, key === roomScope && !activityId ? row : { ...row, messages: [] }]));
       publish();
     }
@@ -333,10 +388,12 @@ export function createMoiminCloudRepository(base: TogetherRepository, actorId: s
     active = request;
     try {
       const nextWorkspace = actorId && workspaceEnabled
-        ? await transport(actorId, 'moimin_workspace_feed', { p_group_id: groupId ?? null, p_activity_id: activityId ?? null }, request.signal).then(raw => readWorkspace(raw, activityId))
+        ? await transport(actorId, 'moimin_workspace_feed', { p_group_id: groupId ?? null, p_activity_id: activityId ?? null }, request.signal).then(raw => readWorkspace(raw, activityId, paged && !groupId && !activityId))
         : emptyWorkspace;
+      // The board API presents newest first. Internally both streams run oldest first.
+      if (paged && nextWorkspace !== emptyWorkspace) nextWorkspace.posts.reverse();
       const targetGroup = groupId || nextWorkspace.activities.find(item => item.id === activityId)?.groupId;
-      const result = readFeed(await transport(actorId, 'moimin_group_feed', { p_group_id: targetGroup ?? null }, request.signal), actorId, targetGroup);
+      const result = readFeed(await transport(actorId, 'moimin_group_feed', { p_group_id: targetGroup ?? null }, request.signal), actorId, targetGroup, paged && !groupId && !activityId);
       request.signal.throwIfAborted();
       const next = targetGroup ? new Map([...rows].map(([key, row]) => [key, { ...row, messages: [] }])) : new Map<string, CloudGroup>();
       if (targetGroup) next.delete(targetGroup);
@@ -348,6 +405,7 @@ export function createMoiminCloudRepository(base: TogetherRepository, actorId: s
       nextWorkspace.activities.forEach(activity => knownActivityIds.add(activity.id));
       rows = next;
       workspace = nextWorkspace;
+      more = { messages: (activityId ? workspace.messages.length : result[0]?.messages.length ?? 0) >= pageSize, posts: workspace.posts.length >= pageSize };
       const hadError = error !== null;
       error = null;
       publish(hadError);
@@ -364,7 +422,125 @@ export function createMoiminCloudRepository(base: TogetherRepository, actorId: s
     }
   };
 
+  // Only one scoped page at a time. No text search reaches SQLite.
+  const historyGroup = () => roomScope || workspace.activities.find(item => item.id === appointmentScope)?.groupId;
+  const historyItems = (kind: HistoryKind) => kind === 'posts' ? workspace.posts
+    : appointmentScope ? workspace.messages : rows.get(roomScope || '')?.messages ?? [];
+  const historyState = (kind: HistoryKind) => {
+    const groupId = historyGroup();
+    if (!paged || !actorId || !groupId || !rows.get(groupId)?.group.memberIds.includes(actorId) || !more[kind]) return;
+    return historyItems(kind).length >= windowSize[kind] ? 'limit' as const : 'older' as const;
+  };
+  const page = async (kind: HistoryKind, direction: 'before' | 'after') => {
+    const groupId = historyGroup(), activityId = appointmentScope;
+    const row = groupId && rows.get(groupId);
+    if (!paged || !groupId || !row || !row.group.memberIds.includes(actorId)) return;
+    if (direction === 'before' && (historyState(kind) !== 'older' || historyRequest)) return;
+    const ordered = historyItems(kind);
+    const cursor = direction === 'before' ? ordered[0]?.id : ordered.at(-1)?.id;
+    if (!cursor || active || historyRequest) { await refresh(roomScope, appointmentScope); return; }
+    const revision = scopeRevision;
+    const request = new AbortController();
+    historyRequest = request;
+    try {
+      const raw = await transport(actorId, 'moimin_history', {
+        p_group_id: groupId, p_activity_id: activityId ?? null, p_kind: kind, p_limit: pageSize,
+        [direction === 'before' ? 'p_before' : 'p_after']: cursor,
+      }, request.signal);
+      if (revision !== scopeRevision || request.signal.aborted) return;
+      if (!object(raw) || !Array.isArray(raw.items) || raw.items.length > pageSize || typeof raw.hasMore !== 'boolean') return fail();
+      // A burst bigger than one page means we missed events. Reconcile the latest window once.
+      if (direction === 'after' && raw.hasMore) { await refresh(roomScope, appointmentScope); return; }
+      const previousWorkspace = workspace, previousMessages = row.messages, previousMore = more[kind];
+      if (kind === 'messages') {
+        const roomId = activityId ? roomIdForActivity(activityId) : roomIdForGroup(groupId);
+        const items = raw.items.map(item => readMessage(item, roomId));
+        const merged = mergePage(activityId ? workspace.messages : row.messages, items, windowSize.messages, direction === 'before');
+        if (activityId) workspace = { ...workspace, messages: merged };
+        else rows.set(groupId, { ...row, messages: merged });
+      } else {
+        const { posts } = readWorkspace({ posts: raw.items, activities: [], messages: [] });
+        if (posts.some(post => post.groupId !== groupId || activityId && post.activityId !== activityId || !timestamp(post.createdAt))) return fail();
+        workspace = { ...workspace, posts: mergePage(workspace.posts, direction === 'before' ? posts.reverse() : posts, windowSize.posts, direction === 'before') };
+      }
+      more[kind] = direction === 'before' ? raw.hasMore || ordered.length + raw.items.length > windowSize[kind]
+        : previousMore || historyItems(kind).length >= windowSize[kind];
+      try { publish(more[kind] !== previousMore); }
+      catch (reason) {
+        rows.set(groupId, { ...row, messages: previousMessages });
+        workspace = previousWorkspace;
+        more[kind] = previousMore;
+        throw reason;
+      }
+    } catch (reason) {
+      if (request.signal.aborted) return;
+      if (reason instanceof MoiminCloudError && ['ACCOUNT_CHANGED', '42501', 'P0002'].includes(reason.code)) {
+        revokePrivate(reason.code === 'ACCOUNT_CHANGED' ? undefined : groupId);
+        error = reason.message;
+        publish(true);
+      }
+      throw reason;
+    } finally { if (historyRequest === request) historyRequest = null; }
+  };
+  // Directory and inbox keep one preview per room, never the whole history.
+  const preview = async (groupId: string, activityId?: string | null) => {
+    const row = rows.get(groupId);
+    if (!row?.group.memberIds.includes(actorId)) return;
+    if (activityId && !workspace.activities.some(item => item.id === activityId && item.groupId === groupId)) return;
+    const revision = scopeRevision;
+    const roomId = activityId ? roomIdForActivity(activityId) : roomIdForGroup(groupId);
+    try {
+      const raw = await transport(actorId, 'moimin_history', {
+        p_group_id: groupId, p_activity_id: activityId || null, p_kind: 'messages', p_latest: true, p_limit: 1,
+      });
+      if (revision !== scopeRevision) return;
+      if (!object(raw) || !Array.isArray(raw.items) || raw.items.length > 1) return fail();
+      const messages = raw.items.map(item => readMessage(item, roomId));
+      if (activityId) workspace = { ...workspace, messages: [...workspace.messages.filter(item => item.roomId !== roomId), ...messages] };
+      else rows.set(groupId, { ...row, messages });
+      publish();
+    } catch (reason) {
+      if (revision !== scopeRevision) return;
+      if (reason instanceof MoiminCloudError && ['ACCOUNT_CHANGED', '42501', 'P0002'].includes(reason.code)) {
+        revokePrivate(reason.code === 'ACCOUNT_CHANGED' ? undefined : groupId);
+        error = reason.message;
+        publish(true);
+      }
+    }
+  };
+  const invalidate = async (change: GroupChange) => {
+    if (change.kind === 'signed-out') {
+      revokePrivate();
+      error = sessionMismatch().message;
+      publish(true);
+      return;
+    }
+    const groupId = historyGroup();
+    const append = change.kind === 'send' || change.kind === 'post';
+    if (paged && !roomScope && !appointmentScope && actorId && change.groupId) {
+      if (change.kind === 'send' || change.kind === 'delete-message') {
+        if (active) await refresh(); else await preview(change.groupId, change.activityId);
+        return;
+      }
+      if (change.kind && ['post', 'comment', 'like', 'message-reaction'].includes(change.kind)) return;
+    }
+    if (paged && append && groupId && groupId !== change.groupId) return;
+    if (paged && append && change.groupId && groupId === change.groupId && actorId) {
+      const kind = change.kind === 'send' ? 'messages' : 'posts';
+      if (change.entryId && historyItems(kind).some(item => item.id === change.entryId)) return;
+      if (change.kind === 'send' && (change.activityId || undefined) !== appointmentScope) return;
+      if (change.kind === 'post' && appointmentScope && change.activityId !== appointmentScope) return;
+      try { await page(kind, 'after'); return; }
+      catch (reason) {
+        if (reason instanceof MoiminCloudError && ['ACCOUNT_CHANGED', '42501', 'P0002'].includes(reason.code)) return;
+      }
+    }
+    await refresh(roomScope, appointmentScope);
+  };
   return {
+    historyState,
+    loadOlder: kind => page(kind, 'before'),
+    invalidate,
     getSnapshot: () => snapshot,
     getError: () => error || base.getError(),
     revision: groupId => rows.get(groupId)?.revision ?? 0,
@@ -384,7 +560,7 @@ export function createMoiminCloudRepository(base: TogetherRepository, actorId: s
       publish();
       return () => {
         listeners.delete(listener);
-        if (!listeners.size) { unsubscribeBase?.(); unsubscribeBase = null; }
+        if (!listeners.size) { invalidateRequests(); unsubscribeBase?.(); unsubscribeBase = null; }
       };
     },
     refreshTemporaryRooms(at) {
@@ -404,6 +580,7 @@ export function createMoiminCloudRepository(base: TogetherRepository, actorId: s
       const protectedActivity = (activity: TogetherActivity) => publicActivityIds.has(activity.id) || protectedLocalContent(activity);
       const protectedRooms = new Set([...Array.from(knownGroupIds, roomIdForGroup), ...Array.from(publicActivityIds, roomIdForActivity)]);
       const protectedPostIds = new Set(workspace.posts.map(post => post.id));
+      const protectedMediaIds = new Set(workspace.media.map(media => media.id));
       const protectedMessage = (message: TogetherMessage) => protectedRooms.has(message.roomId);
       const result = base.update(draft => {
         recipe(edited);
@@ -417,7 +594,8 @@ export function createMoiminCloudRepository(base: TogetherRepository, actorId: s
         const preserved = Object.fromEntries(localCollections.flatMap(field => {
           if (draft[field] === undefined && edited[field] === undefined) return [];
           return [[field, keepLocalRows<{ groupId?: string; id?: string }>(draft[field] || [], before[field] || [], edited[field] || [],
-            item => protectedLocalContent(item) || field === 'posts' && Boolean(item.id && protectedPostIds.has(item.id)))]];
+            item => protectedLocalContent(item) || field === 'posts' && Boolean(item.id && protectedPostIds.has(item.id))
+              || field === 'media' && Boolean(item.id && protectedMediaIds.has(item.id)))]];
         }));
         Object.assign(draft, edited, preserved, { groups, members, activities, applications, messages });
       });
@@ -436,7 +614,9 @@ export function createMoiminCloudRepository(base: TogetherRepository, actorId: s
         if (['42501', 'P0002', '40001'].includes(reason.code)) await refresh(groupId, appointmentScope);
         throw reason;
       }
-      await refresh(groupId, appointmentScope);
+      if (paged && groupId === historyGroup() && action === 'send') {
+        await invalidate({ kind: action, groupId, entryId: typeof data.id === 'string' ? data.id : undefined, activityId: typeof data.activityId === 'string' ? data.activityId : undefined });
+      } else await refresh(groupId, appointmentScope);
     },
     async workspace(groupId, action, data = {}) {
       if (!actorId || !workspaceEnabled) throw sessionMismatch();
@@ -449,7 +629,9 @@ export function createMoiminCloudRepository(base: TogetherRepository, actorId: s
         if (['42501', 'P0002', '40001'].includes(reason.code)) await refresh(groupId, appointmentScope);
         throw reason;
       }
-      await refresh(groupId, appointmentScope);
+      if (paged && groupId === historyGroup() && (action === 'send' || action === 'post')) {
+        await invalidate({ kind: action, groupId, entryId: typeof data.id === 'string' ? data.id : undefined, activityId: typeof data.activityId === 'string' ? data.activityId : undefined });
+      } else await refresh(groupId, appointmentScope);
     },
   };
 }

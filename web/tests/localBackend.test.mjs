@@ -1,0 +1,210 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { reviewReports } from '../server/local/moderate.mjs';
+import { createLocalApi } from '../server/local/server.mjs';
+
+const password = 'local-test-' + randomUUID();
+const pic='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+const club={revision:0,name:'퇴근 후 책 모임',kind:'HOBBY',region:'부산',introduction:'한 달에 한 권 함께 읽어요.',cover:pic,publicActivities:[],
+  discovery:{topics:['BOOK'],district:'',style:'NEIGHBORHOOD',recruitment:'OPEN',welcome:'',joinGuide:'',joinMode:'APPROVAL'}};
+const gid='reading-001',aid='book-day';
+async function fixture(t,opts={}) {
+  const errors=[];
+  const directory=mkdtempSync(join(tmpdir(),'moimin-local-'));
+  const api=createLocalApi({directory,onError:error=>errors.push(error),...opts});
+  await new Promise(done=>api.server.listen(0,'127.0.0.1',done));
+  const origin='http://127.0.0.1:'+api.server.address().port;
+  t.after(async()=>{await api.close(); rmSync(directory,{recursive:true,force:true}); assert.deepEqual(errors,[]);});
+  async function call(path,body,session,expect=200,headers={}) {
+    const response=await fetch(origin+'/api/'+path,{method:body===undefined?'GET':'POST',
+      headers:{Origin:origin,'Content-Type':'application/json','X-Requested-With':'Spotlog',...(session?{Cookie:session.cookie}:{}),...headers},
+      body:JSON.stringify(body)});
+    if(response.status!==expect) assert.fail(path+' returned '+response.status+' '+await response.text()+' expected '+expect);
+    return response;
+  }
+  const signIn=async email=>{
+    const res=await call('account/email/sign-in',{email,password});
+    return {...await res.json(),cookie:res.headers.get('set-cookie').split(';')[0]};
+  };
+  const make=async name=>{
+    const email=name+'@example.test';
+    await api.auth.provision({email,password,displayName:name});
+    return signIn(email);
+  };
+  const rpc=async(name,data,s,code)=> (await call('rpc/moimin_'+name,data,s,code)).json();
+  const command=(s,action,d={},code=200,group=gid)=>rpc('group_command',{p_group_id:group,p_action:action,p_data:d},s,code);
+  return {...api,call,origin,rpc,command,make,signIn,directory};
+}
+
+test('two users: approval, event, shared photo, reply, report, ownership and full withdrawal across sessions',async t=>{
+  const {command,make,signIn,call,db,rpc,origin,directory}=await fixture(t);
+  const owner=await make('owner'),guest=await make('guest'), otherDevice=await signIn(guest.email);
+  await command(owner,'publish',club);
+  const scope={p_group_id:gid};
+  let [group]=await rpc('group_feed',scope);
+  assert.deepEqual(group.members,[]); assert.equal(group.memberCount,1);
+  assert.match(group.cover,/^\/api\/media\//);
+  await command(guest,'join',{revision:1,joinMode:'APPROVAL',nickname:'토리'});
+  await command(guest,'send',{id:randomUUID(),body:'가입 전'},403);
+  await command(guest,'approve',{userId:guest.id},403);
+  await command(owner,'approve',{userId:guest.id});
+  await command(owner,'create-appointment',{id:aid,title:'12월 독서',date:new Date(Date.now()+86400000).toISOString().slice(0,10),meetingPoint:'서면',kind:'MEETUP',cover:pic});
+  await command(guest,'rsvp',{activityId:aid,status:'JOINED'});
+  const stream=await fetch(origin+'/api/events?actorId='+owner.id+'&groupId='+gid,{headers:{cookie:owner.cookie},signal:AbortSignal.timeout(5000)});
+  assert.equal(stream.status,200);
+  const reader=stream.body.getReader();
+  await reader.read();
+  const msg=randomUUID();
+  await command(guest,'send',{id:msg,activityId:aid,body:'어디서 봐요?'});
+  const event=new TextDecoder().decode((await reader.read()).value);
+  assert.match(event,/"kind":"send"/); assert.ok(!event.includes('어디서'));
+  await reader.cancel();
+  await command(owner,'send',{id:randomUUID(),body:'다른 방에 답장',replyTo:msg},403);
+  await command(owner,'send',{id:randomUUID(),activityId:aid,body:'서면역 1번 출구',replyTo:msg});
+  await command(guest,'post',{id:'post-1',category:'REVIEW',title:'이달의 독서 모임',body:'재미있었어요.',attachments:[{id:'photo-1',caption:'독서',url:pic}]});
+  await command(owner,'comment',{id:'comment-1',postId:'post-1',body:'다음 달에 또 봐요.'});
+  await command(guest,'comment',{id:'comment-2',parentId:'comment-1',postId:'post-1',body:'좋아요.'});
+  const photoArgs={...scope,p_post_id:'post-1'};
+  const [photo]=await rpc('board_photos',photoArgs,owner);
+  assert.equal((await call(photo.url.slice(5),undefined,owner)).headers.get('content-type'),'image/png');
+  await call(photo.url.slice(5),undefined,null,404);
+  assert.equal(readdirSync(join(directory,'objects')).length,3);
+  for(const {payload} of db.prepare('SELECT payload FROM entries UNION ALL SELECT payload FROM appointments UNION ALL SELECT profile AS payload FROM clubs').all()) assert.doesNotMatch(payload,/base64/);
+  await command(guest,'album-photo',{url:pic,caption:'모임 사진'});
+  const [album]=(await rpc('workspace_feed',scope,owner)).media;
+  assert.equal(album.caption,'모임 사진');
+  await command(owner,'album-comment',{id:'album-reply',postId:album.id,body:'사진 고마워요.'});
+  assert.equal((await rpc('workspace_feed',scope,guest)).media[0].comments[0].body,'사진 고마워요.');
+  await call('reports',{groupId:gid,targetType:'MEDIA',targetId:album.id,reason:'기타'},owner);
+  const report={groupId:gid,targetType:'POST',targetId:'post-1',reason:'광고·도배'};
+  await call('reports',report,guest,403);
+  await call('reports',report,owner); await call('reports',report,owner);
+  assert.equal(db.prepare('SELECT count(*) n FROM reports').get().n,2);
+  const queue=reviewReports(db);
+  assert.equal(queue.length,2);
+  assert.equal('reporter' in queue[0],false);
+  assert.throws(()=>reviewReports(db,'delete',queue[0].id));
+  assert.equal(reviewReports(db,'resolve',queue[0].id)[0].status,'RESOLVED');
+  assert.throws(()=>reviewReports(db,'dismiss',queue[0].id));
+  assert.equal(reviewReports(db).length,1);
+  const remove=(s,code,pass=password)=>call('account/delete',{confirmed:true,password:pass,expectedUserId:s.id},s,code);
+  await remove(owner,409);
+  assert.equal((await rpc('group_feed',scope,owner))[0].ownerId,owner.id);
+  await remove(guest,403,'invalid-password');
+  await remove(guest,200);
+  await rpc('workspace_feed',scope,otherDevice,401);
+  await call('account/email/sign-in',{email:guest.email,password},null,401);
+  await call(photo.url.slice(5),undefined,owner,404);
+  assert.equal(readdirSync(join(directory,'objects')).length,2);
+  const after=await rpc('workspace_feed',{...scope,p_activity_id:aid},owner);
+  assert.equal(after.messages[0].body,''); assert.equal(after.messages[0].authorId,'former-member');
+  assert.equal(after.messages[1].body,'서면역 1번 출구');
+  assert.equal(after.activities[0].participants[guest.id],undefined);
+  const board=await rpc('workspace_feed',scope,owner);
+  assert.equal(board.posts[0].comments[0].body,'다음 달에 또 봐요.');
+  assert.equal(board.posts[0].comments[1].body,'삭제된 댓글입니다.');
+  assert.equal(board.posts[0].photoCount,0);
+  assert.equal(board.media.length,0);
+  await remove(owner,200);
+  assert.deepEqual(await rpc('group_feed',scope),[]);
+  assert.equal(readdirSync(join(directory,'objects')).length,0);
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+});
+
+test('withdrawal masks repeated tagged names, rebases remaining UTF-16 spans and keeps long messages valid',async t=>{
+  const {command,make,call,rpc,db}=await fixture(t);
+  const owner=await make('owner'), guest=await make('guest'), other=await make('other');
+  await command(owner,'publish',{...club,discovery:{...club.discovery,joinMode:'DIRECT'}});
+  await command(guest,'join',{revision:1,joinMode:'DIRECT',nickname:'별'});
+  await command(other,'join',{revision:1,joinMode:'DIRECT',nickname:'봄🌸'});
+  const scope={p_group_id:gid};
+  const roomId='group:'+gid;
+  const body='📖 @별 오늘 @별 그리고 @봄🌸 함께해요';
+  const tag=(user,text,start)=>({groupId:gid,roomId,userId:user.id,text,start,end:start+text.length});
+  const id=randomUUID();
+  await command(owner,'send',{id,body,mentions:[
+    tag(guest,'@별',body.indexOf('@별')),tag(guest,'@별',body.lastIndexOf('@별')),tag(other,'@봄🌸',body.indexOf('@봄🌸')),
+  ]});
+  const long='@별 '+'가'.repeat(3997);
+  await command(owner,'send',{id:randomUUID(),body:long,mentions:[tag(guest,'@별',0)]});
+  await call('account/delete',{confirmed:true,password},guest);
+  const [message,full]=(await rpc('group_feed',scope,owner))[0].messages;
+  assert.equal(message.body,'📖 @탈퇴회원 오늘 @탈퇴회원 그리고 @봄🌸 함께해요');
+  assert.deepEqual(message.mentions,[tag(other,'@봄🌸',message.body.indexOf('@봄🌸'))]);
+  assert.equal(full.body,'탈퇴 '+long.slice(3));
+  assert.equal(full.mentions,undefined);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM mention_refs WHERE uid=?').get(guest.id).n,0);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM mention_refs WHERE uid=?').get(other.id).n,1);
+  await call('account/delete',{confirmed:true,password},other);
+  const [after]=(await rpc('group_feed',scope,owner))[0].messages;
+  assert.equal(after.body,'📖 @탈퇴회원 오늘 @탈퇴회원 그리고 @탈퇴회원 함께해요');
+  assert.equal(after.mentions,undefined);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM mention_refs').get().n,0);
+});
+
+test('cursor pages are scoped, bounded and rate limited; deleted, blocked and unrelated accounts lose access',async t=>{
+  const {command,make,call,rpc,db}=await fixture(t);
+  const a=await make('alice'), b=await make('bob');
+  await command(a,'publish',{...club,discovery:{...club.discovery,joinMode:'DIRECT'}});
+  await command(b,'join',{revision:1,joinMode:'DIRECT'});
+  const ids=Array.from({length:36},()=>randomUUID());
+  for(const [i,id] of ids.entries()) await command(a,'send',{id,body:'게시 '+i});
+  const scope={p_group_id:gid};
+  const [g]=await rpc('group_feed',scope,b);
+  assert.deepEqual(g.messages.map(x=>x.id),ids.slice(-30));
+  assert.equal((await rpc('group_feed',{},b))[0].messages.length,1);
+  const page={...scope,p_kind:'messages',p_before:ids[6],p_limit:30};
+  assert.deepEqual((await rpc('history',page,b)).items.map(x=>x.id),ids.slice(0,6));
+  assert.deepEqual((await rpc('history',{...page,p_before:null,p_after:ids[33]},b)).items.map(x=>x.id),ids.slice(34));
+  await rpc('history',{...page,p_before:null},b,400);
+  await rpc('history',{...page,p_limit:999},b,400);
+  await rpc('history',{...page,p_activity_id:'other'},b,409);
+  await call('rpc/moimin_group_feed',scope,b,401,{'X-Moimin-Actor':a.id});
+  for(let i=0;i<25;i++) await rpc('history',page,b);
+  await rpc('history',page,b,429);
+  await command(a,'create-appointment',{id:aid,title:'참여 확인',kind:'MEETUP',capacity:2});
+  await command(b,'rsvp',{activityId:aid,status:'JOINED'});
+  await command(b,'arrival',{activityId:aid},400);
+  await command(a,'block',{userId:b.id});
+  const summary=await rpc('workspace_feed',scope,a);
+  assert.equal(summary.activities[0].participants[b.id],undefined);
+  await command(a,'appointment-status',{activityId:aid,revision:summary.activities[0].revision,status:'CANCELLED'});
+  await command(a,'send',{id:randomUUID(),activityId:aid,body:'취소된 약속'},403);
+  await command(b,'send',{id:randomUUID(),body:'권한 없음'},403);
+  assert.deepEqual((await rpc('group_feed',scope,b)),[]);
+  await command(a,'transfer',{userId:b.id},403);
+  await command(a,'unblock',{userId:b.id});
+  await command(b,'join',{revision:1,joinMode:'DIRECT'});
+  await command(a,'transfer',{userId:b.id});
+  await call('account/delete',{confirmed:true,password},a);
+  assert.equal((await rpc('group_feed',scope,b))[0].ownerId,b.id);
+  assert.equal(db.prepare('SELECT count(*) n FROM users').get().n,1);
+});
+
+test('route authentication and per-account budgets are enforced before any provider request',async t=>{
+  let hits=0;
+  const {make,call,db}=await fixture(t,{key:'qa-key',fetcher:async()=>{hits++;return new Response('',{status:503});}});
+  const body={stops:[{id:'start',lat:35.15,lng:129.13},{id:'end',lat:35.17,lng:129.17}]};
+  for(const name of ['routes/day','routes/directions','place-directions']) await call(name,body,null,401);
+  assert.equal(hits,0);
+  const user=await make('route');
+  await call('routes/day',body,user,403,{Origin:'https://invalid.example'});
+  await call('routes/day',body,user,403,{'X-Requested-With':''});
+  for(let i=0;i<8;i++) await call('routes/day',body,user,502);
+  await call('routes/day',body,user,429);
+  assert.equal(hits,8);
+  const second=await make('route2');
+  const kstDay=Math.floor((Date.now()+9*3600000)/86400000);
+  db.prepare('INSERT INTO route_daily VALUES(?,?,60)').run(second.id,kstDay);
+  const limited=await call('routes/directions',body,second,429);
+  assert.equal((await limited.json()).code,'DAILY_ROUTE_LIMIT');
+  assert.equal(hits,8);
+  db.prepare('UPDATE route_daily SET day=day-1 WHERE uid=?').run(second.id);
+  await call('routes/day',body,second,502);
+  assert.equal(db.prepare('SELECT requests FROM route_daily WHERE uid=?').get(second.id).requests,1);
+  assert.equal(hits,9);
+});

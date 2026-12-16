@@ -1,3 +1,5 @@
+import { memberRoute, type RouteAuthSettings } from '../_shared/routeMember.ts';
+
 const browserOrigins = new Set([
   'https://giry02.github.io',
   'https://127.0.0.1:5216',
@@ -206,7 +208,7 @@ export function createDayRouteHandler({
     headers.set('Access-Control-Expose-Headers', 'Retry-After');
     if (request.method === 'OPTIONS' && request.headers.get('Access-Control-Request-Method') === 'POST') {
       headers.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
-      headers.set('Access-Control-Allow-Headers', 'Content-Type');
+      headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, apikey');
       headers.set('Access-Control-Max-Age', '600');
       return new Response(null, { status: 204, headers });
     }
@@ -267,8 +269,12 @@ export function createDayRouteHandler({
   };
 }
 
-// Serve when the Edge runtime loads the entry file, including as an imported module.
-// Node-based contract tests import the handler factory without opening a listener.
+export function createAuthenticatedDayRoute(options: RouteOptions, auth: RouteAuthSettings) {
+  return memberRoute(createDayRouteHandler(options), browserOrigins, auth);
+}
+
 if (typeof Deno !== 'undefined') {
-  Deno.serve(createDayRouteHandler({ apiKey: Deno.env.get('SPOTLOG_KAKAO_REST_API_KEY') ?? '' }));
+  Deno.serve(createAuthenticatedDayRoute({ apiKey: Deno.env.get('SPOTLOG_KAKAO_REST_API_KEY') ?? '' }, {
+    projectUrl: Deno.env.get('SUPABASE_URL') ?? '', publicKey: Deno.env.get('SUPABASE_ANON_KEY') ?? '',
+  }));
 }
