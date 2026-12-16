@@ -8,6 +8,10 @@
 .conversation-inbox__filters{display:flex;flex-wrap:wrap;gap:8px;padding:12px 0}
 .conversation-inbox__filters>button{min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:22px;background:white;color:var(--ink);font-size:14px;line-height:20px}
 .conversation-inbox__filters>button[aria-pressed=true]{background:var(--ink);color:white;border-color:var(--ink)}
+@media(max-width:360px){
+  .conversation-inbox__filters{gap:6px}
+  .conversation-inbox__filters>button{padding-inline:8px}
+}
 .conversation-inbox__room{display:flex;align-items:center;gap:12px;width:100%;min-width:0;min-height:100px;padding:12px 0;background:transparent;color:var(--ink);border:0;border-bottom:1px solid var(--line);text-align:left}
 .conversation-inbox__room>svg{flex:none;color:var(--muted)}
 .conversation-inbox__photo{display:grid;place-items:center;flex:none;width:56px;height:56px;border-radius:12px;overflow:hidden;background:var(--soft,#f5f5f5)}
