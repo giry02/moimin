@@ -191,6 +191,10 @@ final class SharedRooms {
         if(route.equals("shared-chat")||route.equals("shared-board")){
             new Timeline(route.equals("shared-chat")).open();return true;
         }
+        if (route.equals("shared-album")) {
+            openAlbum(gid);
+            return true;
+        }
         if (route.equals("shared-activity")) {
             openActivity(gid, aid);
             return true;
@@ -273,6 +277,7 @@ final class SharedRooms {
         }
         LinearLayout links=a.row();page.addView(links,MATCH,WRAP);
         links.addView(a.btn("게시판",false,()->a.go("shared-board:"+id)),a.fill());a.gap(links,8);
+        links.addView(a.btn("앨범",false,()->a.go("shared-album:"+id)),a.fill());a.gap(links,8);
         links.addView(a.btn("모임 대화",true,()->a.go("shared-chat:"+id)),a.fill());
         a.gap(page,12);a.section(page,"약속","약속 만들기",()->appointment(group,null));
         for(JSONObject item:appointments){
@@ -295,6 +300,137 @@ final class SharedRooms {
             else a.option(page,"userround",label,"모임장 넘기기",()->confirm(label+"님에게 모임장을 넘길까요?","넘기기",()->command(id,"transfer",object("userId",uid),this::changed)));
         }
         if(!owner)page.addView(a.btn("모임 탈퇴",false,()->confirm("이 모임을 나갈까요?","탈퇴",()->command(id,"leave",object(),()->a.go("mine")))),MATCH,WRAP);
+    }
+    private void openAlbum(String groupId) {
+        LinearLayout page = a.scroll(a.screen("모임 앨범", true));
+        note(page, "불러오는 중…");
+        refresh = () -> {
+            if (busy) { changed(); return; }
+            busy = true;
+            run(() -> {
+                JSONObject club = groups(groupId).optJSONObject(0);
+                if (club == null || !joined(club)) throw new NativeAccount.Failure(403);
+                return object("club", club, "media", workspace(groupId, "").getJSONArray("media"));
+            }, data -> {
+                busy = false;
+                page.removeAllViews();
+                a.section(page, "공유 사진", "사진 올리기", () -> addAlbumPhoto(groupId));
+                JSONObject club = data.optJSONObject("club");
+                List<JSONObject> photos = MainActivity.rows(data.optJSONArray("media"));
+                Collections.reverse(photos);
+                for (JSONObject photo : photos) {
+                    String caption = photo.optString("caption");
+                    int count = MainActivity.rows(photo.optJSONArray("comments")).size();
+                    a.option(page, "image", caption.isEmpty() ? "앨범 사진" : caption,
+                        name(club, photo.optString("authorId")) + " · 댓글 " + count,
+                        () -> showPhotos("앨범 사진", new JSONArray().put(photo),
+                            () -> comments(club, groupId, photo, "album-comment", this::changed)));
+                }
+                if (photos.isEmpty()) note(page, "아직 공유 사진이 없어요.");
+            }, ex -> { busy = false; retry(page, ex); });
+        };
+        refresh.run();
+    }
+    private void addAlbumPhoto(String groupId) {
+        chooseImage(uri -> {
+            a.toast("사진 준비 중…");
+            run(() -> encodePhoto(uri), url -> {
+                LinearLayout fields = form();
+                EditText caption = field(fields, "사진 설명 (선택)", 300);
+                editor("앨범 사진 올리기", "올리기", fields, dialog ->
+                    command(groupId, "album-photo", object("url", url, "caption", caption.getText().toString().trim()),
+                        () -> { dialog.dismiss(); changed(); }));
+            }, err -> a.toast("5MB 이하의 JPG·PNG·WebP 사진을 선택해 주세요."));
+        });
+    }
+    private void chooseImage(Consumer<Uri> onPick) {
+        picked = onPick;
+        try {
+            a.startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).setType("image/*")
+                .addCategory(Intent.CATEGORY_OPENABLE), PICK_ATTACHMENT);
+        } catch (ActivityNotFoundException missing) {
+            picked = null;
+            a.toast("사진을 선택할 앱이 없어요.");
+        }
+    }
+    private void comments(JSONObject club, String groupId, JSONObject item, String action, Runnable done) {
+        LinearLayout fields = form();
+        for (JSONObject comment : MainActivity.rows(item.optJSONArray("comments"))) {
+            String uid = comment.optString("authorId");
+            String text = comment.optString("body", "삭제된 댓글");
+            TextView line = a.txt((comment.has("parentId") ? "↳ " : "") + name(club, uid) + "  " + text, 14, INK, false);
+            a.pad(line, 0, 12);
+            fields.addView(line);
+            if (!user.id.equals(uid) && !"former-member".equals(uid)) {
+                fields.addView(a.link("신고", GRAY, () -> report(comment, "COMMENT")));
+            }
+        }
+        EditText copy = field(fields, "댓글 입력", 1000);
+        editor("댓글", "등록", fields, dialog -> {
+            String value = copy.getText().toString().trim();
+            if (value.isEmpty()) { copy.setError("댓글을 입력해 주세요."); return; }
+            command(groupId, action, object("postId", item.optString("id"), "id", key(), "body", value),
+                () -> { dialog.dismiss(); done.run(); });
+        });
+    }
+    private void showPhotos(String title, JSONArray photos, Runnable onComments) {
+        LinearLayout content = form();
+        ScrollView scroll = new ScrollView(a);
+        scroll.addView(content, MATCH, WRAP);
+        AlertDialog.Builder builder = new AlertDialog.Builder(a).setTitle(title).setView(scroll).setPositiveButton("닫기", null);
+        if (onComments != null) builder.setNeutralButton("댓글", (dialog, which) -> onComments.run());
+        AlertDialog viewer = builder.show();
+        int frame = screen;
+        for (JSONObject row : MainActivity.rows(photos)) {
+            String path = row.optString("url");
+            if (!path.matches("/api/media/[a-f0-9-]{36}")) continue;
+            ImageView picture = new ImageView(a);
+            picture.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            String caption = row.optString("caption");
+            picture.setContentDescription(caption.isEmpty() ? "첨부 사진" : caption);
+            content.addView(picture, MATCH, a.dp(260));
+            if (!caption.isEmpty()) note(content, caption);
+            images.execute(() -> {
+                try {
+                    Bitmap bitmap = readPhoto(path);
+                    ui.post(() -> {
+                        if (screen == frame && viewer.isShowing() && NativeAccount.current == user) picture.setImageBitmap(bitmap);
+                    });
+                } catch (IOException ex) {
+                    ui.post(() -> {
+                        if (screen == frame && viewer.isShowing()) a.toast("사진을 불러오지 못했어요.");
+                    });
+                }
+            });
+        }
+    }
+    private Bitmap readPhoto(String path) throws IOException {
+        HttpURLConnection http = user.get(path, "image/*");
+        try {
+            if (http.getResponseCode() != 200) throw new IOException();
+            try (InputStream in = http.getInputStream(); ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = in.read(buffer)) != -1) {
+                    if (bytes.size() + count > 5 * 1024 * 1024) throw new IOException();
+                    bytes.write(buffer, 0, count);
+                }
+                byte[] raw = bytes.toByteArray();
+                BitmapFactory.Options options = new BitmapFactory.Options();
+                options.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(raw, 0, raw.length, options);
+                if (options.outWidth <= 0 || options.outHeight <= 0
+                    || (long) options.outHeight * options.outWidth > 80_000_000L) throw new IOException();
+                options.inJustDecodeBounds = false;
+                options.inSampleSize = 1;
+                while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 1600) options.inSampleSize *= 2;
+                Bitmap bitmap = BitmapFactory.decodeByteArray(raw, 0, raw.length, options);
+                if (bitmap == null) throw new IOException();
+                return bitmap;
+            }
+        } finally {
+            http.disconnect();
+        }
     }
     private void openApplications(String groupId) {
         LinearLayout page = a.scroll(a.screen("가입 신청 관리", true));
@@ -794,55 +930,12 @@ final class SharedRooms {
             }
             a.line(row);return row;
         }
-        private void comments(JSONObject item){
-            LinearLayout fields=form();
-            for(JSONObject c:MainActivity.rows(item.optJSONArray("comments"))){
-                String uid=c.optString("authorId");
-                TextView line=a.txt((c.has("parentId")?"↳ ":"")+name(club,uid)+"  "+(c.optString("body").isEmpty()?"삭제된 댓글":c.optString("body")),14,INK,false);
-                a.pad(line,0,12);fields.addView(line);
-                if(!user.id.equals(uid)&&!"former-member".equals(uid))fields.addView(a.link("신고",GRAY,()->report(c,"COMMENT")));
-            }
-            EditText copy=field(fields,"댓글 입력",1000);
-            editor("댓글","등록",fields,d->{
-                String value=copy.getText().toString().trim();
-                if(value.isEmpty()){copy.setError("댓글을 입력해 주세요.");return;}
-                command(group,"comment",object("postId",item.optString("id"),"id",key(),"body",value),()->{d.dismiss();load();});
-            });
+        private void comments(JSONObject item) {
+            SharedRooms.this.comments(club, group, item, "comment", this::load);
         }
-        private void photos(JSONObject post){
-            run(()->(JSONArray)user.request(RPC+"board_photos",object("p_group_id",group,"p_post_id",post.optString("id"))),rows->{
-                LinearLayout fields=form();ScrollView scroll=new ScrollView(a);scroll.addView(fields,MATCH,WRAP);
-                AlertDialog viewer=new AlertDialog.Builder(a).setTitle("첨부 사진").setView(scroll).setPositiveButton("닫기",null).show();
-                for(JSONObject row:MainActivity.rows(rows)){
-                    String path=row.optString("url");
-                    if(!path.matches("/api/media/[a-f0-9-]{36}"))continue;
-                    ImageView picture=new ImageView(a);picture.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                    picture.setContentDescription(row.optString("caption","첨부 사진"));fields.addView(picture,MATCH,a.dp(260));
-                    int frame=screen;
-                    images.execute(()->{
-                        try{
-                            HttpURLConnection http=user.get(path,"image/*");Bitmap bitmap;
-                            try{
-                                if(http.getResponseCode()!=200)throw new IOException();
-                                try(InputStream in=http.getInputStream(); ByteArrayOutputStream bytes=new ByteArrayOutputStream()){
-                                    byte[] buf=new byte[8192];int n;
-                                    while((n=in.read(buf))!=-1){if(bytes.size()+n>768*1024)throw new IOException();bytes.write(buf,0,n);}
-                                    byte[] raw=bytes.toByteArray();
-                                    BitmapFactory.Options opts=new BitmapFactory.Options();opts.inJustDecodeBounds=true;
-                                    BitmapFactory.decodeByteArray(raw,0,raw.length,opts);
-                                    if(opts.outWidth<=0||opts.outHeight<=0||(long)opts.outHeight*opts.outWidth>80000000L)throw new IOException();
-                                    opts.inJustDecodeBounds=false;opts.inSampleSize=1;
-                                    while(Math.max(opts.outWidth,opts.outHeight)/opts.inSampleSize>1600)opts.inSampleSize*=2;
-                                    bitmap=BitmapFactory.decodeByteArray(raw,0,raw.length,opts);
-                                    if(bitmap==null)throw new IOException();
-                                }
-                            }finally{http.disconnect();}
-                            ui.post(()->{if(screen==frame && viewer.isShowing()&&NativeAccount.current==user)picture.setImageBitmap(bitmap);});
-                        }catch(Exception ex){ui.post(()->{if(screen==frame && viewer.isShowing())a.toast("사진을 불러오지 못했어요.");});}
-                    });
-                    if(!row.optString("caption").isEmpty())note(fields,row.optString("caption"));
-                }
-            },SharedRooms.this::error);
+        private void photos(JSONObject post) {
+            run(() -> (JSONArray) user.request(RPC + "board_photos", object("p_group_id", group, "p_post_id", post.optString("id"))),
+                rows -> showPhotos("첨부 사진", rows, null), SharedRooms.this::error);
         }
         private void focus(EditText field){
             field.requestFocus();
@@ -868,13 +961,11 @@ final class SharedRooms {
             TextView choose=a.btn("사진 추가",false,()->{});fields.addView(choose,MATCH,WRAP);
             choose.setOnClickListener(v->{
                 if(attachment[0]!=null){attachment[0]=null;choose.setText("사진 추가");return;}
-                picked=uri->{
+                chooseImage(uri -> {
                     choose.setText("사진 준비 중…");choose.setEnabled(false);
                     run(()->encodePhoto(uri),data->{attachment[0]=data;choose.setEnabled(true);choose.setText("첨부 사진 빼기");},
                         err->{choose.setEnabled(true);choose.setText("사진 추가");a.toast("5MB 이하의 JPG·PNG·WebP 사진을 선택해 주세요.");});
-                };
-                try{a.startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE),PICK_ATTACHMENT);}
-                catch(ActivityNotFoundException missing){picked=null;a.toast("사진을 선택할 앱이 없어요.");}
+                });
             });
             AlertDialog edit=editor("글쓰기","게시하기",fields,dialog->{
                 if(!choose.isEnabled()){a.toast("사진을 준비하고 있어요.");return;}

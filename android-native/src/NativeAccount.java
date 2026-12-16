@@ -1,6 +1,7 @@
 package kr.moimin.android;
 
 import android.content.Context;
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.json.JSONTokener;
@@ -47,6 +48,12 @@ final class NativeAccount {
             http.setRequestProperty("Accept",accept);
             return http;
         }
+        JSONArray places() throws IOException, JSONException {
+            HttpURLConnection http = get("/api/catalog/places", "application/json");
+            try {
+                return new JSONArray(responseText(http, 6 * 1024 * 1024));
+            } finally { http.disconnect(); }
+        }
         void close(boolean delete, String password) throws Exception {
             JSONObject body = new JSONObject();
             if (delete) body.put("confirmed", true).put("password", password).put("expectedUserId",id);
@@ -60,19 +67,31 @@ final class NativeAccount {
     }
 
     static volatile Session current;
+    private static final String LOCAL_QA_PACKAGE = "kr.moimin.android.localqa";
+    private static final String LOCAL_ACCOUNT_PACKAGE = "kr.moimin.android.localaccount";
+    private static final String ACCOUNT_PACKAGE = "kr.moimin.android.account";
+
+    static boolean accountOnly(Context app) {
+        String installedPackage = app.getPackageName();
+        return LOCAL_ACCOUNT_PACKAGE.equals(installedPackage) || ACCOUNT_PACKAGE.equals(installedPackage);
+    }
+
     static String origin(Context app) {
-        try {
-            String value;
-            try (InputStream stream = app.getAssets().open("public-config.json")) {
-                value = new JSONObject(new String(KoreanSearch.read(stream), StandardCharsets.UTF_8)).optString("apiOrigin");
-            }
-            if (value.isEmpty()) return "";
+        try (InputStream stream = app.getAssets().open("public-config.json")) {
+            JSONObject config = new JSONObject(new String(KoreanSearch.read(stream), StandardCharsets.UTF_8));
+            String value = config.optString("apiOrigin");
+            if (value.isEmpty() || config.optBoolean("accountOnly") != accountOnly(app)) return "";
             URL url = new URL(value);
-            if (!url.getHost().isEmpty() && url.getUserInfo() == null && url.getQuery() == null
-                    && url.getRef() == null && url.getPath().isEmpty()
-                    && ("https".equals(url.getProtocol()) || ("kr.moimin.android.localqa".equals(app.getPackageName())
-                    && "http".equals(url.getProtocol()) && "127.0.0.1".equals(url.getHost()) && url.getPort()>0))) return value;
-        } catch (Exception unavailable) { /* Missing configuration leaves the device in review-only mode. */ }
+            if (url.getHost().isEmpty() || url.getUserInfo() != null || url.getQuery() != null
+                    || url.getRef() != null || !url.getPath().isEmpty()) return "";
+            String installedPackage = app.getPackageName();
+            boolean loopback = LOCAL_QA_PACKAGE.equals(installedPackage) || LOCAL_ACCOUNT_PACKAGE.equals(installedPackage);
+            if (loopback) {
+                return "http".equals(url.getProtocol()) && "127.0.0.1".equals(url.getHost())
+                        && url.getPort() > 0 && url.getPort() <= 65535 ? value : "";
+            }
+            if ("https".equals(url.getProtocol()) && !url.getHost().matches("(?i)(?:.*\\.)?supabase\\.(?:co|in)\\.?")) return value;
+        } catch (Exception unavailable) { /* Release configurations may fail closed. */ }
         return "";
     }
     static Session login(String origin, String email, String password) throws Exception {
@@ -100,17 +119,20 @@ final class NativeAccount {
             byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
             http.setFixedLengthStreamingMode(bytes.length);
             try (OutputStream out = http.getOutputStream()) { out.write(bytes); }
-            int status = http.getResponseCode();
-            if (status != 200) throw new Failure(status);
-            try (InputStream in = http.getInputStream(); ByteArrayOutputStream raw = new ByteArrayOutputStream()) {
-                byte[] chunk = new byte[2048];
-                int size;
-                while ((size = in.read(chunk)) != -1) {
-                    if (raw.size()+size > max) throw new IOException("Invalid account response");
-                    raw.write(chunk,0,size);
-                }
-                return new String(raw.toByteArray(),StandardCharsets.UTF_8);
-            }
+            return responseText(http, max);
         } finally { http.disconnect(); }
+    }
+    private static String responseText(HttpURLConnection http, int max) throws IOException {
+        int status = http.getResponseCode();
+        if (status != 200) throw new Failure(status);
+        try (InputStream in = http.getInputStream(); ByteArrayOutputStream raw = new ByteArrayOutputStream()) {
+            byte[] chunk = new byte[2048];
+            int size;
+            while ((size = in.read(chunk)) != -1) {
+                if (raw.size()+size > max) throw new IOException("Invalid account response");
+                raw.write(chunk,0,size);
+            }
+            return new String(raw.toByteArray(),StandardCharsets.UTF_8);
+        }
     }
 }

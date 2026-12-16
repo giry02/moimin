@@ -38,7 +38,11 @@ export function createLocalApi(options={}) {
   db.exec(`CREATE TABLE IF NOT EXISTS route_daily(
     uid TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     day INTEGER NOT NULL, requests INTEGER NOT NULL
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS sample_catalog(
+    section TEXT PRIMARY KEY, payload TEXT NOT NULL
   ) STRICT`);
+  const publicPlaces = db.prepare("SELECT payload FROM sample_catalog WHERE section='places' AND length(payload)<=2000000");
   // Atomically share the daily budget across modes, sessions and process restarts.
   const takeDaily=db.prepare(`INSERT INTO route_daily(uid,day,requests) VALUES(?,?,1)
     ON CONFLICT(uid) DO UPDATE SET day=excluded.day,
@@ -83,7 +87,11 @@ export function createLocalApi(options={}) {
     res.setHeader('Cross-Origin-Resource-Policy','same-origin');
     res.setHeader('Content-Type','application/json; charset=utf-8');
     const url=new URL(req.url,'http://localhost');
-    const path=url.pathname, post=req.method==='POST', native=req.headers['x-moimin-client']==='android' && !req.headers.origin;
+    const path=url.pathname;
+    if (options.serveWeb && path!=='/api' && !path.startsWith('/api/')) {
+      await options.serveWeb(req,res,url,db); return;
+    }
+    const post=req.method==='POST', native=req.headers['x-moimin-client']==='android' && !req.headers.origin;
     check(post || req.method==='GET',405);
     const expected=origin || 'http://'+req.headers.host;
     if (!native) {
@@ -107,6 +115,11 @@ export function createLocalApi(options={}) {
     if(path.startsWith('/api/media/') && !post) {
       const {mime,data}=groups.media(path.slice(11),uid);
       res.setHeader('Content-Type',mime); res.end(data); return;
+    }
+    if(path==='/api/catalog/places' && !post) {
+      consume('public-places:'+peer,60);
+      res.end(publicPlaces.get()?.payload ?? '[]');
+      return;
     }
     check(uid || path==='/api/rpc/moimin_group_feed',401,'ACCOUNT_CHANGED');
     if(path==='/api/events' && !post) {

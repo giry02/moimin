@@ -2,7 +2,7 @@
 
 ## 자체 서버에 연결하는 에뮬레이터 검수
 
-아래 명령은 저장소 루트 기준입니다. SDK의 adb가 PATH에 있어야 합니다. 실제 운영 계정 및 운영 DB를 사용하지 마세요.
+아래 명령은 저장소 루트 기준입니다. Android SDK의 adb가 PATH에 있어야 합니다. 검증은 운영 DB와 분리한 SQLite 파일 및 테스트용 이메일 계정으로 진행합니다.
 
 1. 로컬 서버에서 `MOIMIN_DATA_DIR`을 독립된 검수 폴더로 설정합니다. `MOIMIN_QA_EMAIL`에 .test 주소를, `MOIMIN_QA_PASSWORD`에 테스트 전용 비밀번호를, `MOIMIN_QA_NAME`에 이름을 지정한 뒤 `node web/server/local/provision.mjs`로 두 계정을 만듭니다.
 2. 같은 검수 폴더로 `node web/server/local/server.mjs`를 실행합니다. 기본 포트는 8793입니다.
@@ -10,13 +10,13 @@
 
 ```powershell
 $env:ANDROID_SERIAL='emulator-5566'
-./android-native/build.ps1 -LocalApiQaPort 8793
+./android-native/build.ps1 -LocalAccountPort 8793
 adb reverse tcp:8793 tcp:8793
-adb install -r android-native/build/moimin-native-local-qa.apk
-adb shell am start -n kr.moimin.android.localqa/kr.moimin.android.MainActivity
+adb install -r android-native/build/moimin-native-local-account-1.1.4.apk
+adb shell am start -n kr.moimin.android.localaccount/kr.moimin.android.MainActivity
 ```
 
-4. 첫 계정으로 공개 모임과 약속을 만들고 다른 계정으로 모임 찾기에서 가입합니다. 각각 모임 대화와 약속 대화에서 서로 전송한 글이 나타나는지 봅니다. 이전 기록과 최신 보기는 30건을 초과하는 방에서 확인합니다. 게시글의 신고 사유를 선택하면 서버에 신고가 등록됩니다.
+4. 첫 계정으로 가입 승인형 공개 모임과 약속을 만듭니다. 두 번째 계정으로 가입 신청 후 첫 계정에서 승인하고, 처리 이력과 두 번째 계정의 내 모임·대화방을 확인합니다. 약속 대화에 메시지를 남기고 약속을 취소한 뒤, 양쪽에서 이전 대화가 표시되고 입력창이 사라지는지 확인합니다. 이전 기록과 최신 보기는 30건을 초과하는 방에서 확인합니다.
 5. 마이 → 계정 관리에서 비밀번호가 틀릴 때 탈퇴가 거절되는지 확인합니다. 폐기할 검수 계정에서만 올바른 비밀번호로 탈퇴하고 재로그인이 거절되는지 확인합니다. 다른 멤버가 있는 모임을 운영하면 위임 안내가 먼저 표시됩니다.
 6. 테스트를 마치면 `adb reverse --remove tcp:8793`으로 전달 포트를 닫습니다.
 

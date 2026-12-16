@@ -64,6 +64,7 @@ const readOnlyNotice = '이 기록은 모임 서버에서 관리해요. 최신 �
 
 interface CloudGroup {
   group: TogetherGroup;
+  sampleSourceId?: string;
   revision: number;
   members: TogetherMember[];
   applicants: TogetherMember[];
@@ -188,6 +189,7 @@ function readFeed(data: unknown, actorId: string, groupId?: string, previews = f
     const messages = isMember && groupId ? value.messages.map(item => readMessage(item, roomIdForGroup(groupId)))
       : isMember && previews ? value.messages.slice(-1).map(item => readMessage(item, roomIdForGroup(value.id as string))) : [];
     return { revision: Number(value.revision), members, applicants: applications.map(item => item.member),
+      ...(id(value.sampleSourceId) ? { sampleSourceId: value.sampleSourceId } : {}),
       applications: applications.map(item => item.application), activities, messages,
       group: { id: value.id, name: value.name, region: value.region, introduction: value.introduction, cover: publicImage(value.cover),
         ownerId: value.ownerId, kind: value.kind as TogetherGroup['kind'], createdAt: value.createdAt,
@@ -268,10 +270,17 @@ function ownedServerGroupIds(base: TogetherState, rows: Iterable<CloudGroup>, ac
   return new Set(base.groups.filter(group => eligible.has(group.id) && group.ownerId === actorId && group.spaceType !== 'ACTIVITY').map(group => group.id));
 }
 
+function replacedExampleIds(base: TogetherState, rows: Iterable<CloudGroup>): Set<string> {
+  const imported = new Set([...rows].map(row => row.sampleSourceId).filter(Boolean));
+  return new Set(base.groups.filter(group => group.sourceKind === 'EXAMPLE' && imported.has(group.id)).map(group => group.id));
+}
+
 function project(base: TogetherState, rows: Iterable<CloudGroup>, knownGroupIds: ReadonlySet<string>, actorId: string, workspace: WorkspaceFeed, knownActivityIds: ReadonlySet<string>): TogetherState {
   const selected = [...rows];
   const localOwnedIds = ownedServerGroupIds(base, selected, actorId);
-  const retained = (groupId: string) => !knownGroupIds.has(groupId) || localOwnedIds.has(groupId);
+  const replacedExamples = replacedExampleIds(base, selected);
+  const replacedActivities = new Set(base.activities.filter(activity => replacedExamples.has(activity.groupId)).map(activity => activity.id));
+  const retained = (groupId: string) => !replacedExamples.has(groupId) && (!knownGroupIds.has(groupId) || localOwnedIds.has(groupId));
   const members = new Map(base.members.map(member => [member.id, member]));
   for (const row of selected) for (const member of [...row.members, ...row.applicants]) {
     if (!members.has(member.id)) members.set(member.id, row.group.memberPresentations ? { id: member.id, name: '모임원' } : member);
@@ -289,7 +298,7 @@ function project(base: TogetherState, rows: Iterable<CloudGroup>, knownGroupIds:
   const sharedRooms = new Set(activities.map(activity => roomIdForActivity(activity.id)));
   activities.forEach(activity => activitiesById.set(activity.id, activity));
   return { ...base,
-    groups: [...base.groups.filter(group => !knownGroupIds.has(group.id)),
+    groups: [...base.groups.filter(group => !knownGroupIds.has(group.id) && !replacedExamples.has(group.id)),
       ...selected.map(({ group }) => {
         const owned = ownedById.get(group.id);
         const ownProfile = owned?.memberPresentations?.[actorId];
@@ -297,9 +306,18 @@ function project(base: TogetherState, rows: Iterable<CloudGroup>, knownGroupIds:
       })],
     members: [...members.values()],
     activities: [...activitiesById.values()],
-    applications: [...base.applications.filter(item => !knownGroupIds.has(item.groupId)), ...selected.flatMap(row => row.applications)],
-    messages: [...base.messages.filter(item => !(item.roomId.startsWith('group:') && knownGroupIds.has(item.roomId.slice(6)))
-      && !(item.roomId.startsWith('activity:') && knownActivityIds.has(item.roomId.slice(9)))), ...selected.flatMap(row => row.messages),
+    applications: [...base.applications.filter(item => !knownGroupIds.has(item.groupId) && !replacedExamples.has(item.groupId)), ...selected.flatMap(row => row.applications)],
+    messages: [...base.messages.filter(item => {
+      if (item.roomId.startsWith('group:')) {
+        const groupId = item.roomId.slice(6);
+        return !knownGroupIds.has(groupId) && !replacedExamples.has(groupId);
+      }
+      if (item.roomId.startsWith('activity:')) {
+        const activityId = item.roomId.slice(9);
+        return !knownActivityIds.has(activityId) && !replacedActivities.has(activityId);
+      }
+      return true;
+    }), ...selected.flatMap(row => row.messages),
       ...workspace.messages.filter(message => sharedRooms.has(message.roomId))],
     notices: base.notices.filter(item => retained(item.groupId)),
     tasks: base.tasks.filter(item => retained(item.groupId)),
@@ -573,12 +591,21 @@ export function createMoiminCloudRepository(base: TogetherRepository, actorId: s
       const local = base.getSnapshot();
       const edited = structuredClone(before);
       const projectedMembers = new Set(before.members.filter(member => !local.members.some(item => item.id === member.id)).map(member => member.id));
-      const publicActivityIds = new Set([...knownActivityIds, ...[...rows.values()].flatMap(row => row.activities.map(item => item.id))]);
+      const replacedExamples = replacedExampleIds(local, rows.values());
+      const publicActivityIds = new Set([
+        ...knownActivityIds,
+        ...[...rows.values()].flatMap(row => row.activities.map(item => item.id)),
+        ...local.activities.filter(activity => replacedExamples.has(activity.groupId)).map(activity => activity.id),
+      ]);
       const localOwnedIds = ownedServerGroupIds(local, rows.values(), actorId);
-      const protectedGroup = (groupId: string) => knownGroupIds.has(groupId);
+      const protectedGroup = (groupId: string) => knownGroupIds.has(groupId) || replacedExamples.has(groupId);
       const protectedLocalContent = (item: { groupId?: string }) => Boolean(item.groupId && protectedGroup(item.groupId) && !localOwnedIds.has(item.groupId));
       const protectedActivity = (activity: TogetherActivity) => publicActivityIds.has(activity.id) || protectedLocalContent(activity);
-      const protectedRooms = new Set([...Array.from(knownGroupIds, roomIdForGroup), ...Array.from(publicActivityIds, roomIdForActivity)]);
+      const protectedRooms = new Set([
+        ...Array.from(knownGroupIds, roomIdForGroup),
+        ...Array.from(replacedExamples, roomIdForGroup),
+        ...Array.from(publicActivityIds, roomIdForActivity),
+      ]);
       const protectedPostIds = new Set(workspace.posts.map(post => post.id));
       const protectedMediaIds = new Set(workspace.media.map(media => media.id));
       const protectedMessage = (message: TogetherMessage) => protectedRooms.has(message.roomId);

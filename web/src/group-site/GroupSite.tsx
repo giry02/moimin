@@ -83,10 +83,51 @@ const readBookmarks = (actor: string): string[] => {
   } catch { return []; }
 };
 
+function readCatalog(value: unknown): Place[] {
+  if (!Array.isArray(value) || value.length > 1000) return [];
+  const isPlace = (row: unknown): row is Place => {
+    if (!row || typeof row !== 'object') return false;
+    const place = row as Record<string, unknown>;
+    return typeof place.id === 'string' && /^[a-z0-9_-]{1,128}$/i.test(place.id)
+      && ['LANDMARK', 'STAY', 'FOOD', 'CAFE', 'SHOP', 'LEISURE'].includes(String(place.kind))
+      && ['name', 'area', 'address', 'image', 'description', 'note', 'duration'].every(field => typeof place[field] === 'string')
+      && typeof place.lat === 'number' && Math.abs(place.lat) <= 90
+      && typeof place.lng === 'number' && Math.abs(place.lng) <= 180 && !place.personal;
+  };
+  return value.filter(isPlace);
+}
+
 export default function GroupSite() {
   useConsumerDensity();
   const account = useAccount()!;
-  const { catalog: places } = usePublicReview();
+  const { catalog: bundledPlaces } = usePublicReview();
+  const [serverPlaces, setServerPlaces] = useState<Place[]>([]);
+  useEffect(() => {
+    if (!isLocalBackend()) return;
+    const request = new AbortController();
+    fetch('/api/catalog/places', { signal: request.signal, credentials: 'same-origin' })
+      .then(response => response.ok ? response.json() : [])
+      .then(data => { if (!request.signal.aborted) setServerPlaces(readCatalog(data)); })
+      .catch(() => { /* Keep the bundled public catalog when the API is unavailable. */ });
+    return () => request.abort();
+  }, []);
+  const places = useMemo(() => {
+    if (!serverPlaces.length) return bundledPlaces;
+    const bundled = new Map(bundledPlaces.map(place => [place.id, place]));
+    const merged = new Map(serverPlaces.map(place => {
+      const existing = bundled.get(place.id);
+      // The desktop and Android catalog exports use different paths for images.
+      const image = existing?.image || (/^media\/catalog\/[a-z0-9_./-]+$/i.test(place.image) ? '/' + place.image : '');
+      const next: Place = {
+        ...existing, id: place.id, kind: place.kind, name: place.name, area: place.area,
+        address: place.address, lat: place.lat, lng: place.lng, description: place.description,
+        note: place.note, duration: place.duration, image,
+      };
+      return [next.id, next];
+    }));
+    for (const entry of bundled) if (!merged.has(entry[0])) merged.set(...entry);
+    return [...merged.values()];
+  }, [bundledPlaces, serverPlaces]);
   const member = account.session.state === 'SIGNED_IN' ? account.session.user : null;
   const uid = member?.id ?? '';
   const viewer = member ? { id: uid, name: member.displayName } : null;

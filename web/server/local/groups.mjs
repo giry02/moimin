@@ -119,6 +119,13 @@ export function createGroups(db, directory) {
     return { mime:item.mime, data:readFileSync(join(objects,key)) };
   }
   let staged;
+  function storePhoto(gid, uid, ref, data, mime, caption='', key=randomUUID()) {
+    check(uuid(key));
+    writeFileSync(join(objects,key),data,{flag:'wx',mode:0o600});
+    staged.push(key);
+    run('INSERT INTO media VALUES(?,?,?,?,?,?)',key,gid,uid,ref,mime,text(caption,300));
+    return '/api/media/'+key;
+  }
   function photo(gid, uid, ref, url, caption='') {
     if (!url) return '';
     check(isSafeTogetherImageUrl(url));
@@ -130,12 +137,9 @@ export function createGroups(db, directory) {
       check(!ref.startsWith('post:') && (/^https:\/\//.test(url) || /^\/(media|assets)\//.test(url)));
       return url;
     }
-    const key=randomUUID(), mime=url.slice(5,url.indexOf(';'));
+    const mime=url.slice(5,url.indexOf(';'));
     const data=Buffer.from(url.slice(url.indexOf(',')+1),'base64');
-    writeFileSync(join(objects,key),data,{flag:'wx',mode:0o600});
-    staged.push(key);
-    run('INSERT INTO media VALUES(?,?,?,?,?,?)',key,gid,uid,ref,mime,text(caption,300));
-    return '/api/media/'+key;
+    return storePhoto(gid,uid,ref,data,mime,caption);
   }
   function cover(gid,uid,ref,url) {
     const link=photo(gid,uid,ref,url);
@@ -534,6 +538,7 @@ export function createGroups(db, directory) {
     } finally { staged=undefined; collect(); }
   }
   return {read,member,media,collect,onDelete,
+    importSample:load=>transaction(()=>load(storePhoto)),
     activityGroup:aid=>one('SELECT gid FROM appointments WHERE id=?',aid)?.gid,
     wasRelevant:(gid,uid)=>!!one('SELECT 1 FROM people WHERE gid=? AND uid=?',gid,uid),
     command:(actor,args)=>transaction(()=>command(actor,args)),

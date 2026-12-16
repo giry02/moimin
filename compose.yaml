@@ -1,0 +1,26 @@
+services:
+  moimin:
+    build: .
+    init: true
+    environment:
+      MOIMIN_ORIGIN: "${MOIMIN_ORIGIN:-http://127.0.0.1:${MOIMIN_HTTP_PORT:-8080}}"
+      MOIMIN_MAIL_URL: "${MOIMIN_MAIL_URL:-}"
+      MOIMIN_MAIL_TOKEN: "${MOIMIN_MAIL_TOKEN:-}"
+      MOIMIN_POLICIES_FILE: "${MOIMIN_POLICIES_FILE:-}"
+      SPOTLOG_KAKAO_REST_API_KEY: "${SPOTLOG_KAKAO_REST_API_KEY:-}"
+    ports:
+      - "127.0.0.1:${MOIMIN_HTTP_PORT:-8080}:8080"
+    volumes:
+      - moimin-data:/var/lib/moimin
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    stop_grace_period: 15s
+
+volumes:
+  moimin-data:

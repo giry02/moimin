@@ -2,9 +2,9 @@
 
 모임 발견·가입, 약속, 대화, 게시판과 후기를 제공하는 웹·Android 프로젝트입니다. 기본 웹 개발 환경은 이 컴퓨터에서 실행하는 Node.js API와 SQLite를 사용합니다. 기존 운영 데이터는 별도로 유지됩니다.
 
-[네이티브 APK 1.1.3 다운로드](https://github.com/giry02/moimin/releases/download/android-v1.1.3/spotinmoim-1.1.3.apk) · [릴리스 안내](https://github.com/giry02/moimin/releases/tag/android-v1.1.3) · [백엔드 인수인계용 기술 목록](TECH_STACK.md)
+[계정 로그인용 Android APK 1.1.4](https://github.com/giry02/moimin/releases/download/android-local-account-v1.1.4/spotinmoim-local-account-1.1.4.apk) · [네이티브 체험판 1.1.3](https://github.com/giry02/moimin/releases/download/android-v1.1.3/spotinmoim-1.1.3.apk) · [Docker 실행](docs/DOCKER.md) · [백엔드 기술 목록](TECH_STACK.md)
 
-Android 1.1.3는 기기에서 검수 계정으로 사용하는 네이티브 체험판입니다. 기존 1.0.5와 패키지명이 달라 별도 앱으로 설치됩니다. 자체 서버를 연결하는 방법은 [Android 설정](android-native/README.md)에서 확인하세요.
+계정용 APK를 설치하면 첫 화면에서 SQLite 서버에 등록된 이메일과 비밀번호로 로그인합니다. PC의 API에 연결하는 방법은 [Android 설정](android-native/README.md)에서 확인하세요.
 
 ## Windows에서 시작하기
 
@@ -29,7 +29,7 @@ npm run dev
 | 모임 장소 추천 | [우리 가족 여행](http://127.0.0.1:5217/#group-family-busan) → 업체 찾기 → AI로 만날 장소 찾기 → “부산 기장에서 바다가 보이는 카페” |
 | 사진과 업체 별점 후기 | 모임 홈 → 모임 후기 쓰기 → 사진 추가 → 함께 간 장소 경험도 남기기 → 업체 선택과 별점 → 후기 등록. [모임 게시판](http://127.0.0.1:5217/#groupboard-family-busan)과 업체 상세의 우리 평가에서 확인합니다. |
 
-예시 모임은 [브라우저 체험 모드](http://127.0.0.1:5217/?demo=report#home)에서 확인합니다. 이 모드에는 검수 기록만 저장됩니다. 실제 계정 간 동기화는 [로컬 계정 생성 안내](TECH_STACK.md#로컬-실행과-검증)에 따라 두 계정을 만들고 일반 주소에서 확인합니다.
+기존 예시를 SQLite에 넣으려면 서버와 같은 `MOIMIN_DATA_DIR` 환경에서 `node web/server/local/seed-sample.mjs`를 실행합니다. 모임·약속·대화·게시글·앨범·공개 장소를 [일반 웹 주소](http://127.0.0.1:5217/)와 계정용 APK에서 확인할 수 있습니다. 별도로 기기 저장만 쓰는 [브라우저 체험 모드](http://127.0.0.1:5217/?demo=report#home)도 열 수 있습니다. [예시 계정과 Docker 설정](docs/DOCKER.md)
 
 ## 빌드와 배포 준비
 

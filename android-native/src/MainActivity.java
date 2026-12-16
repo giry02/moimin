@@ -41,7 +41,7 @@ public final class MainActivity extends NativeUi {
     private SharedPreferences prefs;
     private NativeAccount.Session account;
     private String authOrigin = "";
-    private boolean review;
+    private boolean accountOnly, review;
     private String accountScope;
     private boolean processingAccount;
     private static final String DEMO_ID = "spotlog-local-review-member";
@@ -53,10 +53,11 @@ public final class MainActivity extends NativeUi {
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        accountOnly=NativeAccount.accountOnly(this);
         authOrigin=NativeAccount.origin(this);
         account=NativeAccount.current;
         if (account!=null && !account.origin.equals(authOrigin)) { NativeAccount.current=null; account=null; }
-        review=account==null && getSharedPreferences("review",MODE_PRIVATE).getBoolean("signed",false);
+        review=!accountOnly && account==null && getSharedPreferences("review",MODE_PRIVATE).getBoolean("signed",false);
         accountScope=account==null ? (review ? "review" : "guest") : "account-"+account.id;
         prefs=getSharedPreferences(accountScope,MODE_PRIVATE);
         store=new AtomicFile(new File(getFilesDir(),accountScope+"-data.json"));
@@ -89,8 +90,37 @@ public final class MainActivity extends NativeUi {
             route=saved==null?"home":saved.getString("route","home");
             if(saved!=null&&saved.getStringArrayList("history")!=null)history.addAll(saved.getStringArrayList("history"));
             if(route.equals("login"))route="home";
+        } else if (accountOnly) {
+            route="login";
         }
         refresh();
+        if (account != null) loadAccountPlaces(account);
+    }
+
+    private void loadAccountPlaces(NativeAccount.Session session) {
+        new Thread(() -> {
+            final JSONArray places;
+            try {
+                places = session.places();
+            } catch (IOException | JSONException unavailable) {
+                // Keep the last successful catalog or the bundled places offline.
+                return;
+            }
+            if (places.length() == 0) return;
+            for (JSONObject place : rows(places)) {
+                if (place.optString("id").isEmpty() || place.optString("name").isEmpty()) return;
+            }
+            if (rows(places).size() != places.length()) return;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || NativeAccount.current != session) return;
+                if (places.toString().equals(state.optString("places"))) return;
+                put(state, "places", places);
+                save();
+                if ((route.equals("places") || route.equals("saved")) && !(getCurrentFocus() instanceof EditText)) {
+                    refresh();
+                }
+            });
+        }, "MoiminPlaceCatalog").start();
     }
     private JSONObject read(String name)throws Exception{return new JSONObject(new String(KoreanSearch.read(getAssets().open(name)),StandardCharsets.UTF_8));}
     private void shiftReviewDates(){
@@ -212,7 +242,7 @@ public final class MainActivity extends NativeUi {
         }
     }
     private void login(){
-        LinearLayout page = scroll(screen("로그인", true));
+        LinearLayout page = scroll(screen("로그인", !accountOnly));
         gap(page, 14);
         page.addView(txt("스팟인모임", 22, INK, true));
         gap(page, 8);
@@ -232,14 +262,17 @@ public final class MainActivity extends NativeUi {
                 String pass=password.getText().toString();password.setText("");
                 accountChange("로그인 중…",()->{
                     NativeAccount.Session session=NativeAccount.login(authOrigin,address,pass);
-                    getSharedPreferences("review",MODE_PRIVATE).edit().putBoolean("signed",false).commit();
+                    if (!accountOnly) getSharedPreferences("review",MODE_PRIVATE).edit().putBoolean("signed",false).commit();
                     NativeAccount.current=session;
                 });
             }),MATCH,WRAP);
             gap(page,12);
             page.addView(txt("공개 모임, 약속 대화와 게시판을 함께 사용해요. 로그인 상태는 앱 프로세스가 종료될 때까지 유지돼요.",13,GRAY,false));
             gap(page,16);
+        } else if (accountOnly) {
+            page.addView(txt("계정 서버 설정을 읽지 못했어요. 관리자에게 앱 설치 파일을 확인해 달라고 요청해 주세요.", 14, GRAY, false));
         }
+        if (accountOnly) return;
         page.addView(btn("검수 계정으로 체험하기", authOrigin.isEmpty(), () -> {
             getSharedPreferences("review",MODE_PRIVATE).edit().putBoolean("signed",true).apply();
             recreate();
@@ -1193,7 +1226,12 @@ public final class MainActivity extends NativeUi {
     }
     private void credits(){
         LinearLayout page=scroll(screen("앱 정보 및 출처",true));
-        section(page,"스팟인모임 1.1.3",null,null);page.addView(txt("검수 계정에서는 예시 모임과 글이 표시됩니다. 지도와 길찾기는 인터넷에 연결해야 사용할 수 있어요. 길찾기를 요청하면 현 위치와 목적지 좌표를 경로 서버로 보내요.",14,GRAY,false));
+        String version = "";
+        try { version = " " + getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+        catch (android.content.pm.PackageManager.NameNotFoundException ignored) { }
+        section(page,"스팟인모임" + version,null,null);
+        String intro = accountOnly ? "" : "검수 계정에서는 예시 모임과 글이 표시됩니다. ";
+        page.addView(txt(intro + "지도와 길찾기는 인터넷에 연결해야 사용할 수 있어요. 길찾기를 요청하면 현 위치와 목적지 좌표를 경로 서버로 보내요.",14,GRAY,false));
         option(page,"clipboardlist","Lucide 아이콘",null,()->license("lucide-license.txt"));
         option(page,"sparkles","한국어 검색 모델","kekeappa/kor-static-embedding-64",()->license("semantic-search/NOTICE.md","semantic-search/LICENSE.txt"));
         option(page,"image","사진 출처","모임 대표 이미지는 활동을 설명하기 위한 예시입니다.",()->{

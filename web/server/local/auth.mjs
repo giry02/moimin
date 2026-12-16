@@ -106,7 +106,11 @@ export function createAuth(db, options = {}) {
     addUser.run(user.id, user.displayName, user.email, data.key, data.salt, consent && JSON.stringify(consent), now());
     return user;
   }
-  const provision = async input => insert(await prepare(input));
+  const prepareProvision = async input => {
+    const data = await prepare(input);
+    return () => insert(data);
+  };
+  const provision = async input => (await prepareProvision(input))();
   function setCookie(req, res, token = '', name = cookieName, lifetime = sessionLife) {
     if (native(req)) return;
     const secure = options.secure ?? (req.socket.encrypted || options.origin?.startsWith('https:'));
@@ -232,5 +236,5 @@ export function createAuth(db, options = {}) {
       res.end(JSON.stringify({ code: status < 500 && /^[a-z-]+$/.test(error.code) ? error.code : 'request-failed' }));
     }
   }
-  return { actor, handle, provision };
+  return { actor, handle, provision, prepareProvision };
 }

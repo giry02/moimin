@@ -33,7 +33,7 @@ async function modules() {
         if (id.startsWith(asset)) return 'export default ' + JSON.stringify('/' + id.slice(asset.length)) + ';';
         if (id !== '\0' + entry) return;
         return ['data', 'photoSources', 'placeDirections', 'placePhotos', 'plannerBusinessCatalog',
-          'reviewAccountService', 'together/seed', 'together/discovery', 'together/groupTaxonomy',
+          'reviewAccountService', 'together/model', 'together/seed', 'together/discovery', 'together/groupTaxonomy',
           'together/groupPhotoAssets'].map(file =>
             'export * from ' + JSON.stringify(fromRoot('web/src/' + file + '.ts')) + ';').join('\n');
       },
@@ -48,24 +48,37 @@ async function modules() {
   return import('data:text/javascript;base64,' + Buffer.from(chunk.code).toString('base64'));
 }
 
-function publicConfig() {
-  // Native API connections are opt-in. Web dotenv files and operator credentials stay outside the APK.
+function publicConfig(mode, port) {
+  const accountOnly = mode === 'account' || mode === 'local-account';
+  if (mode === 'local-qa' || mode === 'local-account') {
+    if (!/^[1-9][0-9]{0,4}$/.test(port ?? '') || Number(port) > 65535) throw new Error('Invalid loopback API port.');
+    return { apiOrigin: 'http://127.0.0.1:' + port, ...(accountOnly && { accountOnly }) };
+  }
+  if (!['default', 'account'].includes(mode) || port !== undefined) throw new Error('Invalid native APK build mode.');
+  // Web dotenv files and operator credentials stay outside the APK.
   const value = process.env.MOIMIN_ANDROID_API_ORIGIN?.trim();
-  if (!value) return {};
-  const url = new URL(value);
-  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash ||
-      url.pathname !== '/' || /(^|\.)supabase\.(co|in)$/i.test(url.hostname)) {
+  if (!value && !accountOnly) return {};
+  const url = value && URL.parse(value);
+  if (!url || !/^https:\/\/[^/?#@\\\s]+\/?$/i.test(value) || url.protocol !== 'https:' ||
+      /(^|\.)supabase\.(co|in)\.?$/i.test(url.hostname)) {
     throw new Error('MOIMIN_ANDROID_API_ORIGIN must be an HTTPS origin of your own account server.');
   }
-  return { apiOrigin: url.origin };
+  return { apiOrigin: url.origin, ...(accountOnly && { accountOnly }) };
 }
 
-async function exportAssets(destination) {
+async function exportAssets(destination, config) {
   const api = await modules();
-  const viewerId = api.TOGETHER_REVIEW_MEMBER_ID;
-  const adapter = api.createReviewAccountAdapter(null, { initiallySignedIn: true });
-  const { user } = await adapter.session(new AbortController().signal);
-  if (user.id !== viewerId || !user.email.endsWith('.test') || user.email !== adapter.reviewAccount.email) throw new Error('Only the local fixture login can be exported');
+  let viewerId = 'guest';
+  let viewerName = '게스트';
+  if (!config.accountOnly) {
+    viewerId = api.TOGETHER_REVIEW_MEMBER_ID;
+    const adapter = api.createReviewAccountAdapter(null, { initiallySignedIn: true });
+    const { user } = await adapter.session(new AbortController().signal);
+    if (user.id !== viewerId || !user.email.endsWith('.test') || user.email !== adapter.reviewAccount.email) {
+      throw new Error('Only the local fixture login can be exported');
+    }
+    viewerName = user.displayName;
+  }
   const places = api.placeCatalog.filter(place => !place.personal).map(place => {
     const { video, ...data } = place;
     const candidates = api.photoSources.filter(source => source.placeId === place.id)
@@ -80,7 +93,7 @@ async function exportAssets(destination) {
     } : {};
     return { ...data, photos, image, ...attribution, referenceImage: Boolean(image && source?.placeId !== place.id) };
   });
-  const state = api.createReportGroupSeed(viewerId, user.displayName, places);
+  const state = config.accountOnly ? api.createEmptyState('', '') : api.createReportGroupSeed(viewerId, viewerName, places);
   const groupById = new Map(state.groups.map(group => [group.id, group]));
   const placeById = new Map(places.map(place => [place.id, place]));
   for (const activity of state.activities) {
@@ -104,7 +117,7 @@ async function exportAssets(destination) {
     imagePaths.set(message.stickerImage, fromRoot('web/src/together/sticker-art/red-cap/' + file));
   }
   state.messages.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const seed = { viewerId, viewerName: user.displayName, today: api.koreaDay(), exportedAt: new Date().toISOString(), ...state, places,
+  const seed = { viewerId, viewerName, today: api.koreaDay(), exportedAt: new Date().toISOString(), ...state, places,
     topics: api.topicOptions, subtopics: api.groupSubtopics, businessSources: api.plannerBusinessSources };
   const used = new Set();
   const relativeUrl = (key, value) => {
@@ -119,7 +132,6 @@ async function exportAssets(destination) {
   const payload = JSON.parse(JSON.stringify(seed, relativeUrl));
   payload.photoSources = api.photoSources.filter(row => used.has(row.image.replace(/^\//, '')))
     .map(row => ({ ...row, image: row.image.replace(/^\//, '') }));
-  const config = publicConfig();
   await mkdir(destination, { recursive: true });
   for (const path of used) {
     const output = resolve(destination, path);
@@ -132,5 +144,8 @@ async function exportAssets(destination) {
     state.groups.length, state.activities.length, state.messages.length, state.posts.length, places.length, used.size);
 }
 
-if (process.argv.length !== 3 || !process.argv[2]?.trim()) throw new Error('Usage: node android-native/export.mjs <assets-directory>');
-await exportAssets(resolve(process.argv[2]));
+const [destination, mode = 'default', port, ...unexpected] = process.argv.slice(2);
+if (!destination?.trim() || unexpected.length) {
+  throw new Error('Usage: node android-native/export.mjs <assets-directory> [default|account|local-qa|local-account] [loopback-port]');
+}
+await exportAssets(resolve(destination), publicConfig(mode, port));

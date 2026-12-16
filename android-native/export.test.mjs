@@ -87,3 +87,32 @@ test('native build rejects insecure, hosted Supabase or credential-bearing origi
     }), /MOIMIN_ANDROID_API_ORIGIN/);
   }
 });
+
+test('account-only exports omit the demo workspace and keep the real catalog', () => {
+  const accountAssets = mkdtempSync(join(tmpdir(), 'moimin-account-assets-'));
+  try {
+    const exportAccount = (variant, origin, ...arguments_) => {
+      execFileSync(process.execPath, [command, accountAssets, variant, ...arguments_], {
+        env: { ...process.env, MOIMIN_ANDROID_API_ORIGIN: origin }, stdio: 'pipe',
+      });
+      return JSON.parse(readFileSync(join(accountAssets, 'public-config.json'), 'utf8'));
+    };
+    assert.deepEqual(exportAccount('local-account', 'http://unrelated.invalid', '8793'), {
+      apiOrigin: 'http://127.0.0.1:8793', accountOnly: true,
+    });
+    const data = JSON.parse(readFileSync(join(accountAssets, 'seed.json'), 'utf8'));
+    assert.equal(data.viewerId, 'guest');
+    for (const field of ['groups', 'members', 'activities', 'messages', 'posts', 'notices', 'media']) {
+      assert.deepEqual(data[field], []);
+    }
+    assert.equal(data.places.length, seed.places.length);
+    assert.deepEqual(exportAccount('account', 'https://api.example.org/'), {
+      apiOrigin: 'https://api.example.org', accountOnly: true,
+    });
+    assert.throws(() => exportAccount('account', ''), /MOIMIN_ANDROID_API_ORIGIN/);
+    assert.throws(() => exportAccount('account', 'https://api.example.org/?'), /MOIMIN_ANDROID_API_ORIGIN/);
+    assert.throws(() => exportAccount('local-account', '', '65536'), /Invalid loopback API port/);
+  } finally {
+    rmSync(accountAssets, { recursive: true, force: true });
+  }
+});
