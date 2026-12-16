@@ -536,7 +536,13 @@ final class SharedRooms {
                     if (oldRight<=oldLeft || list.getCount()==0 || !before.isEmpty() || filter.length()>0) return;
                     boolean resized=right-left!=oldRight-oldLeft;
                     boolean keyboardOpened=input.hasFocus() && bottom-top<oldBottom-oldTop;
-                    if (resized || keyboardOpened) list.setSelection(list.getCount()-1);
+                    if (resized || keyboardOpened) {
+                        list.post(() -> {
+                            if (list.isAttachedToWindow() && before.isEmpty() && filter.length()==0) {
+                                list.setSelection(list.getCount()-1);
+                            }
+                        });
+                    }
                 });
             }
             refresh=this::load;load();
