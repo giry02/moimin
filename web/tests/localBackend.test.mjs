@@ -103,6 +103,7 @@ test('two users: approval, event, shared photo, reply, report, ownership and ful
   const after=await rpc('workspace_feed',{...scope,p_activity_id:aid},owner);
   assert.equal(after.messages[0].body,''); assert.equal(after.messages[0].authorId,'former-member');
   assert.equal(after.messages[1].body,'서면역 1번 출구');
+  assert.deepEqual(after.messages[1].replyPreview,{deleted:true});
   assert.equal(after.activities[0].participants[guest.id],undefined);
   const board=await rpc('workspace_feed',scope,owner);
   assert.equal(board.posts[0].comments[0].body,'다음 달에 또 봐요.');
@@ -144,6 +145,47 @@ test('withdrawal masks repeated tagged names, rebases remaining UTF-16 spans and
   assert.equal(after.body,'📖 @탈퇴회원 오늘 @탈퇴회원 그리고 @탈퇴회원 함께해요');
   assert.equal(after.mentions,undefined);
   assert.equal(db.prepare('SELECT count(*) AS n FROM mention_refs').get().n,0);
+});
+
+test('reply previews follow the current original across pages and stay in the same room',async t=>{
+  const {command,make,rpc,db}=await fixture(t);
+  const owner=await make('reply-owner'), guest=await make('reply-guest');
+  await command(owner,'publish',{...club,discovery:{...club.discovery,joinMode:'DIRECT'}});
+  await command(guest,'join',{revision:1,joinMode:'DIRECT'});
+  const original=randomUUID(), sticker=randomUUID(), answer=randomUUID(), stickerReply=randomUUID();
+  const prefix=('약속 장소 '+'가'.repeat(240)).slice(0,239);
+  await command(guest,'send',{id:original,body:prefix.replace(' ',' \n  ')+'🌸 뒷부분'});
+  await command(guest,'send',{id:sticker,body:'',stickerId:'redcap-thumbs-up'});
+  for(let i=0;i<30;i++) await command(owner,'send',{id:randomUUID(),body:'메시지 '+i});
+  await command(owner,'send',{id:answer,body:'네',replyTo:original});
+  await command(owner,'send',{id:stickerReply,body:'고마워요',replyTo:sticker});
+  const scope={p_group_id:gid};
+  const read=async ()=>(await rpc('group_feed',scope,owner))[0].messages;
+  const newest=await read();
+  assert.equal(newest.length,30);
+  assert.ok(!newest.some(row=>row.id===original||row.id===sticker));
+  assert.deepEqual(newest.at(-2).replyPreview,{authorId:guest.id,text:prefix,deleted:false});
+  assert.deepEqual(newest.at(-1).replyPreview,{authorId:guest.id,text:'이모티콘',deleted:false});
+  const delta=await rpc('history',{...scope,p_kind:'messages',p_after:newest.at(-3).id,p_limit:2},owner);
+  assert.deepEqual(delta.items.map(row=>row.replyPreview),newest.slice(-2).map(row=>row.replyPreview));
+  assert.equal(JSON.parse(db.prepare('SELECT payload FROM entries WHERE id=?').get(answer).payload).replyPreview,undefined);
+
+  await command(guest,'delete-message',{id:original});
+  assert.deepEqual((await read()).at(-2).replyPreview,{deleted:true});
+
+  const otherGroup='other-reading', otherRoomMessage=randomUUID(), otherGroupMessage=randomUUID(), post=randomUUID();
+  await command(owner,'create-appointment',{id:aid,title:'다른 대화방',kind:'MEETUP'});
+  await command(owner,'send',{id:otherRoomMessage,activityId:aid,body:'약속방 원문'});
+  await command(guest,'publish',club,200,otherGroup);
+  await command(guest,'send',{id:otherGroupMessage,body:'다른 모임 원문'},200,otherGroup);
+  await command(owner,'post',{id:post,category:'FREE',title:'게시글',body:'게시판 글 본문'});
+  const replaceParent=db.prepare("UPDATE entries SET payload=json_set(payload,'$.replyToMessageId',?) WHERE id=?");
+  for(const invalidParent of [otherRoomMessage,otherGroupMessage,post,randomUUID()]) {
+    await command(owner,'send',{id:randomUUID(),body:'잘못된 원문',replyTo:invalidParent},403);
+    // Check serialization also handles an inconsistent imported or old reference.
+    replaceParent.run(invalidParent,answer);
+    assert.equal((await read()).at(-2).replyPreview,undefined);
+  }
 });
 
 test('cursor pages are scoped, bounded and rate limited; deleted, blocked and unrelated accounts lose access',async t=>{

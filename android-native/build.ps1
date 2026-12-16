@@ -29,7 +29,7 @@ $base=Join-Path $appRoot 'build'
 $manifest=Join-Path $appRoot 'AndroidManifest.xml'
 $assets=if($LocalApiQaPort){Join-Path $base 'qa-assets'}elseif($nativeApp){Join-Path $base 'assets'}else{Join-Path $base 'web'}
 if(!$Output) {
-  $file=if($LocalApiQaPort){'moimin-native-local-qa.apk'}elseif($nativeApp){'스팟인모임-네이티브-1.1.1.apk'}elseif($QaPackage){'moimin-qa.apk'}else{'스팟인모임-1.0.5.apk'}
+  $file=if($LocalApiQaPort){'moimin-native-local-qa.apk'}elseif($nativeApp){'스팟인모임-네이티브-1.1.2.apk'}elseif($QaPackage){'moimin-qa.apk'}else{'스팟인모임-1.0.5.apk'}
   $Output=Join-Path $base $file
 }
 if (!$nativeApp -and !$CompileOnly) {

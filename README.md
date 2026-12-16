@@ -2,9 +2,9 @@
 
 모임 발견·가입, 약속, 대화, 게시판과 후기를 제공하는 웹·Android 프로젝트입니다. 기본 웹 개발 환경은 이 컴퓨터에서 실행하는 Node.js API와 SQLite를 사용합니다. 기존 운영 데이터는 별도로 유지됩니다.
 
-[네이티브 APK 1.1.1 다운로드](https://github.com/giry02/moimin/releases/download/android-v1.1.1/spotinmoim-1.1.1.apk) · [릴리스 안내](https://github.com/giry02/moimin/releases/tag/android-v1.1.1) · [백엔드 인수인계용 기술 목록](TECH_STACK.md)
+[네이티브 APK 1.1.2 다운로드](https://github.com/giry02/moimin/releases/download/android-v1.1.2/spotinmoim-1.1.2.apk) · [릴리스 안내](https://github.com/giry02/moimin/releases/tag/android-v1.1.2) · [백엔드 인수인계용 기술 목록](TECH_STACK.md)
 
-Android 1.1.1은 기기에서 검수 계정으로 사용하는 네이티브 체험판입니다. 기존 1.0.5와 패키지명이 달라 별도 앱으로 설치됩니다. 자체 서버를 연결하는 방법은 [Android 설정](android-native/README.md)에서 확인하세요.
+Android 1.1.2는 기기에서 검수 계정으로 사용하는 네이티브 체험판입니다. 기존 1.0.5와 패키지명이 달라 별도 앱으로 설치됩니다. 자체 서버를 연결하는 방법은 [Android 설정](android-native/README.md)에서 확인하세요.
 
 ## Windows에서 시작하기
 

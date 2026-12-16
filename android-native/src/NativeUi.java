@@ -56,6 +56,26 @@ abstract class NativeUi extends Activity {
         return v;
     }
     TextView limit(TextView v,int lines){v.setMaxLines(lines);v.setEllipsize(TextUtils.TruncateAt.END);return v;}
+
+    void addChatQuote(LinearLayout bubble, String author, String original, boolean own) {
+        // Measure the quote independently from a one-character reply.
+        bubble.setMinimumWidth(dp(182));
+        LinearLayout quote = col();
+        quote.setMinimumWidth(dp(156));
+        quote.setBackground(bg(own ? 0xff353635 : 0xffe7e8e8, 9));
+        pad(quote, 9, 7);
+        int titleColor = own ? WHITE : INK;
+        int textColor = own ? 0xffdddddd : GRAY;
+        String title = author.isEmpty() ? "이전 메시지에 답장"
+                : author + ("나".equals(author) ? "에게 답장" : "님에게 답장");
+        quote.addView(limit(txt(title, 12, titleColor, true), 1), WRAP, WRAP);
+        if (!original.isEmpty()) {
+            gap(quote, 4);
+            quote.addView(limit(txt(original.replace('\n', ' ').replace('\r', ' ').trim(), 12, textColor, false), 2), WRAP, WRAP);
+        }
+        bubble.addView(quote, WRAP, WRAP);
+        gap(bubble, 7);
+    }
     TextView btn(String s,boolean dark,Runnable r){
         TextView v=txt(s,15,dark?WHITE:INK,true);v.setGravity(Gravity.CENTER);v.setMinHeight(dp(44));
         v.setBackground(dark?bg(INK,10):border(WHITE,10));pad(v,12,9);tappable(v,r);return v;

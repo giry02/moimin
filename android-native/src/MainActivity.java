@@ -1120,7 +1120,7 @@ public final class MainActivity extends NativeUi {
         option(page,"bookmark","저장한 장소",null,()->go(signedIn()?"saved":"login"));
         option(page,"users","가입 신청 관리",null,()->go(signedIn()?(shared==null?"requests":"mine"):"login"));
         line(page);
-        option(page,"clipboardlist","앱 정보 및 출처","스팟인모임 1.1.1 · Android 검수판",()->go("licenses"));
+        option(page,"clipboardlist","앱 정보 및 출처","스팟인모임 1.1.2 · Android 검수판",()->go("licenses"));
         if(signedIn()) option(page,"logout","로그아웃","이 기기에 저장한 내용은 유지돼요.",this::signOut);
         if (!signedIn()) return;
         gap(page,8);page.addView(txt(review?"체험 계정으로 이용 중이에요. 모임 가입, 대화, 글과 약속은 이 기기에만 저장돼요."
@@ -1145,7 +1145,7 @@ public final class MainActivity extends NativeUi {
     }
     private void credits(){
         LinearLayout page=scroll(screen("앱 정보 및 출처",true));
-        section(page,"스팟인모임 1.1.1",null,null);page.addView(txt("검수 계정에서는 예시 모임과 글이 표시됩니다. 지도와 길찾기는 인터넷에 연결해야 사용할 수 있어요. 길찾기를 요청하면 현 위치와 목적지 좌표를 경로 서버로 보내요.",14,GRAY,false));
+        section(page,"스팟인모임 1.1.2",null,null);page.addView(txt("검수 계정에서는 예시 모임과 글이 표시됩니다. 지도와 길찾기는 인터넷에 연결해야 사용할 수 있어요. 길찾기를 요청하면 현 위치와 목적지 좌표를 경로 서버로 보내요.",14,GRAY,false));
         option(page,"clipboardlist","Lucide 아이콘",null,()->license("lucide-license.txt"));
         option(page,"sparkles","한국어 검색 모델","kekeappa/kor-static-embedding-64",()->license("semantic-search/NOTICE.md","semantic-search/LICENSE.txt"));
         option(page,"image","사진 출처","모임 대표 이미지는 활동을 설명하기 위한 예시입니다.",()->{

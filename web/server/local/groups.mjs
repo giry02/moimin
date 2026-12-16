@@ -146,6 +146,16 @@ export function createGroups(db, directory) {
     return all("SELECT id,uid,parent,body,created FROM comments WHERE post=? ORDER BY created,rowid LIMIT 200",key)
       .map(c=>({id:c.id,authorId:c.uid || 'former-member',body:c.uid?c.body:'삭제된 댓글입니다.',createdAt:c.created,parentId:c.parent || undefined}));
   }
+  const replySource = db.prepare("SELECT author,payload FROM entries WHERE id=? AND gid=? AND aid=? AND kind='messages'");
+  function replyPreview(row, originalId) {
+    const original = replySource.get(originalId, row.gid, row.aid);
+    if (!original) return undefined;
+    const source = JSON.parse(original.payload);
+    if (source.deleted || !original.author) return { deleted: true };
+    const body = source.body.replace(/\s+/gu, ' ').trim();
+    const preview = body || (source.stickerId ? '이모티콘' : '메시지');
+    return { authorId: original.author, text: preview.slice(0, 240).replace(/[\ud800-\udbff]$/u, '').trimEnd(), deleted: false };
+  }
   function detail(row) {
     const item=JSON.parse(row.payload);
     const marks=all('SELECT uid,emoji FROM marks WHERE entry=?',row.id);
@@ -157,7 +167,9 @@ export function createGroups(db, directory) {
       item.reactions={};
       for(const mark of marks) (item.reactions[mark.emoji]??=[]).push(mark.uid);
     }
-    return compact({...item, authorId:row.author || 'former-member'});
+    const preview = row.kind === 'messages' && !item.deleted && uuid(item.replyToMessageId)
+      ? replyPreview(row, item.replyToMessageId) : undefined;
+    return compact({...item, authorId:row.author || 'former-member', replyPreview:preview});
   }
   function page(gid,aid,kind,before,after,limit=30) {
     check(['messages','posts'].includes(kind) && Number.isSafeInteger(limit) && limit>0 && limit<=30 && !(before && after));

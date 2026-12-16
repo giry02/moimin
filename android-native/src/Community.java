@@ -425,10 +425,11 @@ final class Community {
         row.addView(column, weight(true));
         if (!own) { column.addView(text(author(group,activity,message), 12, INK, true)); gap(column, 4); }
         LinearLayout bubble = box(false); bubble.setBackground(rounded(own ? INK : LIGHT, 16)); pad(bubble, 13, 10);
-        JSONObject origin = originals.get(message.optString("replyToMessageId"));
-        if (origin != null) {
-            bubble.addView(lines("↳ " + author(group,activity,origin) + "   " + shortText(preview(origin)), 12, own ? 0xffc3c3c3 : MUTED, false, 2));
-            gap(bubble, 7);
+        String replyId = message.optString("replyToMessageId");
+        if (!replyId.isEmpty()) {
+            JSONObject origin = originals.get(replyId);
+            a.addChatQuote(bubble, origin == null ? "" : author(group, activity, origin),
+                    origin == null ? "원문을 볼 수 없어요." : preview(origin), own);
         }
         String sticker = message.optString("stickerImage");
         JSONObject proposal = message.optJSONObject("placeProposal");
@@ -446,8 +447,10 @@ final class Community {
             bubble.setOnClickListener(v -> a.go("place:" + place.optString("id")));
         } else bubble.addView(text(preview(message),15,own ? Color.WHITE : INK,false),WRAP,WRAP);
         if (reply != null) {
-            bubble.setOnLongClickListener(v -> { reply.accept(message); return true; });
-            if (place == null) bubble.setOnClickListener(v -> reply.accept(message));
+            bubble.setOnLongClickListener(v -> {
+                new AlertDialog.Builder(a).setItems(new String[]{"답장"}, (dialog, index) -> reply.accept(message)).show();
+                return true;
+            });
             offerSwipeReply(bubble, () -> reply.accept(message));
         }
         column.addView(bubble, WRAP, WRAP);

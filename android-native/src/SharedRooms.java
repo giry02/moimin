@@ -126,6 +126,12 @@ final class SharedRooms {
         String day=item.optString("date"),hour=item.optString("startTime"),where=item.optString("meetingPoint");
         return (day.isEmpty()?"날짜 미정":day)+(hour.isEmpty()?"":" "+hour)+(where.isEmpty()?"":" · "+where);
     }
+    private static boolean upcoming(JSONObject item) {
+        String endDate = item.optString("endDate");
+        if (endDate.isEmpty()) endDate = item.optString("date");
+        return "PLANNED".equals(item.optString("status"))
+            && (endDate.isEmpty() || endDate.compareTo(MainActivity.today().toString()) >= 0);
+    }
     private static String stamp(JSONObject item){
         try{return Instant.parse(item.optString("createdAt")).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("M.d HH:mm"));}
         catch(Exception invalid){return "";}
@@ -185,6 +191,10 @@ final class SharedRooms {
         if(route.equals("shared-chat")||route.equals("shared-board")){
             new Timeline(route.equals("shared-chat")).open();return true;
         }
+        if (route.equals("shared-activity")) {
+            openActivity(gid, aid);
+            return true;
+        }
         if(!Arrays.asList("mine","home","find","chats","shared-group").contains(route))return false;
         String title=route.equals("home")?"스팟인모임":route.equals("mine")?"내 모임":route.equals("find")?"모임 찾기":route.equals("chats")?"대화함":"모임";
         LinearLayout page=a.scroll(a.screen(title,!gid.isEmpty()));
@@ -219,11 +229,11 @@ final class SharedRooms {
             int count=0;
             appointments.sort(Comparator.comparing(x->x.optString("date").isEmpty()?"9999":x.optString("date")+x.optString("startTime")));
             for(JSONObject item:appointments){
-                if(home && (!"PLANNED".equals(item.optString("status"))||!item.optString("date").isEmpty()
-                        && item.optString("endDate").isEmpty() && item.optString("date").compareTo(MainActivity.today().toString())<0
-                        || !item.optString("endDate").isEmpty() && item.optString("endDate").compareTo(MainActivity.today().toString())<0))continue;
+                if (home && !upcoming(item)) continue;
+                String destination = (chats ? "shared-chat:" : "shared-activity:")
+                    + item.optString("groupId") + ":" + item.optString("id");
                 a.option(page,chats?"messagecircle":"calendardays",item.optString("title"),when(item),()->
-                    a.go("shared-chat:"+item.optString("groupId")+":"+item.optString("id")));count++;
+                    a.go(destination));count++;
             }
             if(count==0)note(page,home?"다가오는 약속이 없어요. 모임에서 새 약속을 만들어 보세요.":"참여할 약속 대화방이 없어요.");
             a.line(page);
@@ -262,7 +272,7 @@ final class SharedRooms {
         links.addView(a.btn("모임 대화",true,()->a.go("shared-chat:"+id)),a.fill());
         a.gap(page,12);a.section(page,"약속","약속 만들기",()->appointment(group,null));
         for(JSONObject item:appointments){
-            a.option(page,"calendardays",item.optString("title"),when(item),()->a.go("shared-chat:"+id+":"+item.optString("id")));
+            a.option(page,"calendardays",item.optString("title"),when(item),()->a.go("shared-activity:"+id+":"+item.optString("id")));
         }
         if(appointments.isEmpty())note(page,"등록된 약속이 없어요.");
         a.line(page);
@@ -279,6 +289,115 @@ final class SharedRooms {
             else a.option(page,"userround",label,"모임장 넘기기",()->confirm(label+"님에게 모임장을 넘길까요?","넘기기",()->command(id,"transfer",object("userId",uid),this::changed)));
         }
         if(!owner)page.addView(a.btn("모임 탈퇴",false,()->confirm("이 모임을 나갈까요?","탈퇴",()->command(id,"leave",object(),()->a.go("mine")))),MATCH,WRAP);
+    }
+    private void openActivity(String groupId, String activityId) {
+        LinearLayout page = a.scroll(a.screen("약속 상세", true));
+        note(page, "불러오는 중…");
+        refresh = () -> {
+            if (busy) {
+                changed();
+                return;
+            }
+            busy = true;
+            run(() -> {
+                JSONObject club = groups(groupId).optJSONObject(0);
+                if (club == null || !joined(club)) throw new NativeAccount.Failure(403);
+                JSONArray activities = workspace(groupId, activityId).optJSONArray("activities");
+                JSONObject event = activities == null ? null : activities.optJSONObject(0);
+                if (event == null || !activityId.equals(event.optString("id"))) throw new NativeAccount.Failure(404);
+                return object("club", club, "event", event);
+            }, result -> {
+                busy = false;
+                page.removeAllViews();
+                activityDetail(page, result.optJSONObject("club"), result.optJSONObject("event"));
+            }, ex -> {
+                busy = false;
+                int status = ex instanceof NativeAccount.Failure ? ((NativeAccount.Failure) ex).status : 0;
+                if (status == 403 || status == 404) {
+                    page.removeAllViews();
+                    note(page, "지금은 볼 수 없는 약속이에요.");
+                    page.addView(a.btn("내 모임으로", false, () -> a.go("mine")), MATCH, WRAP);
+                } else {
+                    retry(page, ex);
+                }
+            });
+        };
+        refresh.run();
+    }
+
+    private void activityDetail(LinearLayout page, JSONObject club, JSONObject event) {
+        String groupId = club.optString("id");
+        String activityId = event.optString("id");
+        a.gap(page, 12);
+        page.addView(a.txt(event.optString("title"), 22, INK, true), MATCH, WRAP);
+        page.addView(a.link(club.optString("name") + "  ›", GRAY, () -> a.go("shared-group:" + groupId)));
+
+        String date = event.optString("date");
+        String endDate = event.optString("endDate");
+        String time = event.optString("startTime");
+        String endTime = event.optString("endTime");
+        String dateLabel = date.isEmpty() ? "날짜 미정" : date;
+        if (!time.isEmpty()) dateLabel += " " + time;
+        if (!endDate.isEmpty() && !endDate.equals(date)) dateLabel += " ~ " + endDate;
+        if (!endTime.isEmpty()) dateLabel += " " + (endDate.isEmpty() || endDate.equals(date) ? "– " : "") + endTime;
+        TextView schedule = a.txt(dateLabel, 15, INK, true);
+        a.withIcon(schedule, "calendardays", GRAY, 18);
+        a.pad(schedule, 0, 8);
+        page.addView(schedule, MATCH, WRAP);
+
+        JSONObject venue = a.find("places", event.optString("venuePlaceId"));
+        String meetingPoint = event.optString("meetingPoint");
+        if (meetingPoint.isEmpty() && venue != null) meetingPoint = venue.optString("name");
+        final String destination = meetingPoint.isEmpty() ? "장소 미정" : meetingPoint;
+        double lat = venue == null ? event.optDouble("lat") : venue.optDouble("lat");
+        double lng = venue == null ? event.optDouble("lng") : venue.optDouble("lng");
+        boolean located = lat > 0 && lat < 90 && lng > 0 && lng < 180;
+        if (located) {
+            a.option(page, "mappin", destination, venue == null ? "길찾기" : venue.optString("address", "길찾기"),
+                () -> MeetingMap.open(a, destination, lat, lng));
+        } else {
+            TextView place = a.txt(destination, 15, INK, false);
+            a.withIcon(place, "mappin", GRAY, 18);
+            a.pad(place, 0, 8);
+            page.addView(place, MATCH, WRAP);
+        }
+        String memo = event.optString("description");
+        if (!memo.isEmpty()) note(page, memo);
+        a.gap(page, 8);
+        a.line(page);
+
+        JSONObject participants = MainActivity.obj(event, "participants");
+        int attending = 0;
+        for (Iterator<String> entries = participants.keys(); entries.hasNext(); ) {
+            if ("JOINED".equals(participants.optString(entries.next()))) attending++;
+        }
+        int capacity = event.optInt("capacity");
+        a.section(page, "참석 " + attending + "명" + (capacity > 0 ? " / " + capacity + "명" : ""), null, null);
+        if (upcoming(event)) {
+            String selected = participants.optString(user.id);
+            boolean full = capacity > 0 && attending >= capacity && !"JOINED".equals(selected);
+            LinearLayout choices = a.row();
+            String[] values = {"JOINED", "MAYBE", "DECLINED"};
+            String[] labels = {"참석", "미정", "불참"};
+            for (int i = 0; i < values.length; i++) {
+                String status = values[i];
+                TextView option = a.chip(labels[i], selected.equals(status), () -> {
+                    if ("JOINED".equals(status) && full) {
+                        a.toast("약속 정원이 찼어요.");
+                        return;
+                    }
+                    command(groupId, "rsvp", object("activityId", activityId, "status", status), this::changed);
+                });
+                option.setMinHeight(a.dp(44));
+                if (i > 0) a.gap(choices, 8);
+                choices.addView(option, a.fill());
+            }
+            page.addView(choices, MATCH, WRAP);
+        } else {
+            note(page, "CANCELLED".equals(event.optString("status")) ? "취소된 약속이에요." : "지난 약속이에요.");
+        }
+        a.gap(page, 16);
+        page.addView(a.btn("약속 대화방", true, () -> a.go("shared-chat:" + groupId + ":" + activityId)), MATCH, WRAP);
     }
     private LinearLayout form(){LinearLayout form=a.col();a.pad(form,21,8);return form;}
     private EditText field(LinearLayout form,String hint,int max){
@@ -329,7 +448,7 @@ final class SharedRooms {
             if(time.length()>0)put(data,"startTime",time.getText().toString());
             if(place!=null)put(data,"venuePlaceId",place.optString("id"));
             String club=group.optString("id");
-            command(club,"create-appointment",data,()->{dialog.dismiss();a.go("shared-chat:"+club+":"+id);});
+            command(club,"create-appointment",data,()->{dialog.dismiss();a.go("shared-activity:"+club+":"+id);});
         });
     }
     void result(int requestCode,int resultCode,Intent data){
@@ -370,7 +489,9 @@ final class SharedRooms {
         private boolean more;
         private EditText input,filter;
         private ListView list;
-        private TextView info,reply,heading;
+        private TextView info,reply,heading,readOnly;
+        private LinearLayout composer;
+        private boolean writable, showLatest;
         private String replyTo="",before="";
         private final ArrayList<String> pages=new ArrayList<>();
         private final Runnable drawSearch=()->render(false);
@@ -381,7 +502,7 @@ final class SharedRooms {
             filter=a.input("이 페이지에서 최근 30일 검색","",80);filter.setVisibility(View.GONE);
             a.header.addView(a.action("search",chat?"대화 검색":"게시판 검색",()->{
                 boolean show=filter.getVisibility()==View.GONE;filter.setVisibility(show?View.VISIBLE:View.GONE);
-                if(show)filter.requestFocus();else{filter.setText("");a.dismissKeys();}
+                if(show)focus(filter);else{filter.setText("");a.dismissKeys();}
             }));
             if(!chat)a.header.addView(a.action("plus","글쓰기",this::compose));
             body.addView(filter,MATCH,WRAP);
@@ -397,10 +518,26 @@ final class SharedRooms {
             reply=a.link("",RED,()->{});reply.setVisibility(View.GONE);body.addView(reply,MATCH,WRAP);
             reply.setOnClickListener(v->{reply.setVisibility(View.GONE);replyTo="";});
             if(chat){
-                LinearLayout composer=a.row();a.pad(composer,12,9);body.addView(composer,MATCH,WRAP);
-                input=a.input("메시지 입력","",4000);input.setSingleLine(false);input.setMaxLines(4);
-                composer.addView(input,a.fill());a.gap(composer,8);
+                composer=a.row();
+                composer.setVisibility(View.GONE);
+                a.pad(composer,12,9);
+                body.addView(composer,MATCH,WRAP);
+                input=a.input("메시지 입력","",4000);
+                input.setSingleLine(false);
+                input.setMaxLines(4);
+                composer.addView(input,a.fill());
+                a.gap(composer,8);
                 composer.addView(a.btn("전송",true,this::send));
+                readOnly=a.txt("종료된 약속의 대화는 읽을 수 있어요.",13,GRAY,false);
+                a.pad(readOnly,14,12);
+                readOnly.setVisibility(View.GONE);
+                body.addView(readOnly,MATCH,WRAP);
+                list.addOnLayoutChangeListener((view,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{
+                    if (oldRight<=oldLeft || list.getCount()==0 || !before.isEmpty() || filter.length()>0) return;
+                    boolean resized=right-left!=oldRight-oldLeft;
+                    boolean keyboardOpened=input.hasFocus() && bottom-top<oldBottom-oldTop;
+                    if (resized || keyboardOpened) list.setSelection(list.getCount()-1);
+                });
             }
             refresh=this::load;load();
         }
@@ -434,11 +571,7 @@ final class SharedRooms {
                 info.setText(event!=null?when(event)+"  ›":chat?"모임 정보  ›":"최근 게시글");
                 info.setOnClickListener(v->{
                     if(event==null)a.go("shared-group:"+group);
-                    else {
-                        JSONObject venue=a.find("places",event.optString("venuePlaceId"));
-                        if(venue==null)new AlertDialog.Builder(a).setTitle(event.optString("title")).setMessage(when(event)+"\n"+event.optString("description")).setPositiveButton("확인",null).show();
-                        else a.go("place:"+venue.optString("id"));
-                    }
+                    else a.go("shared-activity:"+group+":"+activity);
                 });
                 JSONArray next=out.optJSONArray("entries");
                 if(next.length()==0 && !cursor.isEmpty()){
@@ -447,7 +580,18 @@ final class SharedRooms {
                 }
                 boolean atEnd=list.getAdapter()==null||list.getLastVisiblePosition()>=list.getCount()-2;
                 items=next;more=out.optBoolean("more");
-                render(chat && atEnd && cursor.isEmpty());
+                if (chat) {
+                    boolean canSend=event==null || upcoming(event);
+                    if(writable && !canSend) {
+                        a.dismissKeys();
+                        reply.performClick();
+                    }
+                    writable=canSend;
+                    composer.setVisibility(writable?View.VISIBLE:View.GONE);
+                    readOnly.setVisibility(writable?View.GONE:View.VISIBLE);
+                }
+                render(chat && (showLatest || atEnd) && cursor.isEmpty());
+                if (cursor.isEmpty()) showLatest=false;
             },ex->{
                 busy=false;error(ex);
                 if(ex instanceof NativeAccount.Failure && ((NativeAccount.Failure)ex).status==403){a.go("mine");return;}
@@ -486,7 +630,7 @@ final class SharedRooms {
                             row.addView(a.link("다음 기록",INK,()->{
                                 if(busy)return;before=pages.isEmpty()?"":pages.remove(pages.size()-1);filter.setText("");load();
                             }),a.fill());
-                            row.addView(a.link("최신 보기",INK,()->{before="";pages.clear();filter.setText("");load();}),a.fill());
+                            row.addView(a.link("최신 보기",INK,()->{before="";showLatest=true;pages.clear();filter.setText("");load();}),a.fill());
                         }
                         return row;
                     }
@@ -507,19 +651,45 @@ final class SharedRooms {
             String body=deleted?"삭제된 메시지":message.optString("body");
             if(body.isEmpty()&&message.has("stickerId"))body="이모티콘";
             LinearLayout content=a.col();a.pad(content,12,9);content.setBackground(a.bg(mine?INK:LIGHT,14));
-            for(JSONObject origin:MainActivity.rows(items))if(origin.optString("id").equals(message.optString("replyToMessageId"))){
-                content.addView(a.limit(a.txt("↳ "+name(club,origin.optString("authorId"))+" · "+origin.optString("body"),12,mine?0xffdddddd:GRAY,false),2));a.gap(content,5);
+            String replyId=message.optString("replyToMessageId");
+            if(!replyId.isEmpty()) {
+                JSONObject origin=message.optJSONObject("replyPreview");
+                if (origin==null) {
+                    for (JSONObject candidate:MainActivity.rows(items)) {
+                        if (candidate.optString("id").equals(replyId)) { origin=candidate; break; }
+                    }
+                }
+                if (origin==null) a.addChatQuote(content,"","원문을 볼 수 없어요.",mine);
+                else if (origin.optBoolean("deleted")) a.addChatQuote(content,"","삭제된 메시지예요.",mine);
+                else {
+                    String by=origin.optString("authorId");
+                    String original=origin.optString("text",origin.optString("body"));
+                    if (original.isEmpty() && origin.has("stickerId")) original="이모티콘";
+                    a.addChatQuote(content,by.equals(user.id)?"나":name(club,by),original,mine);
+                }
             }
             content.addView(a.txt(body,15,mine?WHITE:INK,false));row.addView(content,WRAP,WRAP);
             row.addView(a.txt(stamp(message),11,GRAY,false));
             if(!deleted){
-                Runnable replyAction=()->{replyTo=message.optString("id");reply.setText("답장 취소 ×   "+name(club,author)+" · "+message.optString("body"));a.limit(reply,2);reply.setVisibility(View.VISIBLE);input.requestFocus();};
-                Runnable options=()->new AlertDialog.Builder(a).setItems(mine?new String[]{"답장","삭제"}:new String[]{"답장","신고"},(d,i)->{
-                    if(i==0)replyAction.run();
-                    else if(mine)confirm("메시지를 삭제할까요?","삭제",()->command(group,"delete-message",object("activityId",activity,"id",message.optString("id")),this::load));
+                Runnable replyAction=()->{
+                    replyTo=message.optString("id");
+                    reply.setText("답장 취소 ×   "+name(club,author)+" · "+message.optString("body"));
+                    a.limit(reply,2);
+                    reply.setVisibility(View.VISIBLE);
+                    focus(input);
+                };
+                String moreAction=mine?"삭제":"신고";
+                Runnable manage=()->{
+                    if(mine) confirm("메시지를 삭제할까요?","삭제",
+                            ()->command(group,"delete-message",object("activityId",activity,"id",message.optString("id")),this::load));
                     else report(message,"MESSAGE");
-                }).show();
-                a.tappable(content,options);gestures.offerSwipeReply(content,replyAction);
+                };
+                Runnable options=()->new AlertDialog.Builder(a)
+                        .setItems(writable?new String[]{"답장",moreAction}:new String[]{moreAction},(d,i)->{
+                            if(writable && i==0)replyAction.run();else manage.run();
+                        }).show();
+                a.tappable(content,options);
+                if(writable)gestures.offerSwipeReply(content,replyAction);
             }
             return row;
         }
@@ -591,14 +761,20 @@ final class SharedRooms {
                 }
             },SharedRooms.this::error);
         }
+        private void focus(EditText field){
+            field.requestFocus();
+            field.post(()->a.getSystemService(android.view.inputmethod.InputMethodManager.class)
+                    .showSoftInput(field,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT));
+        }
         private void send(){
+            if(!writable)return;
             String text=input.getText().toString().trim();
             if(text.isEmpty()){input.setError("메시지를 입력해 주세요.");return;}
             JSONObject data=object("id",key(),"body",text,"activityId",activity);
             if(!replyTo.isEmpty())put(data,"replyTo",replyTo);
             command(group,"send",data,()->{
                 if(input.getText().toString().trim().equals(text))input.setText("");
-                reply.performClick();filter.setText("");before="";pages.clear();load();
+                reply.performClick();filter.setText("");before="";showLatest=true;pages.clear();load();
             });
         }
         private void compose(){
