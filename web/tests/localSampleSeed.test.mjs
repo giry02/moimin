@@ -33,9 +33,11 @@ test('the bundled sample survives in SQLite and the account API serves each grou
   assert.ok(imported.groups > imported.publicGroups);
   assert.ok(imported.posts > 0 && imported.comments > 0 && imported.albumPhotos > 0 && imported.images > 0);
   assert.ok(imported.appointments > 0 && imported.messages > 0 && imported.places > 0);
+  assert.equal(imported.avatars, 3);
   assert.deepEqual(await seedSample(api, catalog), { ...imported, alreadyImported: true });
   assert.equal(api.db.prepare('SELECT count(*) AS n FROM users').get().n, imported.accounts + 1);
-  assert.equal(api.db.prepare('SELECT count(*) AS n FROM media').get().n, imported.images);
+  assert.equal(api.db.prepare("SELECT count(*) AS n FROM media WHERE ref NOT LIKE 'avatar:%'").get().n, imported.images);
+  assert.equal(api.db.prepare("SELECT count(*) AS n FROM media WHERE ref LIKE 'avatar:%'").get().n, imported.avatars);
   assert.equal(api.db.prepare('SELECT id FROM users WHERE email=?').get(genuine.email).id, genuine.id);
   assert.deepEqual(api.db.prepare('PRAGMA foreign_key_check').all(), []);
   assert.equal(api.db.prepare("SELECT json_array_length(payload) AS n FROM sample_catalog WHERE section='places'").get().n, imported.places);
@@ -88,6 +90,15 @@ test('the bundled sample survives in SQLite and the account API serves each grou
   assert.equal(familyGroup.applications.length, 0);
   assert.equal((await rpc('group_feed', family, owner))[0].applications[0].status, 'PENDING');
   await call(familyGroup.cover.slice(5), undefined, viewer, 404);
+  const parent = api.db.prepare('SELECT id,email FROM users WHERE email=?').get('sample-member@moimin.example.test');
+  const familyAvatar = api.db.prepare('SELECT id, mime FROM media WHERE gid=? AND ref=?')
+    .get(family.p_group_id, 'avatar:' + parent.id);
+  assert.equal(familyGroup.members.find(person => person.id === parent.id)?.avatar, '/api/media/' + familyAvatar.id);
+  const avatar = await call('media/' + familyAvatar.id, undefined, member);
+  assert.equal(avatar.headers.get('content-type'), familyAvatar.mime);
+  const avatarData = Buffer.from(await avatar.arrayBuffer());
+  await call('media/' + familyAvatar.id, undefined, viewer, 404);
+  await call('media/' + familyAvatar.id, undefined, undefined, 404);
   const next = { ...family, p_activity_id: 'sample-family-next' };
   const familyWorkspace = await rpc('workspace_feed', next, member);
   assert.equal(familyWorkspace.activities[0].meetingPoint, '부산역 2번 출구');
@@ -108,6 +119,27 @@ test('the bundled sample survives in SQLite and the account API serves each grou
   const album = past.media.find(photo => photo.comments.some(comment => comment.parentId));
   assert.match((await call(album.url.slice(5), undefined, member)).headers.get('content-type'), /^image\//);
   await call(album.url.slice(5), undefined, viewer, 404);
+
+  // Simulate an existing pre-avatar installation and a member who rejoined
+  // with a reused fixture address after deleting their original account.
+  api.db.exec("DELETE FROM media WHERE ref LIKE 'avatar:%';"
+    + " UPDATE fixture_imports SET summary=json_remove(summary, '$.avatars') WHERE id='bundled-moimin-v1'");
+  api.groups.collect();
+  const replacement = api.groups.importSample(storePhoto =>
+    storePhoto(family.p_group_id, parent.id, 'avatar:' + parent.id, avatarData, familyAvatar.mime));
+  const siblingEmail = 'sample-example-sibling@moimin.example.test';
+  api.db.prepare('DELETE FROM users WHERE email=?').run(siblingEmail);
+  const recreated = await api.auth.provision({ email: siblingEmail, displayName: '새로운 지우', password });
+  api.db.prepare('INSERT INTO people VALUES(?,?,?,?,?,?,?)').run(family.p_group_id, recreated.id,
+    'APPROVED', recreated.displayName, '', 'DIRECT', '2027-01-02T11:00:00.000Z');
+  const backfilled = await seedSample(api, catalog);
+  assert.deepEqual(backfilled, { ...imported, avatars: 1, alreadyImported: true });
+  const current = api.db.prepare('SELECT id FROM media WHERE gid=? AND ref=?');
+  assert.equal('/api/media/' + current.get(family.p_group_id, 'avatar:' + parent.id).id, replacement);
+  assert.equal(current.get(family.p_group_id, 'avatar:' + recreated.id), undefined);
+  api.db.prepare('DELETE FROM media WHERE gid=? AND ref=?').run(family.p_group_id, 'avatar:' + parent.id);
+  assert.deepEqual(await seedSample(api, catalog), backfilled);
+  assert.equal(current.get(family.p_group_id, 'avatar:' + parent.id), undefined);
 });
 
 test('a registered address conflicting with a reserved fixture account leaves both SQLite data and import marker untouched', async t => {

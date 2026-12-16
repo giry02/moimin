@@ -13,7 +13,8 @@ RUN npm run build && node android-native/export.mjs /srv/moimin/sample-catalog
 
 FROM node:24-bookworm-slim
 WORKDIR /srv/moimin
-ENV NODE_ENV=production MOIMIN_BIND_HOST=0.0.0.0 MOIMIN_PORT=8080 MOIMIN_DATA_DIR=/var/lib/moimin
+ENV NODE_ENV=production MOIMIN_BIND_HOST=0.0.0.0 MOIMIN_PORT=8080 MOIMIN_DATA_DIR=/var/lib/moimin \
+    MOIMIN_MEDIA_DIR=/var/lib/moimin-photos
 COPY --from=build /srv/moimin/package.json ./
 COPY --from=build /srv/moimin/web/group-site/dist ./web/group-site/dist
 COPY --from=build /srv/moimin/web/server/local ./web/server/local
@@ -21,9 +22,8 @@ COPY --from=build /srv/moimin/web/src ./web/src
 COPY --from=build /srv/moimin/shared ./shared
 COPY --from=build /srv/moimin/supabase/functions ./supabase/functions
 COPY --from=build /srv/moimin/sample-catalog ./sample-catalog
-RUN install -d -m 0700 -o node -g node /var/lib/moimin && \
-    install -d -m 0700 -o node -g node /var/lib/moimin/media
-VOLUME ["/var/lib/moimin"]
+RUN install -d -m 0700 -o node -g node /var/lib/moimin /var/lib/moimin-photos
+VOLUME ["/var/lib/moimin", "/var/lib/moimin-photos"]
 USER node
 EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=4s --start-period=10s --retries=3 \

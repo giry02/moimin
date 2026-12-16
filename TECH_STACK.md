@@ -1,8 +1,8 @@
 # 스팟인모임 기술 목록과 백엔드 인수인계
 
-2026년 12월 16일 · 모임 전용 프로젝트 · Android 1.1.3
+2026년 12월 16일 · 모임 전용 프로젝트 · Android 1.1.5
 
-자체 서버용 웹과 서버 연결형 Android 앱은 계정과 모임 데이터를 공유합니다. [Android 1.1.3 릴리스](https://github.com/giry02/moimin/releases/tag/android-v1.1.3)의 기본 APK는 기기 체험용입니다. [GitHub Pages](https://giry02.github.io/moimin/)는 기존 백엔드 호환 설정으로 배포됩니다. 자체 서버를 운영하려면 별도 호스팅과 계정 이관이 필요합니다.
+자체 서버용 웹과 서버 연결형 Android 앱은 계정과 모임 데이터를 공유합니다. [Android 1.1.5 릴리스](https://github.com/giry02/moimin/releases/tag/android-v1.1.5)에 기기에서 바로 사용할 수 있는 체험판과 로컬 SQLite 서버 연결용 APK를 제공합니다. [GitHub Pages](https://giry02.github.io/moimin/)는 기존 백엔드 호환 설정으로 배포되며, 자체 서버의 운영 전환에는 HTTPS 호스팅과 계정 이관이 필요합니다.
 
 ## 검토한 일곱 가지 결정
 
@@ -22,7 +22,7 @@
 | --- | --- |
 | 웹 | React 19, TypeScript 6, Vite 8. [모임 화면](web/src/group-site/GroupSite.tsx)과 [서버 연결](web/src/together/moiminCloudGroups.ts) |
 | 서버 | Node.js 22.18 이상, 내장 HTTP와 node:sqlite. [API](web/server/local/server.mjs), [인증](web/server/local/auth.mjs), [모임 데이터와 권한](web/server/local/groups.mjs) |
-| 저장 | 기본 경로 `.local/moimin/moimin.sqlite`. WAL, 외래 키, 트랜잭션 사용. `objects/`에는 사진 원본 바이트를 UUID로 보관합니다. DB에는 파일 식별자·형식·소유자·설명만 저장합니다. |
+| 저장 | SQLite에는 사진의 식별자·형식·소유자·설명을 저장합니다. 실제 사진 파일은 `MOIMIN_MEDIA_DIR`에 UUID로 저장합니다. Docker에서는 SQLite와 사진의 볼륨을 따로 마운트합니다. |
 | Android | Java, JDK 21, SDK 36, Build Tools 36.0.0. [빌드](android-native/README.md)와 [에뮬레이터 검수](android-native/PREVIEW.md). [Google Play 대상 API 안내](https://developer.android.com/google/play/requirements/target-sdk) |
 | 지도와 AI | 카카오 지도·모빌리티, MapLibre, [한국어 임베딩](assets/semantic-search/NOTICE.md), [OpenAI 호환 모델 게이트웨이](web/server/planningAiGateway.mjs). 외부 제공자의 키와 이용 권한은 별도입니다. |
 | 기존 배포 | [Pages 워크플로](.github/workflows/deploy-pages.yml)는 정적 사이트 호환을 위해 `legacy`를 명시합니다. SQLite API를 운영하려면 서버를 별도로 호스팅해야 합니다. |
@@ -51,14 +51,14 @@ Android 기본 APK는 서버 주소가 없으면 기기 체험용으로 작동�
 - **탈퇴** · 계정 확인과 현재 비밀번호 재인증을 거칩니다. 다른 승인 회원이 있는 모임장은 권한을 먼저 위임해야 합니다. 혼자 운영하는 모임은 종속 기록까지 삭제합니다. 탈퇴 성공 시 모든 세션과 계정, 가입·참석 정보, 반응과 사진 접근 권한을 함께 삭제합니다. 파일 삭제 실패는 대기열에 기록해 재시도합니다. 현재 브라우저에서 해당 계정의 저장 자료도 정리합니다.
 - **남는 기록** · 다른 회원과 공유한 약속은 유지하고 작성자와 참석 정보를 정리합니다. 대화·게시글·댓글은 작성자와 본문을 지우고 삭제 표시를 남깁니다. 실제 태그는 익명 처리합니다. 다른 사람이 평문으로 직접 쓴 이름, 기존 백업과 오프라인 기기의 복제본까지 자동 삭제하지는 않습니다. 모임이 유지되면 신고 이력은 신고자 ID를 비워 보존합니다. 보존 기간과 백업 파기 정책은 운영 전 확정해야 합니다.
 - **신고** · `POST /api/reports`는 가입 권한과 실제 대상, 사유를 검사하고 중복을 막습니다. 서버 디스크에 접근할 수 있는 운영자만 `npm run reports:local`로 미처리 50건을 조회할 수 있습니다. `npm run reports:local -- resolve <신고ID>` 또는 `dismiss <신고ID>`로 처리 상태를 기록합니다. 상태 변경만으로 원문을 삭제하거나 사용자를 제재하지 않습니다.
-- **대화·피드** · `/api/events`는 화면이 열려 있을 때 변경 사실을 전송합니다. 새 대화·게시글은 커서로 이어받습니다. 재연결이나 권한 변경 시 현재 범위를 다시 확인합니다. 한 페이지는 최대 30건이며 웹은 대화 240건, 글 120건까지만 쌓습니다. 대화함은 방마다 최신 한 건을 받아 방에 들어가기 전 안 읽은 총수는 정확하지 않을 수 있습니다.
+- **대화·피드** · `/api/events`는 화면이 열려 있을 때 변경 사실을 전송합니다. 새 대화·게시글은 커서로 이어받습니다. 재연결이나 권한 변경 시 현재 범위를 다시 확인합니다. 한 페이지는 최대 30건이며 웹은 대화 240건, 글 120건까지만 쌓습니다. 대화함은 방마다 최신 메시지를 표시합니다. 자체 서버 연결형 Android의 미읽음 수는 계정별로 마지막 읽은 위치를 저장해 계산합니다.
 - **검색** · 웹 기본 기간은 최근 90일입니다. 검색할 때는 불러온 데이터만 검사합니다. 이전 기록은 사용자가 요청할 때 `/api/rpc/moimin_history`에서 불러오며 회원별 분당 30회로 제한합니다. 전체 보관 기록을 검색하는 기능은 제공하지 않습니다.
-- **사진** · `/api/media/<id>`는 게시된 모임의 대표 사진을 제외하고 모임 가입 여부를 검사합니다. 글·약속·앨범의 새 첨부는 서버 파일로 저장합니다. 기존 내보내기 자료는 [사진 이전 안내](web/server/local/MEDIA_MIGRATION.md)를 따릅니다. 이관 도구는 검수용 파일과 대조표를 생성하며 운영 계정이나 DB에 자동 반영하지 않습니다.
+- **사진** · 웹과 APK는 `/api/media/<id>`에서 사진을 받습니다. API는 게시된 모임의 대표 사진에 공개 접근을 허용하고, 약속·후기·앨범 사진은 승인된 모임원일 때 전송합니다. 기존 SQLite 저장소의 사진 파일을 옮기는 순서는 [Docker 실행과 사진 이전](docs/DOCKER.md)을 참고하세요. 이전 시스템의 내보내기 자료와 사진 대조표는 [이전 시스템 사진 이관 안내](web/server/local/MEDIA_MIGRATION.md)에 기록했습니다.
 - **길찾기** · `/api/routes/day`와 `/api/routes/directions`는 로그인 세션을 확인한 뒤 공급자에 연결합니다. 두 경로를 합쳐 계정당 분당 8회, 한국 시간으로 하루 60회, 연결 IP당 분당 24회로 제한합니다. 일일 횟수는 SQLite에 기록합니다. `SPOTLOG_KAKAO_REST_API_KEY`는 서버에만 설정합니다. 이전 Edge 함수 소스에도 인증과 가입 확인을 추가했습니다. 배포된 기존 함수의 접근 제한은 따로 반영·점검해야 합니다.
 
 ## 운영 전환 점검
 
 1. 같은 HTTPS 도메인에서 웹과 `/api`를 제공하고 `MOIMIN_ORIGIN`을 정확한 원점으로 지정합니다. API 포트는 외부에 노출하지 않습니다. 프록시에서 이벤트 스트림 버퍼링을 끄고 연결 제한 시간과 IP별 제한을 설정합니다. 현재 API의 IP 판정은 직접 연결한 호스트 기준이라 프록시 뒤에서는 여러 사용자가 한도를 공유합니다.
-2. `MOIMIN_DATA_DIR`에 영속적인 비공개 디스크를 지정합니다. 단일 서버에서 실행하고 SQLite와 사진 폴더를 같은 시점으로 백업·복구합니다. 정적 웹 공개 폴더 밑에 저장하지 않습니다. 공유 R2 버킷이나 다중 서버 간 이벤트 중계는 아직 구성하지 않았습니다.
+2. 데이터는 `MOIMIN_DATA_DIR`, 사진은 `MOIMIN_MEDIA_DIR`의 비공개 디스크에 지정합니다. 단일 서버에서 실행하고 두 저장소를 같은 시점으로 백업·복구합니다. 운영용 Cloudflare R2 버킷과 다중 서버 이벤트 중계는 별도 연결 항목입니다.
 3. 기존 계정과 게시물의 원본 내보내기, 회원 식별자 매핑, 비밀번호 재설정 또는 재인증, 사진 개수·권한 검증 후 이관합니다. 전환 전까지 기존 계정과 자체 서버 계정은 서로 독립적입니다.
 4. `npm test`, `npm run build`, `node --test android-native/export.test.mjs`를 실행합니다. 모바일 2계정 검수는 [자동화 스크립트](scripts/verify-local-feed.mjs)의 Playwright 모듈과 브라우저 위치를 지정한 뒤 실행합니다. 기존 운영 계정을 검수에 사용하지 않습니다.

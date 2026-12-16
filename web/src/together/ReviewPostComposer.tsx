@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, ImagePlus, MapPin, PenLine, Search, Sparkles, Star, Trash2, X } from 'lucide-react';
 import type { Place } from '../data';
 import type { MoiminCloudRepository } from './moiminCloudGroups';
@@ -36,32 +36,65 @@ export function PostPhotoGallery({ attachments }: { attachments?: TogetherPhotoA
   return photos.length ? <div className="tg-post-photos">{photos.map(photo => <PostPhoto key={photo.id} photo={photo}/>)}</div> : null;
 }
 
+export function BoardPostDisclosure({ post, thumbnail, photoCount, gallery, children }: {
+  post: TogetherPost; thumbnail?: TogetherPhotoAttachment; photoCount: number; gallery: ReactNode; children: ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [failedImage, setFailedImage] = useState('');
+  const rating = post.placeRatings?.[0];
+  const otherRatings = (post.placeRatings?.length ?? 0) - 1;
+  const preview = !expanded && thumbnail && isSafeTogetherImageUrl(thumbnail.url) && failedImage !== thumbnail.url ? thumbnail : null;
+
+  return <details className="tg-post-detail" onToggle={event => setExpanded(event.currentTarget.open)}>
+    <summary>
+      <span>
+        <h3>{post.title}</h3>
+        <span className="tg-post-preview">{post.body}</span>
+        {rating && <span className="tg-post-place-score">
+          <Star size={14} fill="currentColor" aria-hidden="true"/><span>{rating.placeName}</span><strong>{rating.rating}/5</strong>
+          {otherRatings > 0 && <span>외 {otherRatings}곳</span>}
+        </span>}
+        <small>{photoCount > 0 && `사진 ${photoCount}장 · `}좋아요 {post.likes.length} · 댓글 {post.comments.length}</small>
+      </span>
+      {preview && <img className="tg-post-summary-photo" src={preview.url} alt={preview.caption || '게시글 사진 미리보기'}
+        loading="lazy" decoding="async" onError={() => setFailedImage(preview.url)}/>}
+      <ChevronDown size={16} aria-hidden="true"/>
+    </summary>
+    <div className="tg-post-expanded"><p>{post.body}</p>{expanded && gallery}{children}</div>
+  </details>;
+}
+
 export function SharedBoardPhotos({ repository, groupId, postId, count }: { repository: MoiminCloudRepository; groupId: string; postId: string; count: number }) {
   const node = useRef<HTMLDivElement>(null);
+  const preview = repository.photoPreview(postId);
+  const needsGallery = count > 1 || count === 1 && !preview;
   const [visible, setVisible] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [photos, setPhotos] = useState<TogetherPhotoAttachment[]>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    if (!count || !node.current) return;
+    if (!needsGallery || !node.current) return;
     if (!('IntersectionObserver' in window)) { setVisible(true); return; }
     const observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) { setVisible(true); observer.disconnect(); }
     }, { rootMargin: '160px' });
     observer.observe(node.current);
     return () => observer.disconnect();
-  }, [count]);
+  }, [needsGallery]);
   useEffect(() => {
-    if (!visible || !count) return;
+    if (!visible || !needsGallery) return;
     const request = new AbortController();
     void repository.loadPhotos(groupId, postId, request.signal).then(result => {
       if (!request.signal.aborted) { setPhotos(result); setFailed(result.length !== count); }
     }).catch(() => { if (!request.signal.aborted) setFailed(true); });
     return () => request.abort();
-  }, [repository, groupId, postId, count, visible, attempt]);
+  }, [repository, groupId, postId, count, needsGallery, visible, attempt]);
   if (!count) return null;
-  return <div ref={node}>{failed ? <button type="button" className="tg-text-button" onClick={() => { setFailed(false); setAttempt(value => value + 1); }}>사진 다시 불러오기</button>
-    : photos ? <PostPhotoGallery attachments={photos}/> : <small>사진 {count}장</small>}</div>;
+  const displayed = photos?.length ? photos : preview ? [preview] : [];
+  return <div ref={node}>
+    {displayed.length > 0 ? <PostPhotoGallery attachments={displayed}/> : !failed && <small>사진 {count}장</small>}
+    {failed && <button type="button" className="tg-text-button" onClick={() => { setFailed(false); setAttempt(value => value + 1); }}>사진 다시 불러오기</button>}
+  </div>;
 }
 
 export interface ReviewPostComposerProps {

@@ -22,7 +22,7 @@ export function ActivityPhaseHeading({ value, when, venue, photo, onChat, onRout
       {photo?.image && <ActivityCoverImage {...photo} className="activity-phase-photo"/>}
     </div>
     <div className="activity-phase-actions">
-      {value.phase === 'TODAY' ? <><button type="button" className="is-primary" onClick={onRoute}><Route size={17}/>지도·동선 보기</button><button type="button" onClick={onChat}><MessageCircle size={17}/>약속 대화</button></>
+      {(value.phase === 'TODAY' || value.phase === 'UPCOMING') ? <><button type="button" className="is-primary" onClick={onRoute}><Route size={17}/>지도·동선 보기</button><button type="button" onClick={onChat}><MessageCircle size={17}/>약속 대화</button></>
         : ended ? <><button type="button" className="is-primary" onClick={onRecords}><BookOpen size={17}/>사진·후기 보기</button><button type="button" onClick={onRoute}><Route size={17}/>{value.phase === 'ARCHIVED' ? '보관한 동선' : '지난 동선'}</button></>
         : value.phase === 'UNSCHEDULED' && onChooseDate ? <><button type="button" className="is-primary" onClick={onChooseDate}><CalendarDays size={17}/>날짜 정하기</button><button type="button" onClick={onChat}><MessageCircle size={17}/>함께 이야기</button></>
         : <button type="button" onClick={onChat}><MessageCircle size={17}/>{value.phase === 'CANCELLED' ? '이전 대화 보기' : '약속 대화'}<ChevronRight size={15}/></button>}

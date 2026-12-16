@@ -4,6 +4,7 @@ services:
     init: true
     environment:
       MOIMIN_ORIGIN: "${MOIMIN_ORIGIN:-http://127.0.0.1:${MOIMIN_HTTP_PORT:-8080}}"
+      MOIMIN_MEDIA_DIR: /var/lib/moimin-photos
       MOIMIN_MAIL_URL: "${MOIMIN_MAIL_URL:-}"
       MOIMIN_MAIL_TOKEN: "${MOIMIN_MAIL_TOKEN:-}"
       MOIMIN_POLICIES_FILE: "${MOIMIN_POLICIES_FILE:-}"
@@ -12,6 +13,7 @@ services:
       - "127.0.0.1:${MOIMIN_HTTP_PORT:-8080}:8080"
     volumes:
       - moimin-data:/var/lib/moimin
+      - moimin-photos:/var/lib/moimin-photos
     read_only: true
     tmpfs:
       - /tmp
@@ -24,3 +26,4 @@ services:
 
 volumes:
   moimin-data:
+  moimin-photos:

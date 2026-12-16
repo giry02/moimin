@@ -7,6 +7,28 @@ import { selectMemberProfile, type MemberPresentationInput } from './memberProfi
 import { getOwnRoomProfilePresets } from './roomIdentity';
 import './member-profile.css';
 
+export function SharedRoomAvatarEditor({ name, groupName, avatar, onCancel, onSave }: {
+  name: string; groupName: string; avatar: string; onCancel: () => void; onSave: (url: string) => Promise<boolean>;
+}) {
+  const [photo, setPhoto] = useState(avatar);
+  const [saving, setSaving] = useState(false);
+  return <form className="tg-form tg-member-profile-editor" onSubmit={async event => {
+    event.preventDefault();
+    if (saving || photo === avatar) return;
+    setSaving(true);
+    try { await onSave(photo); } finally { setSaving(false); }
+  }}>
+    <div className="tg-member-profile-editor__context"><UserRound size={18}/><div><strong>{groupName}</strong><span>이 모임의 대화와 멤버 목록에 표시돼요.</span></div></div>
+    <section className="tg-member-profile-editor__photo">
+      <MemberAvatar name={name} avatar={photo} large/>
+      <div><TogetherPhotoPicker purpose="AVATAR" disabled={saving} label={photo ? '사진 바꾸기' : '내 사진 등록'} onSelect={setPhoto}/>
+      {photo && <button type="button" className="tg-text-button" disabled={saving} onClick={() => setPhoto('')}>사진 빼기</button>}</div>
+    </section>
+    <div className="tg-member-profile-editor__actions"><button type="button" disabled={saving} onClick={onCancel}>취소</button>
+      <button type="submit" className="tg-primary" disabled={saving || photo === avatar}><Check size={17}/>{saving ? '저장 중…' : '사진 저장'}</button></div>
+  </form>;
+}
+
 interface Props {
   state: TogetherState; viewerId: string; groupId: string; activityId?: string;
   onSave: (input: MemberPresentationInput) => boolean; onCancel: () => void;

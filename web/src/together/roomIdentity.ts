@@ -57,7 +57,10 @@ export function resolveRoomIdentity(state: TogetherState, userId: string, groupI
   const profile = scopedPresentation(state, userId, groupId, activityId);
   if (profile.restricted) return { name: profile.nickname || '모임원', avatar: profile.avatar };
   const member = state.members.find(item => item.id === userId);
-  return { name: member?.name || '모임원', avatar: isSafeTogetherImageUrl(member?.avatar) ? member.avatar : '' };
+  const group = state.groups.find(item => item.id === groupId);
+  const serverProfile = group?.sourceKind === 'SERVER' ? own(group.memberPresentations, userId) : undefined;
+  const avatar = group?.sourceKind === 'SERVER' ? serverProfile?.avatar : member?.avatar;
+  return { name: serverProfile?.nickname || member?.name || '모임원', avatar: isSafeTogetherImageUrl(avatar) ? avatar : '' };
 }
 
 export function roomProfileEditorValues(state: TogetherState, userId: string, groupId: string, activityId?: string): Required<GroupMemberPresentation> {

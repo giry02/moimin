@@ -7,8 +7,9 @@ import { isChatMemberMentions } from './chatMentions.ts';
 import { isSafeTogetherImageUrl, isTogetherPhotoAttachments } from './contentMedia.ts';
 import { roomIdForGroup, roomIdForActivity, type GroupDiscoveryProfile, type GroupPublicActivitySnapshot, type TogetherActivity, type TogetherApplication, type TogetherGroup, type TogetherMember, type TogetherMessage, type TogetherMedia, type TogetherPhotoAttachment, type TogetherPost, type TogetherState } from './model.ts';
 import { isTogetherState, type TogetherRepository } from './repository.ts';
+import { canUseRoomProfiles } from './roomIdentity.ts';
 
-export type MoiminGroupAction = 'publish' | 'unpublish' | 'transfer' | 'leave' | 'join' | 'withdraw' | 'approve' | 'decline' | 'block' | 'unblock' | 'send' | 'delete-message';
+export type MoiminGroupAction = 'publish' | 'unpublish' | 'transfer' | 'leave' | 'join' | 'withdraw' | 'approve' | 'decline' | 'block' | 'unblock' | 'send' | 'delete-message' | 'avatar';
 export type MoiminWorkspaceAction = 'create-appointment' | 'edit-appointment' | 'appointment-status' | 'send' | 'message-reaction' | 'rsvp' | 'arrival' | 'post' | 'comment' | 'like' | 'album-photo' | 'album-comment';
 type RpcName = 'moimin_group_feed' | 'moimin_group_command' | 'moimin_workspace_feed' | 'moimin_workspace_command' | 'moimin_board_photos' | 'moimin_history';
 export type HistoryKind = 'messages' | 'posts';
@@ -32,6 +33,7 @@ export interface MoiminCloudRepository extends TogetherRepository {
   isSharedActivity(activityId: string): boolean;
   isSharedPost(postId: string): boolean;
   photoCount(postId: string): number;
+  photoPreview(postId: string): TogetherPhotoAttachment | undefined;
   loadPhotos(groupId: string, postId: string, signal: AbortSignal): Promise<TogetherPhotoAttachment[]>;
   workspaceEnabled: boolean;
   revision(groupId: string): number;
@@ -73,7 +75,7 @@ interface CloudGroup {
   messages: TogetherMessage[];
 }
 
-interface WorkspacePost extends TogetherPost { photoCount: number }
+interface WorkspacePost extends TogetherPost { photoCount: number; previewPhoto?: TogetherPhotoAttachment }
 interface WorkspaceFeed { media: TogetherMedia[]; activities: TogetherActivity[]; posts: WorkspacePost[]; messages: TogetherMessage[] }
 const emptyWorkspace: WorkspaceFeed = { media: [], activities: [], posts: [], messages: [] };
 
@@ -88,7 +90,8 @@ function publicImage(value: unknown): string {
 
 function readMember(value: unknown): TogetherMember {
   if (!object(value) || !uuid(value.id) || typeof value.name !== 'string' || !value.name.trim() || [...value.name].length > 80) return fail();
-  return { id: value.id, name: value.name };
+  const avatar = typeof value.avatar === 'string' && value.avatar.startsWith('/api/media/') ? publicImage(value.avatar) : '';
+  return { id: value.id, name: value.name, ...(avatar ? { avatar } : {}) };
 }
 
 function readApplication(value: unknown, groupId: string): { application: TogetherApplication; member: TogetherMember } {
@@ -147,7 +150,13 @@ function readWorkspace(value: unknown, activityId?: string, previews = false): W
   const posts = value.posts.map(post => {
     if (!object(post) || !id(post.id) || !id(post.groupId) || post.activityId !== undefined && !id(post.activityId)
       || typeof post.photoCount !== 'number' || !Number.isInteger(post.photoCount) || post.photoCount < 0 || post.photoCount > 4) return fail();
-    return post as unknown as WorkspacePost;
+    const { previewPhoto: candidate, ...fields } = post;
+    const previewPhoto = post.photoCount > 0 && object(candidate) && uuid(candidate.id)
+      && candidate.url === '/api/media/' + candidate.id && typeof candidate.caption === 'string'
+      && candidate.caption.length <= 300
+      ? { id: candidate.id, url: candidate.url, caption: candidate.caption }
+      : undefined;
+    return { ...fields, previewPhoto } as unknown as WorkspacePost;
   });
   const messages = activityId ? value.messages.map(item => readMessage(item, roomIdForActivity(activityId))) : [];
   if (previews && !activityId && value.previews !== undefined) {
@@ -183,8 +192,10 @@ function readFeed(data: unknown, actorId: string, groupId?: string, previews = f
     const members = isMember ? records : [];
     const applications = (actorId ? value.applications : []).map(item => readApplication(item, value.id as string))
       .filter(entry => actorId === value.ownerId || entry.member.id === actorId);
-    const groupProfiles = value.kind === 'HOBBY' || value.kind === 'GUIDE' ? Object.fromEntries(members.map(member =>
-      [member.id, { nickname: boundedText(withoutControl(member.name), 40), introduction: '' }])) : undefined;
+    const groupProfiles = members.length
+      ? Object.fromEntries(members.map(member => [member.id, {
+        nickname: boundedText(withoutControl(member.name), 40), introduction: '', ...(member.avatar ? { avatar: member.avatar } : {}),
+      }])) : undefined;
     const activities = value.publicActivities.map(item => readActivity(item, value.id as string));
     const messages = isMember && groupId ? value.messages.map(item => readMessage(item, roomIdForGroup(groupId)))
       : isMember && previews ? value.messages.slice(-1).map(item => readMessage(item, roomIdForGroup(value.id as string))) : [];
@@ -283,7 +294,9 @@ function project(base: TogetherState, rows: Iterable<CloudGroup>, knownGroupIds:
   const retained = (groupId: string) => !replacedExamples.has(groupId) && (!knownGroupIds.has(groupId) || localOwnedIds.has(groupId));
   const members = new Map(base.members.map(member => [member.id, member]));
   for (const row of selected) for (const member of [...row.members, ...row.applicants]) {
-    if (!members.has(member.id)) members.set(member.id, row.group.memberPresentations ? { id: member.id, name: '모임원' } : member);
+    if (!members.has(member.id)) {
+      members.set(member.id, { id: member.id, name: canUseRoomProfiles(row.group) ? '모임원' : member.name });
+    }
   }
   const ownedById = new Map(base.groups.filter(group => localOwnedIds.has(group.id)).map(group => [group.id, group]));
   const activitiesById = new Map(base.activities.filter(activity => retained(activity.groupId) && !knownActivityIds.has(activity.id)).map(activity => [activity.id, activity]));
@@ -302,7 +315,10 @@ function project(base: TogetherState, rows: Iterable<CloudGroup>, knownGroupIds:
       ...selected.map(({ group }) => {
         const owned = ownedById.get(group.id);
         const ownProfile = owned?.memberPresentations?.[actorId];
-        return { ...owned, ...group, ...(ownProfile ? { memberPresentations: { ...group.memberPresentations, [actorId]: ownProfile } } : {}) };
+        const ownPresentation = ownProfile && isLocalBackend()
+          ? { ...ownProfile, avatar: group.memberPresentations?.[actorId]?.avatar }
+          : ownProfile;
+        return { ...owned, ...group, ...(ownPresentation ? { memberPresentations: { ...group.memberPresentations, [actorId]: ownPresentation } } : {}) };
       })],
     members: [...members.values()],
     activities: [...activitiesById.values()],
@@ -566,6 +582,7 @@ export function createMoiminCloudRepository(base: TogetherRepository, actorId: s
     isSharedActivity: activityId => knownActivityIds.has(activityId),
     isSharedPost: postId => workspace.posts.some(post => post.id === postId),
     photoCount: postId => workspace.posts.find(post => post.id === postId)?.photoCount ?? 0,
+    photoPreview: postId => workspace.posts.find(post => post.id === postId)?.previewPhoto,
     async loadPhotos(groupId, postId, signal) {
       const photos = await transport(actorId, 'moimin_board_photos', { p_group_id: groupId, p_post_id: postId }, signal);
       if (!isTogetherPhotoAttachments(photos)) return fail();

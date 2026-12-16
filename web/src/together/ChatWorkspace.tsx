@@ -136,7 +136,7 @@ export default function ChatWorkspace({ draftMemory, history, searchMemory, summ
     const style = getComputedStyle(element);
     const border = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
     const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
-    const minimum = parseFloat(style.minHeight) || 46;
+    const minimum = parseFloat(style.minHeight) || 54;
     let maximum = (parseFloat(style.lineHeight) || 24) * 4 + padding + border;
     const form = element.closest('form');
     if (dock.current?.querySelector('.tg-composer-extras') && form) {
@@ -309,16 +309,27 @@ export default function ChatWorkspace({ draftMemory, history, searchMemory, summ
       workspace.current.style.setProperty('--chat-dock-height', `${dock.current?.getBoundingClientRect().height || 76}px`);
     };
     const resized = () => { resizeComposer(); updateMetrics(); };
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(resized);
+    let frame = 0;
+    const scheduleResize = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => { frame = 0; resized(); });
+    };
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(scheduleResize);
     if (headerElement) observer?.observe(headerElement);
     if (dock.current) observer?.observe(dock.current);
     if (input.current) observer?.observe(input.current);
     if (container) observer?.observe(container);
-    window.addEventListener('resize', resized);
-    window.visualViewport?.addEventListener('resize', resized);
-    window.visualViewport?.addEventListener('scroll', resized);
+    window.addEventListener('resize', scheduleResize);
+    window.visualViewport?.addEventListener('resize', scheduleResize);
+    window.visualViewport?.addEventListener('scroll', scheduleResize);
     resized();
-    return () => { observer?.disconnect(); window.removeEventListener('resize', resized); window.visualViewport?.removeEventListener('resize', resized); window.visualViewport?.removeEventListener('scroll', resized); };
+    return () => {
+      cancelAnimationFrame(frame);
+      observer?.disconnect();
+      window.removeEventListener('resize', scheduleResize);
+      window.visualViewport?.removeEventListener('resize', scheduleResize);
+      window.visualViewport?.removeEventListener('scroll', scheduleResize);
+    };
   }, [canWrite]);
   useEffect(() => {
     if (canWrite) return;
@@ -361,16 +372,16 @@ export default function ChatWorkspace({ draftMemory, history, searchMemory, summ
     <header ref={header} className="tg-chat-header">
       <button type="button" className="tg-icon" aria-label="이전 화면으로 돌아가기" onClick={() => onBack ? onBack() : onNavigate(activity ? `activity-${activity.id}` : `group-${group.id}`)}><ArrowLeft size={20}/></button>
       <h1><button type="button" className="tg-chat-room-title" aria-label={`${activity?.title || group.name} · 화면과 대화방 이동`} aria-haspopup="dialog" onClick={() => setViewOpen(true)}><span><strong>{activity?.title || group.name}</strong><small>{activity ? group.spaceType === 'ACTIVITY' ? '약속 대화' : `${group.name} · 약속 대화` : '모임 전체 대화'}</small></span><ChevronDown size={15}/></button></h1>
-      <button type="button" className="tg-chat-summary-action" onClick={() => onSummary(boundary)} aria-label={summaryResumable ? "대화 요약 이어보기" : unread.length ? `대화 요약 · 안 읽은 대화 ${unread.length}개` : "대화 요약"} title={summaryResumable ? "대화 요약 이어보기" : "대화 요약"}><Sparkles size={20} className="tg-chat-summary-icon" aria-hidden="true"/><span className="tg-chat-summary-label">요약</span>{unread.length > 0 && <span className="tg-chat-summary-dot" aria-hidden="true"/>}</button>
+      <button type="button" className="tg-chat-summary-action" onClick={() => onSummary(boundary)} aria-label={summaryResumable ? "대화 요약 이어보기" : unread.length ? `대화 요약 · 안 읽은 대화 ${unread.length}개` : "대화 요약"} title={summaryResumable ? "대화 요약 이어보기" : "대화 요약"}><Sparkles size={20} className="tg-chat-summary-icon" aria-hidden="true"/><span className="tg-chat-summary-label">{summaryResumable ? "요약 이어보기" : "대화 요약"}</span>{unread.length > 0 && <span className="tg-chat-summary-dot" aria-hidden="true"/>}</button>
       <button type="button" className="tg-icon" aria-label="대화 검색 열기" aria-haspopup="dialog" onClick={() => setSearchOpen(true)}><Search size={20}/></button>
       <button type="button" className="tg-icon" aria-label="대화 설정" aria-haspopup="dialog" onClick={() => setMoreOpen(true)}><MoreHorizontal size={22}/></button>
     </header>
-    {contextLabels.length > 0 && <div className="tg-chat-context" role="region" aria-label="공지와 진행 상황">
-      <button type="button" className="tg-chat-context-entry" aria-label={`${contextLabels.join(' · ')} 확인`} aria-haspopup="dialog" onClick={() => setContextOpen(true)}>
-        {notices.length ? <Bell size={16}/> : <ListChecks size={16}/>}
-        <span>{notices.length ? `공지 · ${notices[0].title}` : contextLabels.join(' · ')}</span><ChevronRight size={16}/>
-      </button>
-    </div>}
+    <div className={`tg-chat-context tg-chat-quickbar${contextLabels.length ? ' has-context' : ''}`} role="region" aria-label="이 대화방의 공지와 빠른 이동">
+      {contextLabels.length > 0 && <button type="button" className="tg-chat-context-entry" aria-label={`${contextLabels.join(' · ')} 확인`} aria-haspopup="dialog" onClick={() => setContextOpen(true)}>{notices.length ? <Bell size={16}/> : <ListChecks size={16}/>}<span>{notices.length ? `공지 ${notices.length}` : `진행 ${pollCount + taskCount + challengeCount}`}</span></button>}
+      <button type="button" aria-label={activity ? '이 약속 일정과 지도 보기' : '모임 약속·여행 보기'} onClick={() => onOpenView ? onOpenView(activity ? 'schedule' : 'activities') : onNavigate(activity ? `activity-${activity.id}` : `group-${group.id}`)}><CalendarDays size={16}/><span>일정</span></button>
+      {onParticipation && <button type="button" aria-label={`이 대화방 투표 보기${pollCount ? ` · ${pollCount}개 진행 중` : ''}`} onClick={() => onParticipation('poll')}><BarChart3 size={16}/><span>투표</span>{pollCount > 0 && <small>{pollCount}</small>}</button>}
+      {onResources && <button type="button" aria-label="대화방 자료 모아보기" onClick={onResources}><FolderOpen size={16}/><span>자료</span></button>}
+    </div>
     <div className="tg-chat tg-room-stream" ref={stream} role="region" aria-label="채팅 대화">
       {history && <HistoryButton kind="messages" repository={history} onBefore={rememberPosition}/>}
       {!shown.length && <div className="tg-empty"><MessageCircle size={28}/><h2>{canWrite ? '첫 인사를 나눠보세요' : '남아 있는 대화가 없어요'}</h2><p>이 방의 모임원끼리 대화를 확인해요.</p></div>}
@@ -395,7 +406,7 @@ export default function ChatWorkspace({ draftMemory, history, searchMemory, summ
           <article data-message id={`tg-message-${message.id}`} className={`tg-chat-message ${mine ? 'mine' : ''} ${highlight === message.id ? 'tg-highlight' : ''} ${selected ? 'tg-message-selected' : ''}`} onKeyDown={event => {
             if (event.key === 'Escape' && selected) { event.preventDefault(); event.stopPropagation(); closeMessageActions(true); }
           }}>
-            {!mine && (canOpenProfile ? <button type="button" className="tg-chat-avatar-button" aria-label={`${author}님 프로필 보기`} onClick={() => onMemberProfile?.(message.authorId)}><MemberAvatar name={author} avatar={avatar}/></button> : <span className="tg-chat-avatar-button" aria-hidden="true"><MemberAvatar name={author} avatar={avatar}/></span>)}
+            {!mine && (canOpenProfile ? <button type="button" className="tg-chat-avatar-button" aria-label={`${author}님 프로필 보기`} onClick={() => onMemberProfile?.(message.authorId)}><MemberAvatar name={author} avatar={avatar} loading="lazy"/></button> : <span className="tg-chat-avatar-button" aria-hidden="true"><MemberAvatar name={author} avatar={avatar} loading="lazy"/></span>)}
             <div>
               {!mine && <div className="tg-message-meta">{canOpenProfile ? <button type="button" className="tg-chat-author-button" aria-label={`${author}님 프로필 보기`} onClick={() => onMemberProfile?.(message.authorId)}>{author}</button> : <small>{author}</small>}<small>{time}</small></div>}
               <div className="tg-message-content">
@@ -456,13 +467,37 @@ export default function ChatWorkspace({ draftMemory, history, searchMemory, summ
           setEmojiOpen(false);
         } finally { sending.current = false; setSendBusy(false); }
       }}>
-        <button className="tg-icon" type="button" aria-label="대화에 추가 · 도우미와 도구" aria-haspopup="dialog" onClick={() => setAddOpen(true)}><Plus size={21}/></button><textarea ref={input} id="tg-chat-input" aria-label="메시지" placeholder="메시지 입력" value={body} onChange={event => { setBody(event.target.value); setCaret(event.target.selectionStart); setDismissedMention(''); }} onSelect={event => setCaret(event.currentTarget.selectionStart)} onFocus={() => setInputFocused(true)} onBlur={() => setInputFocused(false)} onCompositionStart={() => setComposing(true)} onCompositionEnd={event => { setComposing(false); setCaret(event.currentTarget.selectionStart); }} onKeyDown={event => {
-          if (composing || event.nativeEvent.isComposing || event.keyCode === 229) return;
-          if (mentionCandidates.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) { event.preventDefault(); setMentionIndex(value => (value + (event.key === 'ArrowDown' ? 1 : -1) + mentionCandidates.length) % mentionCandidates.length); }
-          else if (mentionCandidates.length && event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); chooseMention(mentionCandidates[Math.min(mentionIndex, mentionCandidates.length - 1)].userId); }
-          else if (mentionCandidates.length && event.key === 'Escape') { event.preventDefault(); setDismissedMention(mentionKey); }
-          else if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); }
-        }} aria-autocomplete="list" aria-controls={mentionCandidates.length ? 'tg-chat-mention-suggestions' : undefined} aria-activedescendant={mentionCandidates.length ? `tg-chat-mention-option-${Math.min(mentionIndex, mentionCandidates.length - 1)}` : undefined} enterKeyHint="send" maxLength={4000} rows={1}/><button className="tg-icon" type="button" aria-label="이모티콘 선택" aria-expanded={emojiOpen} onClick={() => setEmojiOpen(value => !value)}><Smile size={21}/></button><button className="tg-primary tg-icon" type="submit" aria-label="메시지 보내기" disabled={sendBusy || (!body.trim() && !sticker) || Boolean(replyId && !reply)}><Send size={18}/></button>
+        <button className="tg-icon" type="button" aria-label="대화에 추가 · 도우미와 도구" aria-haspopup="dialog" onClick={() => setAddOpen(true)}><Plus size={22}/></button>
+        <div className="tg-message-entry">
+          <textarea ref={input} id="tg-chat-input" aria-label="메시지" placeholder="메시지 입력" value={body}
+            onChange={event => { setBody(event.target.value); setCaret(event.target.selectionStart); setDismissedMention(''); }}
+            onSelect={event => setCaret(event.currentTarget.selectionStart)}
+            onFocus={() => setInputFocused(true)} onBlur={() => setInputFocused(false)}
+            onCompositionStart={() => setComposing(true)}
+            onCompositionEnd={event => { setComposing(false); setCaret(event.currentTarget.selectionStart); }}
+            onKeyDown={event => {
+              if (composing || event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (mentionCandidates.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+                event.preventDefault();
+                const direction = event.key === 'ArrowDown' ? 1 : -1;
+                setMentionIndex(value => (value + direction + mentionCandidates.length) % mentionCandidates.length);
+              } else if (mentionCandidates.length && event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault();
+                chooseMention(mentionCandidates[Math.min(mentionIndex, mentionCandidates.length - 1)].userId);
+              } else if (mentionCandidates.length && event.key === 'Escape') {
+                event.preventDefault();
+                setDismissedMention(mentionKey);
+              } else if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+                event.preventDefault();
+                event.currentTarget.form?.requestSubmit();
+              }
+            }} aria-autocomplete="list" aria-controls={mentionCandidates.length ? 'tg-chat-mention-suggestions' : undefined}
+            aria-activedescendant={mentionCandidates.length ? `tg-chat-mention-option-${Math.min(mentionIndex, mentionCandidates.length - 1)}` : undefined}
+            enterKeyHint="send" maxLength={4000} rows={1}/>
+          <button className="tg-icon" type="button" aria-label="이모티콘 선택" aria-expanded={emojiOpen}
+            onClick={() => setEmojiOpen(value => !value)}><Smile size={21}/></button>
+        </div>
+        <button className="tg-primary tg-icon" type="submit" aria-label="메시지 보내기" disabled={sendBusy || (!body.trim() && !sticker) || Boolean(replyId && !reply)}><Send size={20}/></button>
       </form>
       </>}
     </div>
@@ -492,10 +527,7 @@ export default function ChatWorkspace({ draftMemory, history, searchMemory, summ
       {activity && group.spaceType !== 'ACTIVITY' && <button type="button" onClick={() => { setViewOpen(false); onNavigate(`group-${group.id}`); }}><Users size={17}/>모임 화면으로</button>}
     </div></BottomSheet>}
     {moreOpen && <BottomSheet title="대화 설정" description={activity?.title || group.name} onClose={() => setMoreOpen(false)}><div className="tg tg-room-options">
-      <button type="button" onClick={() => { setMoreOpen(false); if (onOpenView) onOpenView(activity ? 'schedule' : 'activities'); else onNavigate(activity ? `activity-${activity.id}` : `group-${group.id}`); }}><CalendarDays size={17}/>{activity ? '이 약속 일정과 지도 보기' : '모임 약속·여행 보기'}</button>
-      {onParticipation && <button type="button" onClick={() => { setMoreOpen(false); onParticipation('poll'); }}><BarChart3 size={17}/>투표 보기{pollCount > 0 && <small>{pollCount}개 진행 중</small>}</button>}
       {ownProfileAction && <button type="button" onClick={() => { setMoreOpen(false); ownProfileAction(); }}><Users size={17}/>{usesRoomProfiles ? '이 방의 멀티프로필' : '내 프로필'}</button>}
-      {onResources && <button type="button" onClick={() => { setMoreOpen(false); onResources(); }}><FolderOpen size={17}/>사진·일정·투표 모아보기</button>}
       <button type="button" onClick={() => { setMoreOpen(false); onSummary(boundary); }}><MessageCircle size={17}/>대화 요약{unread.length > 0 && <small>안 읽은 대화 {unread.length}개</small>}</button>
       {unread[0] && <button type="button" onClick={() => { setMoreOpen(false); onSource(unread[0].id); }}><MessageCircle size={17}/>첫 안 읽은 대화로 이동</button>}
       {onToggleMute && <button type="button" onClick={onToggleMute}>{state.mutedRooms.includes(roomId) ? <BellOff size={17}/> : <Bell size={17}/>}{state.mutedRooms.includes(roomId) ? '대화 알림 켜기' : '대화 알림 끄기'}</button>}

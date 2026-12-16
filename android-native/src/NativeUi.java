@@ -57,15 +57,49 @@ abstract class NativeUi extends Activity {
     }
     TextView limit(TextView v,int lines){v.setMaxLines(lines);v.setEllipsize(TextUtils.TruncateAt.END);return v;}
 
+    GradientDrawable chatBubble(boolean own) {
+        GradientDrawable bubble = bg(own ? 0xffffede6 : WHITE, 16);
+        bubble.setStroke(dp(1), own ? 0xfff7dfd3 : LINE);
+        float rounded = dp(16), leading = dp(own ? 16 : 4), trailing = dp(own ? 4 : 16);
+        bubble.setCornerRadii(new float[]{leading, leading, trailing, trailing, rounded, rounded, rounded, rounded});
+        return bubble;
+    }
+    TextView chatSendButton(EditText input, Runnable send) {
+        TextView button = txt("전송", 15, 0xff492f27, true);
+        button.setGravity(Gravity.CENTER);
+        button.setSingleLine(true);
+        button.setMinWidth(dp(64));
+        button.setMinHeight(dp(60));
+        pad(button, 12, 9);
+        int[] disabled = {-android.R.attr.state_enabled};
+        int[] enabled = {android.R.attr.state_enabled};
+        GradientDrawable active = bg(0xfff4c6b6, 14);
+        active.setStroke(dp(1), 0xffe9ae9b);
+        StateListDrawable colors = new StateListDrawable();
+        colors.addState(disabled, border(0xffefeeeb, 14));
+        colors.addState(enabled, active);
+        button.setBackground(colors);
+        button.setTextColor(new ColorStateList(new int[][]{disabled, enabled}, new int[]{0xff71665e, 0xff492f27}));
+        tappable(button, send);
+        button.setEnabled(!input.getText().toString().trim().isEmpty());
+        input.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence text, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable text) {
+                button.setEnabled(!text.toString().trim().isEmpty());
+            }
+        });
+        return button;
+    }
     void addChatQuote(LinearLayout bubble, String author, String original, boolean own) {
         // Measure the quote independently from a one-character reply.
         bubble.setMinimumWidth(dp(182));
         LinearLayout quote = col();
         quote.setMinimumWidth(dp(156));
-        quote.setBackground(bg(own ? 0xff353635 : 0xffe7e8e8, 9));
+        quote.setBackground(bg(own ? 0xfff8dfd4 : 0xfff1f3ef, 9));
         pad(quote, 9, 7);
-        int titleColor = own ? WHITE : INK;
-        int textColor = own ? 0xffdddddd : GRAY;
+        int titleColor = 0xff47695a;
+        int textColor = 0xff624d44;
         String title = author.isEmpty() ? "이전 메시지에 답장"
                 : author + ("나".equals(author) ? "에게 답장" : "님에게 답장");
         quote.addView(limit(txt(title, 12, titleColor, true), 1), WRAP, WRAP);
@@ -130,7 +164,17 @@ abstract class NativeUi extends Activity {
     }
     LinearLayout screen(String title,boolean leading){
         dismissKeys();
-        LinearLayout root=col();root.setBackgroundColor(PAPER);root.setFocusableInTouchMode(true);
+        FrameLayout windowContent = new FrameLayout(this);
+        windowContent.setBackgroundColor(PAPER);
+        LinearLayout root = new LinearLayout(this) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                int width = Math.min(MeasureSpec.getSize(widthSpec), dp(460));
+                super.onMeasure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), heightSpec);
+            }
+        };
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setFocusableInTouchMode(true);
+        windowContent.addView(root, new FrameLayout.LayoutParams(MATCH, MATCH, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         header=row();header.setPadding(dp(leading?4:16),dp(4),dp(10),dp(4));header.setMinimumHeight(dp(56));
         if(leading)header.addView(action("arrowleft","뒤로",this::back));
         if(!TextUtils.isEmpty(title)){
@@ -151,11 +195,26 @@ abstract class NativeUi extends Activity {
             }
             root.addView(nav,MATCH,WRAP);
         }
-        setContentView(root);SafeInsets.apply(getWindow(),root);root.requestFocus();return body;
+        setContentView(windowContent);
+        SafeInsets.apply(getWindow(), windowContent);
+        root.requestFocus();
+        return body;
     }
     private InputStream imageStream(String path) throws Exception{
         if(path.startsWith("content://"))return getContentResolver().openInputStream(Uri.parse(path));
         return getAssets().open(path);
+    }
+    private String bundledPhotoPath(String path) {
+        if (path.startsWith("/media/catalog/") && !path.contains("..")
+                && path.matches("/media/catalog/[A-Za-z0-9_./-]+")) return path.substring(1);
+        return path;
+    }
+    private void loadPhotoPlaceholder(ImageView view) {
+        runOnUiThread(() -> {
+            if (isDestroyed()) return;
+            view.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            view.setImageDrawable(iconDraw("image", 0xffafa99f, 24));
+        });
     }
     ImageView photo(String path,int size,int radius){
         ImageView v=new ImageView(this);v.setScaleType(ImageView.ScaleType.CENTER_CROP);v.setLayoutParams(lp(dp(size),dp(size)));
@@ -163,7 +222,8 @@ abstract class NativeUi extends Activity {
         if(path==null||path.isEmpty()){
             v.setImageDrawable(iconDraw("mappin",0xffafa99f,26));v.setScaleType(ImageView.ScaleType.CENTER);return v;
         }
-        String key=path+"@"+size;Bitmap previous=cache.get(key);
+        String source = bundledPhotoPath(path);
+        String key=source+"@"+size;Bitmap previous=cache.get(key);
         if(previous!=null){v.setImageBitmap(previous);return v;}
         int target=Math.min(1440,dp(size));
         pictures.execute(()->{
@@ -171,13 +231,15 @@ abstract class NativeUi extends Activity {
             Bitmap image=cache.get(key);
             if(image==null){
                 BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;
-                try(InputStream in=imageStream(path)){BitmapFactory.decodeStream(in,null,o);}catch(Exception ignored){return;}
-                if(o.outWidth<=0||o.outHeight<=0)return;
+                try(InputStream in=imageStream(source)){BitmapFactory.decodeStream(in,null,o);}
+                catch(Exception unavailable){loadPhotoPlaceholder(v);return;}
+                if(o.outWidth<=0||o.outHeight<=0){loadPhotoPlaceholder(v);return;}
                 o.inSampleSize=1;
                 while(Math.max(o.outWidth,o.outHeight)/o.inSampleSize>=target*2)o.inSampleSize*=2;
                 o.inJustDecodeBounds=false;
-                try(InputStream in=imageStream(path)){image=BitmapFactory.decodeStream(in,null,o);}catch(Exception ignored){return;}
-                if(image==null)return;
+                try(InputStream in=imageStream(source)){image=BitmapFactory.decodeStream(in,null,o);}
+                catch(Exception unavailable){loadPhotoPlaceholder(v);return;}
+                if(image==null){loadPhotoPlaceholder(v);return;}
                 cache.put(key,image);
             }
             Bitmap ready=image;

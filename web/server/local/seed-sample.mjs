@@ -17,6 +17,7 @@ const sampleId = (source, kind = '') => {
   return 'sample-' + kind + source;
 };
 const reservedEmail = role => 'sample-' + role + '@moimin.example.test';
+const sampleEmail = (id, viewerId) => reservedEmail(id === viewerId ? 'owner' : id === 'example-parent' ? 'member' : sampleId(id).slice(7));
 const utcDate = value => new Date(value).toISOString().slice(0, 10);
 const timestamp = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
 const asUuid = key => {
@@ -69,15 +70,52 @@ const blankDiscovery = {
   welcome: '', joinGuide: '', joinMode: 'APPROVAL',
 };
 
+function importAvatars(db, root, catalog, storePhoto, importedAt) {
+  const avatars = new Map(catalog.members.filter(member => member.avatar)
+    .map(member => [sampleEmail(member.id, catalog.viewerId), member]));
+  const approved = db.prepare('SELECT p.uid, p.created, u.email FROM people p JOIN users u ON u.id=p.uid'
+    + " JOIN clubs c ON c.id=p.gid WHERE p.gid=? AND p.status='APPROVED' AND json_extract(c.profile,'$.sampleSourceId')=?");
+  const alreadyHasPhoto = db.prepare('SELECT 1 FROM media WHERE gid=? AND ref=? LIMIT 1');
+  let count = 0;
+  for (const group of catalog.groups) {
+    const candidates = new Set([group.ownerId, ...group.memberIds,
+      ...catalog.applications.filter(application => application.groupId === group.id).map(application => application.userId)]);
+    const gid = sampleId(group.id);
+    for (const person of approved.all(gid, group.id)) {
+      const source = avatars.get(person.email);
+      if (!source || !candidates.has(source.id)) continue;
+      // Legacy sample memberships were created at import. A later join with a
+      // reused sample email does not inherit the deleted member's profile photo.
+      if (importedAt && person.created !== importedAt) continue;
+      const ref = 'avatar:' + person.uid;
+      if (alreadyHasPhoto.get(gid, ref)) continue;
+      const image = localPhoto(root, source.avatar);
+      if (!image) continue;
+      storePhoto(gid, person.uid, ref, image.data, image.mime);
+      count++;
+    }
+  }
+  return count;
+}
+
 export async function seedSample(api, directory, { password, now = new Date() } = {}) {
   const { root, catalog } = loadCatalog(directory);
   const { db, auth, groups } = api;
   db.exec(`CREATE TABLE IF NOT EXISTS fixture_imports(
     id TEXT PRIMARY KEY, imported_at TEXT NOT NULL, summary TEXT NOT NULL
   ) STRICT`);
-  const completed = db.prepare('SELECT summary FROM fixture_imports WHERE id=?');
-  const existing = completed.get(catalogVersion);
-  if (existing) return { ...JSON.parse(existing.summary), alreadyImported: true };
+  const completed = db.prepare('SELECT imported_at, summary FROM fixture_imports WHERE id=?');
+  const backfill = (existing, storePhoto) => {
+    const summary = JSON.parse(existing.summary);
+    if (summary.avatars === undefined) {
+      summary.avatars = importAvatars(db, root, catalog, storePhoto, existing.imported_at);
+      db.prepare('UPDATE fixture_imports SET summary=? WHERE id=?').run(JSON.stringify(summary), catalogVersion);
+    }
+    return { ...summary, alreadyImported: true };
+  };
+  if (completed.get(catalogVersion)) {
+    return groups.importSample(storePhoto => backfill(completed.get(catalogVersion), storePhoto));
+  }
 
   const viewer = catalog.members.find(member => member.id === catalog.viewerId);
   if (!viewer) throw new Error('Sample host missing');
@@ -86,9 +124,8 @@ export async function seedSample(api, directory, { password, now = new Date() } 
   for (const source of catalog.members) {
     const id = source.id;
     if (seededUsers.has(id)) throw new Error('Duplicate sample member');
-    const handle = id === catalog.viewerId ? 'owner' : id === 'example-parent' ? 'member' : sampleId(id).slice(7);
     const insert = await auth.prepareProvision({
-      email: reservedEmail(handle),
+      email: sampleEmail(id, catalog.viewerId),
       displayName: source.name,
       password: (emailable.has(id) && password) || randomBytes(24).toString('base64url'),
     });
@@ -97,7 +134,7 @@ export async function seedSample(api, directory, { password, now = new Date() } 
 
   return groups.importSample(storePhoto => {
     const existing = completed.get(catalogVersion);
-    if (existing) return { ...JSON.parse(existing.summary), alreadyImported: true };
+    if (existing) return backfill(existing, storePhoto);
     const accounts = new Map(Array.from(seededUsers, ([id, insert]) => [id, insert()]));
     const account = id => {
       const row = accounts.get(id);
@@ -248,6 +285,7 @@ export async function seedSample(api, directory, { password, now = new Date() } 
       'polls', 'invites', 'sharedJournals', 'placeFeedback', 'readCursors', 'mutedRooms']) {
       if (catalog[section] !== undefined) insertSnapshot.run(section, JSON.stringify(catalog[section]));
     }
+    output.avatars = importAvatars(db, root, catalog, storePhoto);
     db.prepare('INSERT INTO fixture_imports VALUES(?,?,?)').run(catalogVersion, now.toISOString(), JSON.stringify(output));
     return output;
   });

@@ -34,7 +34,8 @@ export function createLocalApi(options={}) {
   const origin=options.origin || process.env.MOIMIN_ORIGIN;
   if (origin && (new URL(origin).origin!==origin || !origin.startsWith('https://') && !localOrigin.test(origin))) throw new Error('Invalid MOIMIN_ORIGIN');
   const auth=createAuth(db,{...options.auth,origin,onDelete:uid=>groups.onDelete(uid)});
-  const groups=createGroups(db,directory);
+  const mediaDirectory = resolve(options.mediaDirectory || process.env.MOIMIN_MEDIA_DIR || resolve(directory, 'objects'));
+  const groups=createGroups(db,mediaDirectory);
   db.exec(`CREATE TABLE IF NOT EXISTS route_daily(
     uid TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     day INTEGER NOT NULL, requests INTEGER NOT NULL
@@ -67,7 +68,7 @@ export function createLocalApi(options={}) {
       const allowed=groups.member(groupId,s.uid);
       if(!allowed && !changes.has(kind)) continue;
       if(s.groupId && s.groupId!==groupId) continue;
-      if(s.activityId && !changes.has(kind) && change.activityId!==s.activityId) continue;
+      if(s.activityId && !changes.has(kind) && kind!=='avatar' && change.activityId!==s.activityId) continue;
       // Removed members must invalidate private data. Never disclose private chat or group IDs to unrelated accounts.
       if(!allowed && !s.groupId && !s.activityId && !['publish','unpublish','account-deleted','approve','decline','block'].includes(kind)) continue;
       if(!allowed && !groups.wasRelevant(groupId,s.uid) && s.groupId!==groupId && !['publish','unpublish','account-deleted'].includes(kind)) continue;
@@ -113,7 +114,7 @@ export function createLocalApi(options={}) {
       return;
     }
     if(path.startsWith('/api/media/') && !post) {
-      const {mime,data}=groups.media(path.slice(11),uid);
+      const {mime,data}=await groups.media(path.slice(11),uid);
       res.setHeader('Content-Type',mime); res.end(data); return;
     }
     if(path==='/api/catalog/places' && !post) {
@@ -164,7 +165,7 @@ export function createLocalApi(options={}) {
     if(write) {
       const change=groups.command(user,data);
       res.end('{"ok":true}');
-      broadcast(change);
+      if (change.kind !== 'mark-read') broadcast(change);
     } else res.end(JSON.stringify(groups.read(name,data,uid)));
   }
   const server=createServer({requestTimeout:15000,headersTimeout:10000},(req,res)=>{

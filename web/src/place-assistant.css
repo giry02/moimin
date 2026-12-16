@@ -13,6 +13,7 @@ body.spotlog-consumer .phase-sheet .place-assistant :is(select,textarea,input), 
 .place-assistant textarea { resize:vertical; min-height:76px; }
 .place-assistant :is(input,textarea)::placeholder { color:var(--muted); font-size:14px; }
 .place-assistant__filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.place-assistant__filters select { padding-inline:8px; }
 .place-assistant__examples, .place-assistant__actions { display:flex; flex-wrap:wrap; gap:8px; }
 .place-assistant button { display:inline-flex; align-items:center; justify-content:center; gap:6px; max-width:100%; width:auto; min-width:44px; min-height:44px; margin:0; padding:6px 8px; border:1px solid transparent; border-radius:8px; background:transparent; color:var(--ink); box-shadow:none; font:inherit; font-size:14px; font-weight:600; line-height:1.4; overflow-wrap:anywhere; cursor:pointer; }
 .place-assistant button:disabled { opacity:.45; cursor:default; }

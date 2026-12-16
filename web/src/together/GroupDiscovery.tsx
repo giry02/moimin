@@ -70,7 +70,7 @@ function RecruitmentCard({ group, onOpen, onJoin, featured = false, detailed = f
     : <span className="gd-join-mode">{action}</span>;
   const introductionLink = <button type="button" className="gd-group-open" onClick={() => onOpen(group.id)} aria-label={`${group.name} 모임 소개 보기`}>
     <span className="gd-group-photo">{group.cover && failedImage !== group.cover ? <img src={group.cover} alt="" loading="lazy" onError={() => setFailedImage(group.cover)}/> : <span className="gd-photo-fallback" aria-hidden="true">{topic?.emoji || '👥'}</span>}{group.example && <span className="gd-example-badge">예시</span>}</span>
-    <span className="gd-group-copy">{featured && <span className="gd-featured-label">지역·관심사로 둘러볼 모임</span>}<strong>{group.name}</strong>
+    <span className="gd-group-copy"><strong>{group.name}</strong>
       {detailed && introduction && <span className="gd-row-introduction">{introduction}</span>}
       <span className="gd-row-meta">{[[group.region, group.district, group.neighborhood].filter(Boolean).join(' '), subtopic?.label || topic?.label, `${group.memberCount}명`].filter(Boolean).join(' · ')}</span>
       {(featured || !fullCard && !upcoming) && <span className="gd-welcome">{group.welcome}</span>}

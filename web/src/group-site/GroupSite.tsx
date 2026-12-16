@@ -449,12 +449,9 @@ export default function GroupSite() {
           {reportSampleMode && <p className="group-site-demo-note">데모 체험 · 입력한 내용은 이 브라우저에만 저장돼요.</p>}
           <HomeAppointments items={homeAppointments} signedIn={Boolean(uid)} view={homeAppointmentView} onViewChange={setHomeAppointmentView}
             onOpen={id => navigate(`activity-${id}`)} onCalendar={() => navigate('together-calendar')} onNewOneOff={startTemporary} onLogin={login}/>
-          <div className="group-site-feature">
-            <section className="group-site-hero" aria-labelledby="group-site-create-title">
-              <span className="group-site-hero-icon"><Users size={23} aria-hidden="true"/></span>
-              <div className="group-site-hero-copy"><h2 id="group-site-create-title">함께할 사람을 찾아요</h2><p>동네 모임을 찾고, 새 모임을 만들어요.</p></div>
-              <div className="group-site-hero-actions"><button type="button" onClick={startGroup}>{planningAiAvailable ? <Sparkles size={16}/> : <Plus size={16}/>} {createLabel}</button><button type="button" onClick={() => findGroups()}>모임 찾기 <ArrowRight size={16}/></button></div>
-            </section>
+          <div className="group-site-hero-actions" role="group" aria-label="모임 만들기와 찾기">
+            <button type="button" onClick={startGroup}>{planningAiAvailable ? <Sparkles size={16}/> : <Plus size={16}/>} {createLabel}</button>
+            <button type="button" onClick={() => findGroups()}>모임 찾기 <ArrowRight size={16}/></button>
           </div>
           <div className="group-site-discovery"><PublicGroupHome compactLocality title="공개 모임 추천" state={state} filters={effectiveFilters} onFiltersChange={setFilters} onExplore={findGroups} onOpenGroup={openPublicGroup}/></div>
         </div>}
@@ -482,7 +479,10 @@ export default function GroupSite() {
             <button type="button" className="saved-place-row-open" onClick={() => setDetail(place)}><MapPin size={19} aria-hidden="true"/><span>{place.name}<small>{place.area}</small></span></button>
             <button type="button" aria-label={`${place.name} 약속에 사용`} onClick={() => useSavedPlace(place)}>약속에 사용</button>
           </div>)}
-          {!viewer ? <button type="button" onClick={login}>로그인하고 저장한 장소 보기</button> : savedPlaces.length === 0 && <p>약속에서 다시 보고 싶은 장소를 저장해 보세요.</p>}
+          {!viewer ? <button type="button" onClick={login}>로그인하고 저장한 장소 보기</button> : savedPlaces.length === 0 && <>
+            <p>약속에서 다시 보고 싶은 장소를 저장해 보세요.</p>
+            <button type="button" className="group-site-saved-explore" onClick={() => navigate('ai-places')}><MapPin size={16} aria-hidden="true"/>장소 찾기</button>
+          </>}
         </div></>}
         {isGroupRoute && (route !== 'together' || viewer) && <Suspense fallback={<p className="group-site-guest" role="status">모임 화면을 여는 중…</p>}>
           <TogetherApp key={uid || 'guest'} repository={repository} cloudGroups={cloudGroups} showDirectoryTabs={false} route={route} onNavigate={navigate} onBack={back} viewer={viewer} onLogin={login}

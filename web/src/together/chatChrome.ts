@@ -29,7 +29,17 @@ export function selectChatChromeContext(state: TogetherState, userId: string, gr
   // Standalone spaces never acquire a second, group-wide room.
   if (group.spaceType === 'ACTIVITY' && !activity) return empty;
   const roomId = activity ? roomIdForActivity(activity.id) : roomIdForGroup(group.id);
-  const notices = state.notices.filter(item => item.groupId === groupId && (activity ? item.activityId === activity.id : !item.activityId)).slice().reverse();
+  const inRoom = (item: { groupId: string; activityId?: string }) =>
+    item.groupId === groupId && (activity ? item.activityId === activity.id : !item.activityId);
+  const notices = state.notices.filter(inRoom).reverse();
+  if (group.sourceKind === 'SERVER') {
+    const existingNoticeIds = new Set(notices.map(notice => notice.id));
+    const sharedNotices = state.posts
+      .filter(post => post.category === 'NOTICE' && inRoom(post) && !existingNoticeIds.has(post.id))
+      .map(({ id, groupId, activityId, title, body, createdAt }) => ({ id, groupId, activityId, title, body, createdAt }));
+    notices.push(...sharedNotices);
+    notices.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+  }
   const seen = new Set<string>();
   let pollCount = 0, taskCount = 0, challengeCount = 0;
   const messages = state.messages.filter(message => {

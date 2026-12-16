@@ -60,13 +60,35 @@
 .tg-reply-preview > div { flex:1; min-width:0; }
 .tg-reply-preview strong { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:#47695a; }
 .tg-reply-preview p { margin:4px 0 0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; }
-.tg-chat-workspace .tg-composer { gap:8px; }
 .tg-chat-workspace .tg-chat-readonly { margin:0; padding:12px 16px calc(12px + env(safe-area-inset-bottom)); color:var(--muted); font-size:13px; line-height:20px; text-align:center; }
 .tg .tg-chat-workspace .tg-composer-dock { display:flex; flex-direction:column; bottom:var(--chat-bottom-offset,0px); min-width:0; max-height:max(var(--chat-composer-height,calc(76px + env(safe-area-inset-bottom))),calc(var(--chat-viewport-height,100dvh) - var(--chat-header-height,68px) - var(--chat-dock-reserve,120px))); }
 .tg-composer-extras { min-width:0; min-height:0; flex:0 1 auto; overflow-y:auto; overscroll-behavior:contain; }
 .tg-chat-workspace .tg-composer-extras>.chat-expression-picker { width:calc(100% - 24px); margin:10px 12px 0; }
 .tg-chat-workspace .tg-composer-dock>.tg-composer { flex:0 0 auto; }
-.tg .tg-chat-workspace .tg-composer textarea { min-width:0; min-height:46px; max-height:118px; padding:10px 12px; font-size:16px; line-height:24px; resize:none; }
+.tg .tg-chat-workspace .tg-composer { gap:8px; padding-inline:12px; }
+.tg .tg-chat-workspace .tg-composer > .tg-icon {
+  display:grid; place-items:center; width:46px; height:46px; min-height:46px; padding:0; margin-bottom:5px; border-radius:14px;
+}
+.tg .tg-chat-workspace .tg-composer > button[type="submit"] {
+  background:#f4c6b6; color:#492f27; border:1px solid #e9ae9b;
+}
+.tg .tg-chat-workspace .tg-composer > button[type="submit"]:disabled {
+  background:#efeeeb; color:#71665e; border-color:var(--line); opacity:1;
+}
+.tg-message-entry {
+  display:flex; align-items:flex-end; flex:1 1 0; min-width:0;
+  border:1px solid var(--line); border-radius:16px; background:#fff;
+}
+.tg-message-entry:focus-within { border-color:var(--muted); }
+.tg .tg-chat-workspace .tg-message-entry > #tg-chat-input {
+  min-width:0; min-height:54px; max-height:128px; padding:14px 0 14px 14px; border:0;
+  border-radius:16px 0 0 16px; background:transparent; font-size:17px; line-height:26px; resize:none;
+}
+.tg .tg-chat-workspace .tg-message-entry textarea:focus { outline:0; box-shadow:none; }
+.tg .tg-chat-workspace .tg-message-entry > .tg-icon {
+  display:grid; place-items:center; width:44px; height:44px; min-height:44px; padding:0; margin:0 3px 5px 0;
+  border:0; border-radius:12px; background:transparent;
+}
 .tg-room-options { display:grid; gap:20px; }
 .tg-room-options label { display:grid; gap:8px; font-size:14px; font-weight:650; }
 .tg-room-options select { font-size:16px; min-height:48px; }
@@ -93,7 +115,7 @@
 .tg-chat-room-title > svg { flex:none; }
 .tg-chat-room-title strong { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:16px; line-height:22px; font-weight:650; }
 .tg-chat-room-title small { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; line-height:16px; font-weight:400; }
-.tg .tg-chat-summary-action { position:relative; flex:none; min-width:44px; min-height:44px; height:44px; padding:0 4px; border:0; border-radius:8px; background:transparent; color:var(--ink); font-size:14px; font-weight:600; white-space:nowrap; }
+.tg .tg-chat-summary-action { position:relative; flex:none; min-width:64px; min-height:44px; height:44px; padding:0 4px; border:0; border-radius:8px; background:transparent; color:var(--ink); font-size:14px; font-weight:600; white-space:nowrap; }
 .tg .tg-chat-summary-action > .tg-chat-summary-icon { display:none; }
 .tg-chat-summary-dot { position:absolute; top:6px; right:3px; width:6px; height:6px; border-radius:50%; background:var(--accent); }
 @media(max-width:360px) {
@@ -106,9 +128,17 @@
 .tg .tg-chat-context-entry { display:flex; align-items:center; justify-content:flex-start; gap:8px; width:100%; height:44px; min-height:44px; padding:0 16px; border:0; border-radius:0; color:var(--ink); background:transparent; font-size:14px; font-weight:500; }
 .tg-chat-context-entry > span { min-width:0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; }
 .tg-chat-context-entry > svg { flex:none; }
+.tg-chat-workspace .tg-chat-quickbar{display:flex;align-items:stretch;padding:0 12px;gap:4px}
+.tg .tg-chat-quickbar>button{display:flex;align-items:center;justify-content:center;gap:5px;flex:1 1 0;min-width:44px;min-height:44px;height:44px;width:auto;padding:0 3px;border:0;border-radius:0;background:transparent;color:var(--ink);font-size:14px;line-height:20px;white-space:nowrap}
+.tg-chat-quickbar>button>svg{flex:none}.tg .tg-chat-quickbar .tg-chat-context-entry>span{flex:0 1 auto;text-align:center}.tg-chat-quickbar>button>small{font-size:11px;line-height:16px;font-weight:600}
 .tg .tg-history { display:grid; justify-items:center; gap:4px; }
 .tg .tg-history > button { min-height:44px; padding:4px 12px; }
-.tg .tg-board-search summary { min-height:44px; font-weight:500; }
+.tg .tg-board-search summary {
+  display:flex; align-items:center; gap:8px; min-height:44px; font-weight:500; list-style:none;
+}
+.tg-board-search summary::-webkit-details-marker { display:none; }
+.tg-board-search summary > svg:last-child { margin-inline-start:auto; }
+.tg-board-search[open] summary > svg:last-child { transform:rotate(180deg); }
 .tg .tg-board-search input { width:100%; margin-bottom:6px; font-size:16px; }
 .tg .tg-board-search small { display:block; line-height:1.5; }
 .tg-chat-context-panel { display:grid; gap:24px; }

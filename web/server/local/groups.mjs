@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, writeFileSync, unlinkSync, readFileSync, readdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync, unlinkSync, readdirSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isTogetherState } from '../../src/together/repository.ts';
 import { isSafeTogetherImageUrl, isTogetherPhotoAttachments } from '../../src/together/contentMedia.ts';
@@ -34,8 +35,7 @@ const encode = (data, max = 512000) => {
 
 // All metadata commits together. Only immutable byte objects live outside SQLite.
 // Garbage is queued by a transactional trigger and retried after a restart.
-export function createGroups(db, directory) {
-  const objects = join(directory, 'objects');
+export function createGroups(db, objects) {
   mkdirSync(objects, { recursive:true, mode:0o700 });
   db.exec(`
     CREATE TABLE IF NOT EXISTS clubs(
@@ -61,6 +61,10 @@ export function createGroups(db, directory) {
     CREATE INDEX IF NOT EXISTS entry_room ON entries(gid,kind,aid,seq);
     CREATE INDEX IF NOT EXISTS entry_group ON entries(gid,kind,seq);
     CREATE INDEX IF NOT EXISTS entry_author ON entries(author);
+    CREATE TABLE IF NOT EXISTS chat_reads(
+      gid TEXT NOT NULL, aid TEXT NOT NULL, uid TEXT NOT NULL, seq INTEGER NOT NULL,
+      PRIMARY KEY(gid,aid,uid), FOREIGN KEY(gid,uid) REFERENCES people(gid,uid) ON DELETE CASCADE
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS comments(
       id TEXT PRIMARY KEY, post TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
       uid TEXT REFERENCES users ON DELETE SET NULL, parent TEXT, body TEXT NOT NULL, created TEXT NOT NULL
@@ -112,11 +116,17 @@ export function createGroups(db, directory) {
   }
   collect();
   const member = (gid,uid) => !!uid && !!one("SELECT 1 FROM people WHERE gid=? AND uid=? AND status='APPROVED'",gid,uid);
-  function media(key, uid) {
+  async function media(key, uid) {
     check(uuid(key),404);
     const item = one('SELECT m.*, c.published FROM media m JOIN clubs c ON m.gid=c.id WHERE m.id=?',key);
-    check(item && (item.ref==='cover' && item.published || member(item.gid,uid)),404);
-    return { mime:item.mime, data:readFileSync(join(objects,key)) };
+    check(item && (item.ref==='cover' && item.published || member(item.gid,uid))
+      && (!item.ref.startsWith('avatar:') || member(item.gid,item.uid)),404);
+    try {
+      return { mime:item.mime, data:await readFile(join(objects,key)) };
+    } catch (err) {
+      if (err.code==='ENOENT') check(false,404,'PHOTO_NOT_FOUND');
+      throw err;
+    }
   }
   let staged;
   function storePhoto(gid, uid, ref, data, mime, caption='', key=randomUUID()) {
@@ -166,7 +176,9 @@ export function createGroups(db, directory) {
     if (row.kind==='posts') {
       item.likes=marks.map(mark=>mark.uid);
       item.comments=comments(row.id);
-      item.photoCount=one('SELECT count(*) AS n FROM media WHERE gid=? AND ref=?',row.gid,'post:'+row.id).n;
+      const photo = one('SELECT id,caption,count(*) OVER () AS count FROM media WHERE gid=? AND ref=? ORDER BY rowid LIMIT 1',row.gid,'post:'+row.id);
+      item.photoCount=photo?.count ?? 0;
+      if (photo) item.previewPhoto={id:photo.id,url:'/api/media/'+photo.id,caption:photo.caption};
     } else if (!item.deleted && marks.length) {
       item.reactions={};
       for(const mark of marks) (item.reactions[mark.emoji]??=[]).push(mark.uid);
@@ -193,13 +205,32 @@ export function createGroups(db, directory) {
     if (!after && kind==='messages') items.reverse();
     return {items,hasMore:rows.length>limit};
   }
+  const unreadMessages = db.prepare(
+    'SELECT count(*) AS n FROM (SELECT 1 FROM entries WHERE gid=? AND aid=? AND kind=\'messages\''
+    + ' AND seq>coalesce((SELECT seq FROM chat_reads WHERE gid=? AND aid=? AND uid=?),0)'
+    + ' AND author IS NOT NULL AND author<>? ORDER BY seq DESC LIMIT 100)');
+  const unread = (gid, aid, uid) => unreadMessages.get(gid,aid,gid,aid,uid,uid).n;
+  function markRead(gid, aid, uid, messageId) {
+    check((!aid || id(aid)) && uuid(messageId));
+    if (aid) check(one('SELECT 1 FROM appointments WHERE gid=? AND id=?',gid,aid),404,'P0002');
+    const message = one("SELECT seq FROM entries WHERE gid=? AND aid=? AND id=? AND kind='messages'",gid,aid,messageId);
+    check(message,404,'P0002');
+    run('INSERT INTO chat_reads VALUES(?,?,?,?) ON CONFLICT(gid,aid,uid)'
+      + ' DO UPDATE SET seq=excluded.seq WHERE excluded.seq>chat_reads.seq',gid,aid,uid,message.seq);
+  }
   function groupFeed(uid,gid) {
     const rows=gid ? all('SELECT * FROM clubs WHERE id=?',gid)
       : all("SELECT * FROM clubs WHERE published=1 OR id IN (SELECT gid FROM people WHERE uid=? AND status='APPROVED') ORDER BY id IN (SELECT gid FROM people WHERE uid=? AND status='APPROVED') DESC, created DESC LIMIT 300",uid,uid);
     return rows.flatMap(g=>{
       const joined=member(g.id,uid), owner=g.owner===uid;
       if (!joined && !g.published || uid && one("SELECT 1 FROM people WHERE gid=? AND uid=? AND status='BLOCKED'",g.id,uid)) return [];
-      const members=joined?all("SELECT p.uid AS id,coalesce(nullif(p.nickname,''),u.display_name) AS name FROM people p JOIN users u ON u.id=p.uid WHERE p.gid=? AND p.status='APPROVED'",g.id):[];
+      const profile=JSON.parse(g.profile);
+      const ownRoom=['HOBBY','GUIDE'].includes(profile.kind);
+      const members=joined?all(`
+        SELECT p.uid AS id,CASE WHEN ? THEN coalesce(nullif(p.nickname,''),u.display_name) ELSE u.display_name END AS name,
+          (SELECT '/api/media/' || m.id FROM media m WHERE m.gid=p.gid AND m.uid=p.uid AND m.ref='avatar:' || p.uid ORDER BY m.rowid DESC LIMIT 1) AS avatar
+        FROM people p JOIN users u ON u.id=p.uid WHERE p.gid=? AND p.status='APPROVED'
+      `,+ownRoom,g.id).map(row=>compact({...row,avatar:row.avatar || undefined})):[];
       const applications=uid?all(`
         SELECT uid AS userId,nickname AS name,status,intro AS message,mode AS joinMode,created AS createdAt
         FROM people
@@ -208,17 +239,37 @@ export function createGroups(db, directory) {
         LIMIT 300
       `,g.id,uid,+owner)
         .map(a=>({...a,id:g.id+':'+a.userId,groupId:g.id})):[];
-      return [{...JSON.parse(g.profile),id:g.id,ownerId:g.owner,published:!!g.published,revision:g.revision,createdAt:g.created,
+      return [{...profile,id:g.id,ownerId:g.owner,published:!!g.published,revision:g.revision,createdAt:g.created,
         members,applications,memberCount:one("SELECT count(*) n FROM people WHERE gid=? AND status='APPROVED'",g.id).n,
         blockedMemberIds:owner?all("SELECT uid FROM people WHERE gid=? AND status='BLOCKED'",g.id).map(x=>x.uid):[],
-        messages:joined?page(g.id,'','messages',null,null,gid?30:1).items:[]}];
+        messages:joined?page(g.id,'','messages',null,null,gid?30:1).items:[],
+        ...(joined ? {unread:unread(g.id,'',uid)} : {})}];
     });
+  }
+  function membershipRequests(uid) {
+    const received = all("SELECT c.id AS groupId, json_extract(c.profile,'$.name') AS name,"
+      + " sum(p.status='PENDING') AS pending, sum(p.status<>'PENDING') AS processed"
+      + " FROM clubs c JOIN people p ON p.gid=c.id WHERE c.owner=? AND p.mode='APPROVAL'"
+      + " AND p.status IN ('PENDING','APPROVED','DECLINED') GROUP BY c.id"
+      + ' ORDER BY pending DESC, c.created DESC, c.id LIMIT 150',uid);
+    const sent = all("SELECT c.id AS groupId, p.status, p.created AS createdAt,"
+      + " (c.published=1 OR p.status='APPROVED') AS openable,"
+      + " CASE WHEN c.published=1 OR p.status='APPROVED' THEN json_extract(c.profile,'$.name')"
+      + " ELSE '공개가 종료된 모임' END AS name"
+      + " FROM people p JOIN clubs c ON c.id=p.gid WHERE p.uid=? AND p.mode='APPROVAL'"
+      + " AND p.status IN ('PENDING','APPROVED','DECLINED')"
+      + " ORDER BY (p.status='PENDING') DESC, p.created DESC, c.id LIMIT 300",uid);
+    return {received, sent:sent.map(row=>({...row,openable:!!row.openable}))};
   }
   function read(name,args,uid) {
     const gid=args.p_group_id || '', aid=args.p_activity_id || '';
     check((!gid||id(gid)) && (!aid||id(aid)));
     if(name==='moimin_group_feed') return groupFeed(uid,gid);
     allowed(uid);
+    if(name==='moimin_membership_requests') {
+      check(!gid && !aid);
+      return membershipRequests(uid);
+    }
     if(name==='moimin_workspace_feed') {
       const projection=aid ? 'a.payload' : "json_remove(a.payload,'$.journey')";
       const activities=all('SELECT '+projection+" AS payload FROM appointments a JOIN people p ON p.gid=a.gid WHERE p.uid=? AND p.status='APPROVED' "+(aid?'AND a.id=? ':'')+(gid?'AND a.gid=? ':'')+'ORDER BY a.rowid DESC LIMIT 150',uid,...(aid?[aid]:[]),...(gid?[gid]:[])).map(a=>JSON.parse(a.payload));
@@ -227,7 +278,8 @@ export function createGroups(db, directory) {
       const previews=!gid && !aid ? activities.flatMap(a=>page(a.groupId,a.id,'messages',null,null,1).items) : [];
       const media=access?all("SELECT id,payload,author FROM entries WHERE gid=? AND kind='album' "+(aid?'AND aid=? ':'')+'ORDER BY seq DESC LIMIT 60',group,...(aid?[aid]:[]))
         .map(row=>({...JSON.parse(row.payload),authorId:row.author,comments:comments(row.id)})).reverse():[];
-      return {activities,previews,media,posts:access?page(group,aid,'posts').items:[],messages:aid && access?page(group,aid,'messages').items:[]};
+      return {activities:activities.map(a=>({...a,unread:unread(a.groupId,a.id,uid)})),
+        previews,media,posts:access?page(group,aid,'posts').items:[],messages:aid && access?page(group,aid,'messages').items:[]};
     }
     allowed(member(gid,uid));
     if(name==='moimin_board_photos') {
@@ -464,7 +516,14 @@ export function createGroups(db, directory) {
       if(['join','withdraw','leave','approve','decline','block','unblock','unpublish','transfer'].includes(action)) membership(g,actor,action,d);
       else {
         allowed(member(gid,uid));
-        if(['create-appointment','edit-appointment','appointment-status','rsvp','arrival'].includes(action)) {
+        if (action==='mark-read') {
+          markRead(gid,aid || '',uid,d.messageId);
+        } else if (action==='avatar') {
+          allowed(['HOBBY','GUIDE'].includes(JSON.parse(g.profile).kind));
+          const ref='avatar:'+uid;
+          check(typeof d.url==='string' && (d.url==='' || d.url.startsWith('data:image/') || d.url.startsWith('/api/media/')));
+          cover(gid,uid,ref,d.url);
+        } else if(['create-appointment','edit-appointment','appointment-status','rsvp','arrival'].includes(action)) {
           appointment(g,uid,action,d);
           aid=aid||d.id;
         } else aid=writeEntry(g,uid,action,d)||aid;

@@ -389,7 +389,9 @@ final class Community {
             query.setText(hit); hideKeyboard(query);
         }));
         if (!editable) { body.addView(note("이 대화방은 읽기 전용이에요.")); return; }
-        LinearLayout composer = box(true); composer.setGravity(Gravity.BOTTOM); pad(composer, 12, 10);
+        LinearLayout composer = box(true); composer.setGravity(Gravity.BOTTOM); composer.setBaselineAligned(false);
+        pad(composer, 12, 10);
+        input.setMinHeight(dp(60)); input.setBackground(a.border(Color.WHITE,16));
         body.addView(composer); composer.addView(input, weight(true)); gap(composer, 8);
         Runnable send = () -> {
             String value = input.getText().toString().trim();
@@ -404,8 +406,7 @@ final class Community {
             if (search.getVisibility() == View.VISIBLE) { query.setText(""); search.setVisibility(View.GONE); searchButton.setContentDescription("대화 검색"); }
             render.accept("");
         };
-        TextView sendButton = button("전송", true, send);
-        composer.addView(sendButton, WRAP, WRAP);
+        composer.addView(a.chatSendButton(input, send), WRAP, WRAP);
         input.setImeOptions(EditorInfo.IME_ACTION_SEND | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         input.setOnEditorActionListener((v,action,event) -> {
             if (action != EditorInfo.IME_ACTION_SEND) return false;
@@ -424,7 +425,7 @@ final class Community {
         LinearLayout column = box(false); column.setGravity(own ? Gravity.END : Gravity.START);
         row.addView(column, weight(true));
         if (!own) { column.addView(text(author(group,activity,message), 12, INK, true)); gap(column, 4); }
-        LinearLayout bubble = box(false); bubble.setBackground(rounded(own ? INK : LIGHT, 16)); pad(bubble, 13, 10);
+        LinearLayout bubble = box(false); bubble.setBackground(a.chatBubble(own)); pad(bubble, 13, 10);
         String replyId = message.optString("replyToMessageId");
         if (!replyId.isEmpty()) {
             JSONObject origin = originals.get(replyId);
@@ -441,11 +442,11 @@ final class Community {
             LinearLayout card = box(true);
             card.addView(a.photo(place.optString("image"),52,9),dp(52),dp(52)); gap(card,9);
             LinearLayout copy = box(false); card.addView(copy, WRAP, WRAP);
-            copy.addView(lines(place.optString("name"),15,own ? Color.WHITE : INK,true,2)); gap(copy,4);
-            copy.addView(lines(place.optString("area") + "  ›",12,own ? 0xffdddddd : MUTED,false,1));
+            copy.addView(lines(place.optString("name"),15,INK,true,2)); gap(copy,4);
+            copy.addView(lines(place.optString("area") + "  ›",12,MUTED,false,1));
             bubble.addView(card);
             bubble.setOnClickListener(v -> a.go("place:" + place.optString("id")));
-        } else bubble.addView(text(preview(message),15,own ? Color.WHITE : INK,false),WRAP,WRAP);
+        } else bubble.addView(text(preview(message),15,INK,false),WRAP,WRAP);
         if (reply != null) {
             bubble.setOnLongClickListener(v -> {
                 new AlertDialog.Builder(a).setItems(new String[]{"답장"}, (dialog, index) -> reply.accept(message)).show();

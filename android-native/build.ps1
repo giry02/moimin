@@ -7,7 +7,8 @@ param(
   [ValidateRange(0,65535)][int]$LocalApiQaPort=0,
   [ValidateRange(0,65535)][int]$LocalAccountPort=0,
   [switch]$AccountOnly,
-  [switch]$CompileOnly
+  [switch]$CompileOnly,
+  [string]$BuildDirectory
 )
 $ErrorActionPreference='Stop'
 function Invoke-NativeBuild([string]$exe, [string[]]$params) {
@@ -31,7 +32,7 @@ if (!(Test-Path $jar)) { throw 'Install Android SDK Platform 36 under the select
 $loopbackPort=if($LocalAccountPort){$LocalAccountPort}else{$LocalApiQaPort}
 $mode=if($LocalAccountPort){'local-account'}elseif($AccountOnly){'account'}elseif($LocalApiQaPort){'local-qa'}else{'default'}
 $appRoot=if($nativeApp){$PSScriptRoot}else{Join-Path $PSScriptRoot 'parity'}
-$base=Join-Path $appRoot 'build'
+$base=if($nativeApp -and $BuildDirectory){[IO.Path]::GetFullPath($BuildDirectory)}else{Join-Path $appRoot 'build'}
 $manifest=Join-Path $appRoot 'AndroidManifest.xml'
 $assetName=switch($mode) {
   'local-account' {'local-account-assets'}
@@ -42,10 +43,10 @@ $assetName=switch($mode) {
 $assets=Join-Path $base $assetName
 if(!$Output) {
   $file=switch($mode) {
-    'local-account' {'moimin-native-local-account-1.1.4.apk'}
-    'account' {'moimin-native-account-1.1.4.apk'}
+    'local-account' {'moimin-native-local-account-1.1.5.apk'}
+    'account' {'moimin-native-account-1.1.5.apk'}
     'local-qa' {'moimin-native-local-qa.apk'}
-    default {if($nativeApp){'스팟인모임-네이티브-1.1.3.apk'}elseif($QaPackage){'moimin-qa.apk'}else{'스팟인모임-1.0.5.apk'}}
+    default {if($nativeApp){'스팟인모임-네이티브-1.1.5.apk'}elseif($QaPackage){'moimin-qa.apk'}else{'스팟인모임-1.0.5.apk'}}
   }
   $Output=Join-Path $base $file
 }
@@ -76,9 +77,6 @@ try {
   if ($nativeApp -and $mode -ne 'default') {
     $package=if($LocalAccountPort){'kr.moimin.android.localaccount'}elseif($AccountOnly){'kr.moimin.android.account'}else{'kr.moimin.android.localqa'}
     $variant=(Get-Content -Raw -Encoding UTF8 -LiteralPath $manifest).Replace('kr.moimin.android.nativeapp',$package)
-    if ($LocalAccountPort -or $AccountOnly) {
-      $variant=$variant.Replace('android:versionCode="4" android:versionName="1.1.3"','android:versionCode="5" android:versionName="1.1.4"')
-    }
     if ($LocalAccountPort) { $variant=$variant.Replace('android:label="스팟인모임"','android:label="스팟인모임 로컬"') }
     if ($loopbackPort) {
       $variant=$variant.Replace('android:usesCleartextTraffic="false"','android:networkSecurityConfig="@xml/loopback"')

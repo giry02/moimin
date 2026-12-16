@@ -10,38 +10,10 @@
 .group-site.detail-open>.group-site-tabbar { display:none; }
 .group-site .group-site-home { min-width:0; padding:0 0 28px; }
 
-/* A compact feature section, directly below the standard shared header. */
-.group-site .group-site-feature {
-  margin:12px 16px 16px;
-  min-width:0;
+.group-site .group-site-hero-actions {
+  display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); gap:8px;
+  margin:12px 16px 16px; min-width:0;
 }
-.group-site .group-site-hero {
-  display:grid; grid-template-columns:40px minmax(0,1fr); align-items:start; gap:12px;
-  min-width:0;
-  padding:18px 16px 12px;
-  border:1px solid var(--line);
-  border-radius:14px;
-  background:var(--surface);
-  color:var(--ink);
-}
-.group-site .group-site-hero-icon {
-  display:grid; place-items:center; flex:0 0 40px;
-  width:40px; height:40px; border-radius:12px;
-  background:#edf2ee; color:#3e5d51;
-}
-.group-site .group-site-hero-icon>svg { width:23px; height:23px; flex:none; }
-.group-site .group-site-hero-copy { flex:1; min-width:0; }
-.group-site .group-site-hero-copy :is(h1,h2,h3,strong) {
-  display:block; margin:0; color:inherit;
-  font-size:20px; line-height:28px; font-weight:700; letter-spacing:-.4px;
-  word-break:keep-all; overflow-wrap:break-word;
-}
-.group-site .group-site-hero-copy p {
-  margin:6px 0 0; color:var(--muted);
-  font-size:14px; line-height:21px; font-weight:400;
-  word-break:keep-all; overflow-wrap:break-word;
-}
-.group-site .group-site-hero-actions { display:grid; grid-column:1/-1; grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); gap:8px; margin-top:2px; min-width:0; }
 .group-site .group-site-hero-actions>:is(button,a) {
   display:flex; align-items:center; justify-content:center; gap:6px;
   box-sizing:border-box; width:100%; min-width:0; min-height:44px;
@@ -55,7 +27,7 @@
 }
 .group-site .group-site-hero-actions>:is(button,a)>svg { flex:none; width:16px; height:16px; }
 .group-site .group-site-hero-actions>:is(button,a):disabled { opacity:.5; cursor:default; }
-.group-site .group-site-hero :is(button,a):focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+.group-site .group-site-hero-actions :is(button,a):focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
 
 /* Private schedule stays above public group discovery. */
 .group-site .group-home-appointments {
@@ -202,6 +174,11 @@
 .group-site .group-site-guest>.tg-primary { border-color:var(--ink); background:var(--ink); color:#fff; }
 .group-site .group-site-saved { display:grid; gap:16px; min-width:0; padding:16px 16px 28px; }
 .group-site .group-site-saved>p { margin:0; color:var(--muted); font-size:14px; line-height:21px; }
+.group-site .group-site-saved-explore {
+  display:inline-flex; align-items:center; justify-self:start; gap:6px; min-height:44px; padding:8px 12px;
+  border:1px solid var(--line); border-radius:10px; background:var(--surface); color:var(--ink); font-size:14px;
+}
+
 
 .group-site .group-site-tabbar { grid-template-columns:none; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); }
 .group-site .group-site-tabbar>button { min-width:0; min-height:44px; padding:4px; gap:4px; }

@@ -7,9 +7,9 @@ import GroupProfileDetails from './GroupProfileDetails';
 import { isSafeTogetherImageUrl } from './contentMedia';
 import './content-panels.css';
 
-export function MemberAvatar({ name, avatar, large = false, onImageError }: { name: string; avatar?: string; large?: boolean; onImageError?: () => void }) {
+export function MemberAvatar({ name, avatar, large = false, loading, onImageError }: { name: string; avatar?: string; large?: boolean; loading?: 'eager' | 'lazy'; onImageError?: () => void }) {
   const [failedUrl, setFailedUrl] = useState('');
-  return <span className={`tg-member-avatar${large ? ' tg-member-avatar--large' : ''}`} aria-label={`${name} 프로필 사진`}>{avatar && isSafeTogetherImageUrl(avatar) && failedUrl !== avatar ? <img src={avatar} alt="" onError={() => { setFailedUrl(avatar); onImageError?.(); }}/> : <UserRound size={large ? 30 : 22} aria-hidden="true"/>}</span>;
+  return <span className={`tg-member-avatar${large ? ' tg-member-avatar--large' : ''}`} aria-label={`${name} 프로필 사진`}>{avatar && isSafeTogetherImageUrl(avatar) && failedUrl !== avatar ? <img src={avatar} alt="" loading={loading} decoding="async" onError={() => { setFailedUrl(avatar); onImageError?.(); }}/> : <UserRound size={large ? 30 : 22} aria-hidden="true"/>}</span>;
 }
 
 interface GroupMembersProps {

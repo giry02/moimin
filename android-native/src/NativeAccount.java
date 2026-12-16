@@ -40,6 +40,16 @@ final class NativeAccount {
             if (this != current) throw new Failure(401);
             return new JSONTokener(postText(connect(path),body,6*1024*1024)).nextValue();
         }
+        Object read(String path, JSONObject body) throws Exception {
+            try {
+                return request(path, body);
+            } catch (Failure response) {
+                if (response.status != 502 && response.status != 503 && response.status != 504) throw response;
+            } catch (IOException unavailable) {
+                if (this != current) throw unavailable;
+            }
+            return request(path, body);
+        }
         HttpURLConnection get(String path,String accept) throws IOException {
             if (this != current) throw new Failure(401);
             HttpURLConnection http=connect(path);

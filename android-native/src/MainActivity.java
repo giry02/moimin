@@ -199,6 +199,20 @@ public final class MainActivity extends NativeUi {
         else{history.add(route);if(history.size()>32)history.remove(0);}
         route=next;refresh();
     }
+    private String sharedTabScope(String target) {
+        String[] parts = target.split(":", -1);
+        if (parts.length < 2 || !Arrays.asList("shared-group","shared-schedule","shared-board",
+                "shared-album","shared-chat","shared-activity","shared-itinerary").contains(parts[0])) return "";
+        return parts[1] + ":" + (parts.length > 2 ? parts[2] : "");
+    }
+    void selectSharedTab(String next) {
+        if (next.equals(route)) return;
+        String scope = sharedTabScope(route);
+        if (!scope.isEmpty() && scope.equals(sharedTabScope(next))) {
+            route = next;
+            refresh();
+        } else go(next);
+    }
     void finishForm(String next){
         if(history.size()>0&&history.get(history.size()-1).equals(next))history.remove(history.size()-1);
         route=next;refresh();
@@ -236,7 +250,7 @@ public final class MainActivity extends NativeUi {
             case "editgroup":planner.group(id);break;
             case "new":if(signedIn())planner.appointment(id,"",key.length>2?key[2]:"");else login();break;
             case "edit":{JSONObject a=find("activities",id);if(a!=null&&editable(a))planner.appointment(a.optString("groupId"),id,key.length>2?key[2]:"");else back();break;}
-            case "requests":requests();break;
+            case "requests":if(shared==null)requests();else accountRequests();break;
             case "licenses":credits();break;
             default:back();
         }
@@ -388,11 +402,11 @@ public final class MainActivity extends NativeUi {
         page.addView(btn("모임 찾기", false, () -> go("find")), MATCH, WRAP);
     }
 
-    private void openMenu(){
+    void openMenu(){
         if(shared!=null){
-            String[] choices={"내 동네 설정","모임 찾기","내 모임","대화함","장소 추천","저장한 장소","계정 관리"};
-            String[] destinations={"","find","mine","chats","places","saved","account"};
-            new AlertDialog.Builder(this).setItems(choices,(d,i)->{if(i==0)pickRegion(true);else go(destinations[i]);}).show();
+            String[] choices={"내 동네 설정","내 약속","가입 신청 관리","장소 추천","저장한 장소","계정 관리"};
+            String[] destinations={"","shared-calendar","requests","places","saved","account"};
+            new AlertDialog.Builder(this).setTitle("전체 메뉴").setItems(choices,(d,i)->{if(i==0)openRegionSettings();else go(destinations[i]);}).show();
             return;
         }
         String[] labels = {"내 동네 설정", "내 약속", "AI 장소 추천", "저장한 장소", "가입 신청 관리", "앱 정보 및 출처"};
@@ -660,15 +674,43 @@ public final class MainActivity extends NativeUi {
         }
         if(first)page.addView(txt("아직 잡힌 약속이 없어요.",15,GRAY,false));
     }
+    String currentRegionLabel() {
+        return !district.isEmpty() ? district : !region.isEmpty() ? region : "내 동네";
+    }
+    void openRegionSettings() { pickRegion(true); }
     private void pickRegion(boolean home){
+        NativeAccount.Session session = account;
+        if (!home || shared == null || session == null) {
+            showRegionPicker(home, ranked("", false));
+            return;
+        }
+        String source = route;
+        io.execute(() -> {
+            try {
+                JSONArray groups = (JSONArray) session.request("/api/rpc/moimin_group_feed", new JSONObject());
+                runOnUiThread(() -> {
+                    if (!isDestroyed() && source.equals(route) && NativeAccount.current == session) {
+                        showRegionPicker(true, rows(groups));
+                    }
+                });
+            } catch (Exception unavailable) {
+                runOnUiThread(() -> {
+                    if (!isDestroyed() && source.equals(route) && NativeAccount.current == session) {
+                        toast("지역을 불러오지 못했어요. 연결을 확인해 주세요.");
+                    }
+                });
+            }
+        });
+    }
+    private void showRegionPicker(boolean home, List<JSONObject> groups){
         LinkedHashSet<String> areas=new LinkedHashSet<>();areas.add("전체 지역");
-        for(JSONObject g:ranked("",false))if(!g.optString("region").isEmpty())areas.add(g.optString("region"));
+        for(JSONObject g:groups)if(!g.optString("region").isEmpty())areas.add(g.optString("region"));
         ArrayList<String> list=new ArrayList<>(areas);
         new AlertDialog.Builder(this).setTitle(home?"내 동네 설정":"지역 선택").setItems(list.toArray(new String[0]),(d,i)->{
             if(i==0){chooseRegion("","",home);return;}
             String selected=list.get(i);
             ArrayList<String> districts=new ArrayList<>();districts.add(selected+" 전체");
-            for(JSONObject group:ranked("",false))if(group.optString("region").equals(selected)){
+            for(JSONObject group:groups)if(group.optString("region").equals(selected)){
                 String label=obj(group,"discovery").optString("district");if(!label.isEmpty()&&!districts.contains(label))districts.add(label);
             }
             new AlertDialog.Builder(this).setTitle(selected).setItems(districts.toArray(new String[0]),(sheet,index)->chooseRegion(selected,index==0?"":districts.get(index),home)).show();
@@ -1147,17 +1189,70 @@ public final class MainActivity extends NativeUi {
             else go("account");
         }));
         page.addView(card, MATCH, WRAP); gap(page, 14);
-        option(page,"mappin","내 동네 설정",(prefs.getString("region","")+" "+prefs.getString("district","")).trim(),()->pickRegion(true));
-        option(page,"calendarcheck","내 약속",null,()->go(signedIn()?(shared==null?"calendar":"home"):"login"));
-        option(page,"sparkles","AI 장소 추천",null,()->go("places"));
+        section(page,"내 활동",null,null);
+        option(page,"mappin","내 동네 설정",(prefs.getString("region","")+" "+prefs.getString("district","")).trim(),this::openRegionSettings);
+        option(page,"calendarcheck","내 약속","다가오는 약속과 지난 약속",()->go(signedIn()?(shared==null?"calendar":"shared-calendar"):"login"));
+        option(page,"users","가입 신청 관리","받은 신청과 내 신청 내역",()->go(signedIn()?"requests":"login"));
         option(page,"bookmark","저장한 장소",null,()->go(signedIn()?"saved":"login"));
-        option(page,"users","가입 신청 관리",null,()->go(signedIn()?(shared==null?"requests":"mine"):"login"));
+        option(page,"sparkles","AI 장소 추천",null,()->go("places"));
         line(page);
-        option(page,"clipboardlist","앱 정보 및 출처","스팟인모임 1.1.3 · Android 검수판",()->go("licenses"));
+        option(page,"clipboardlist","앱 정보 및 출처","스팟인모임 " + installedVersion(),()->go("licenses"));
         if(signedIn()) option(page,"logout","로그아웃","이 기기에 저장한 내용은 유지돼요.",this::signOut);
         if (!signedIn()) return;
         gap(page,8);page.addView(txt(review?"체험 계정으로 이용 중이에요. 모임 가입, 대화, 글과 약속은 이 기기에만 저장돼요."
             :"서버 계정으로 로그인했어요. 저장한 장소와 내 동네 설정은 이 기기에만 남아요.",13,GRAY,false));
+    }
+    private void accountRequests() {
+        LinearLayout page = scroll(screen("가입 신청 관리", true));
+        NativeAccount.Session session = account;
+        TextView loading = txt("가입 신청을 불러오는 중…", 14, GRAY, false);
+        pad(loading, 0, 14);
+        page.addView(loading);
+        io.execute(() -> {
+            try {
+                JSONObject result = (JSONObject) session.request("/api/rpc/moimin_membership_requests", new JSONObject());
+                runOnUiThread(() -> {
+                    if (isDestroyed() || !route.equals("requests") || NativeAccount.current != session) return;
+                    page.removeAllViews();
+                    section(page, "받은 신청", null, null);
+                    List<JSONObject> received = rows(result.optJSONArray("received"));
+                    for (JSONObject row : received) {
+                        String groupId = row.optString("groupId");
+                        String details = "대기 " + row.optInt("pending") + "건 · 처리 완료 " + row.optInt("processed") + "건";
+                        option(page, "users", row.optString("name"), details, () -> go("shared-applications:" + groupId));
+                    }
+                    if (received.isEmpty()) page.addView(txt("받은 가입 신청이 없어요.", 14, GRAY, false));
+                    gap(page, 12);
+                    line(page);
+                    section(page, "내 신청 내역", null, null);
+                    List<JSONObject> sent = rows(result.optJSONArray("sent"));
+                    for (JSONObject row : sent) {
+                        String groupId = row.optString("groupId");
+                        String status = row.optString("status");
+                        String label = status.equals("APPROVED") ? "가입 승인" : status.equals("DECLINED") ? "가입 거절" : "승인 대기";
+                        String submitted = row.optString("createdAt");
+                        try { submitted = Instant.parse(submitted).atZone(KST).format(DateTimeFormatter.ofPattern("M월 d일")); }
+                        catch (DateTimeException invalid) { submitted = ""; }
+                        String detail = submitted.isEmpty() ? label : label + " · " + submitted;
+                        if (row.optBoolean("openable")) {
+                            option(page, "users", row.optString("name"), detail, () -> go("shared-group:" + groupId));
+                        } else {
+                            TextView record = txt(row.optString("name") + " · " + detail, 14, GRAY, false);
+                            pad(record, 0, 12);
+                            page.addView(record);
+                        }
+                    }
+                    if (sent.isEmpty()) page.addView(txt("보낸 가입 신청이 없어요.", 14, GRAY, false));
+                });
+            } catch (Exception unavailable) {
+                runOnUiThread(() -> {
+                    if (!isDestroyed() && route.equals("requests") && NativeAccount.current == session) {
+                        loading.setText("가입 신청을 불러오지 못했어요.");
+                        page.addView(btn("다시 불러오기", false, this::accountRequests), MATCH, WRAP);
+                    }
+                });
+            }
+        });
     }
     private boolean processedRequests;
 
@@ -1224,12 +1319,13 @@ public final class MainActivity extends NativeUi {
         refresh();
         toast(approved ? "멤버로 추가했어요." : "가입 신청을 거절했어요.");
     }
+    private String installedVersion() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+        catch (android.content.pm.PackageManager.NameNotFoundException ignored) { return ""; }
+    }
     private void credits(){
         LinearLayout page=scroll(screen("앱 정보 및 출처",true));
-        String version = "";
-        try { version = " " + getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
-        catch (android.content.pm.PackageManager.NameNotFoundException ignored) { }
-        section(page,"스팟인모임" + version,null,null);
+        section(page,"스팟인모임 " + installedVersion(),null,null);
         String intro = accountOnly ? "" : "검수 계정에서는 예시 모임과 글이 표시됩니다. ";
         page.addView(txt(intro + "지도와 길찾기는 인터넷에 연결해야 사용할 수 있어요. 길찾기를 요청하면 현 위치와 목적지 좌표를 경로 서버로 보내요.",14,GRAY,false));
         option(page,"clipboardlist","Lucide 아이콘",null,()->license("lucide-license.txt"));
