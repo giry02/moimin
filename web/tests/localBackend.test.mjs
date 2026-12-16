@@ -116,6 +116,38 @@ test('two users: approval, event, shared photo, reply, report, ownership and ful
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
 });
 
+test('approved requests remain in the private application history for the owner and applicant',async t=>{
+  const {command,make,signIn,rpc}=await fixture(t);
+  const owner=await make('history-owner');
+  const applicant=await make('history-applicant');
+  const declined=await make('history-declined');
+  const direct=await make('history-direct');
+  const scope={p_group_id:gid};
+  const applications=async session=>(await rpc('group_feed',scope,session))[0].applications;
+  await command(owner,'publish',club);
+  await command(applicant,'join',{revision:1,joinMode:'APPROVAL',nickname:'신청자',message:'승인 신청 인사'});
+  await command(declined,'join',{revision:1,joinMode:'APPROVAL',nickname:'다른 신청자',message:'다른 사람에게 비공개'});
+  const [pending]=await applications(applicant);
+  assert.equal(pending.status,'PENDING');
+
+  await command(owner,'approve',{userId:applicant.id});
+  await command(owner,'decline',{userId:declined.id});
+  await command(owner,'publish',{...club,revision:1,discovery:{...club.discovery,joinMode:'DIRECT'}});
+  await command(direct,'join',{revision:2,joinMode:'DIRECT'});
+
+  const ownerRecords=await applications(await signIn(owner.email));
+  const [approved]=await applications(applicant);
+  assert.deepEqual(approved,{...pending,status:'APPROVED'});
+  assert.equal(approved.message,'승인 신청 인사');
+  assert.equal(ownerRecords.length,2);
+  assert.deepEqual(ownerRecords.find(item=>item.userId===applicant.id),approved);
+  assert.equal(ownerRecords.find(item=>item.userId===declined.id).status,'DECLINED');
+  assert.deepEqual(await applications(direct),[]);
+  assert.deepEqual(await applications(null),[]);
+  assert.deepEqual((await applications(declined)).map(item=>item.userId),[declined.id]);
+  assert.deepEqual((await rpc('group_feed',{},owner))[0].applications,ownerRecords);
+});
+
 test('withdrawal masks repeated tagged names, rebases remaining UTF-16 spans and keeps long messages valid',async t=>{
   const {command,make,call,rpc,db}=await fixture(t);
   const owner=await make('owner'), guest=await make('guest'), other=await make('other');

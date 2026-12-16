@@ -1,8 +1,8 @@
 # 스팟인모임 기술 목록과 백엔드 인수인계
 
-2026년 12월 16일 · 모임 전용 프로젝트 · Android 1.1.2
+2026년 12월 16일 · 모임 전용 프로젝트 · Android 1.1.3
 
-자체 서버용 웹과 서버 연결형 Android 앱은 계정과 모임 데이터를 공유합니다. [Android 1.1.2 릴리스](https://github.com/giry02/moimin/releases/tag/android-v1.1.2)의 기본 APK는 기기 체험용입니다. [GitHub Pages](https://giry02.github.io/moimin/)는 기존 백엔드 호환 설정으로 배포됩니다. 자체 서버를 운영하려면 별도 호스팅과 계정 이관이 필요합니다.
+자체 서버용 웹과 서버 연결형 Android 앱은 계정과 모임 데이터를 공유합니다. [Android 1.1.3 릴리스](https://github.com/giry02/moimin/releases/tag/android-v1.1.3)의 기본 APK는 기기 체험용입니다. [GitHub Pages](https://giry02.github.io/moimin/)는 기존 백엔드 호환 설정으로 배포됩니다. 자체 서버를 운영하려면 별도 호스팅과 계정 이관이 필요합니다.
 
 ## 검토한 일곱 가지 결정
 

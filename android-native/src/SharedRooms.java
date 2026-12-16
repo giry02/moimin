@@ -195,6 +195,10 @@ final class SharedRooms {
             openActivity(gid, aid);
             return true;
         }
+        if (route.equals("shared-applications")) {
+            openApplications(gid);
+            return true;
+        }
         if(!Arrays.asList("mine","home","find","chats","shared-group").contains(route))return false;
         String title=route.equals("home")?"스팟인모임":route.equals("mine")?"내 모임":route.equals("find")?"모임 찾기":route.equals("chats")?"대화함":"모임";
         LinearLayout page=a.scroll(a.screen(title,!gid.isEmpty()));
@@ -276,11 +280,13 @@ final class SharedRooms {
         }
         if(appointments.isEmpty())note(page,"등록된 약속이 없어요.");
         a.line(page);
-        if(owner){
-            for(JSONObject r:MainActivity.rows(group.optJSONArray("applications")))if("PENDING".equals(r.optString("status"))){
-                a.option(page,"users",r.optString("name")+" · 가입 신청",r.optString("message"),()->new AlertDialog.Builder(a).setTitle("가입 신청 관리")
-                    .setItems(new String[]{"승인","거절"},(d,i)->command(id,i==0?"approve":"decline",object("userId",r.optString("userId")),this::changed)).show());
+        if (owner) {
+            int pending = 0;
+            for (JSONObject request : MainActivity.rows(group.optJSONArray("applications"))) {
+                if ("PENDING".equals(request.optString("status"))) pending++;
             }
+            a.option(page, "users", "가입 신청 관리", pending == 0 ? "승인·거절 기록 보기" : "승인 대기 " + pending + "건",
+                    () -> a.go("shared-applications:" + id));
         }
         a.section(page,"멤버",null,null);
         for(JSONObject m:MainActivity.rows(group.optJSONArray("members"))){
@@ -290,6 +296,77 @@ final class SharedRooms {
         }
         if(!owner)page.addView(a.btn("모임 탈퇴",false,()->confirm("이 모임을 나갈까요?","탈퇴",()->command(id,"leave",object(),()->a.go("mine")))),MATCH,WRAP);
     }
+    private void openApplications(String groupId) {
+        LinearLayout page = a.scroll(a.screen("가입 신청 관리", true));
+        note(page, "불러오는 중…");
+        boolean[] processed = {false};
+        refresh = () -> {
+            if (busy) { changed(); return; }
+            busy = true;
+            run(() -> {
+                JSONObject group = groups(groupId).optJSONObject(0);
+                if (group == null || !user.id.equals(group.optString("ownerId"))) throw new NativeAccount.Failure(403);
+                return MainActivity.rows(group.optJSONArray("applications"));
+            }, requests -> {
+                busy = false;
+                showApplications(page, groupId, requests, processed);
+            }, error -> {
+                busy = false;
+                if (error instanceof NativeAccount.Failure && ((NativeAccount.Failure) error).status == 403) {
+                    page.removeAllViews();
+                    note(page, "모임장만 가입 신청을 관리할 수 있어요.");
+                } else retry(page, error);
+            });
+        };
+        refresh.run();
+    }
+
+    private void showApplications(LinearLayout page, String groupId, List<JSONObject> requests, boolean[] processed) {
+        page.removeAllViews();
+        a.gap(page, 14);
+        int pending = 0;
+        for (JSONObject request : requests) if ("PENDING".equals(request.optString("status"))) pending++;
+        LinearLayout filters = a.row();
+        filters.addView(a.chip("승인 대기 " + pending, !processed[0], () -> {
+            processed[0] = false;
+            showApplications(page, groupId, requests, processed);
+        }), a.fill());
+        a.gap(filters, 8);
+        filters.addView(a.chip("처리 완료", processed[0], () -> {
+            processed[0] = true;
+            showApplications(page, groupId, requests, processed);
+        }), a.fill());
+        page.addView(filters, MATCH, WRAP);
+        a.gap(page, 8);
+        int count = 0;
+        for (JSONObject request : requests) {
+            String status = request.optString("status");
+            String label;
+            if ("PENDING".equals(status) && !processed[0]) label = "가입 신청";
+            else if ("APPROVED".equals(status) && processed[0]) label = "가입 승인";
+            else if ("DECLINED".equals(status) && processed[0]) label = "신청 거절";
+            else continue;
+            count++;
+            String applicant = request.optString("name");
+            String message = request.optString("message");
+            if (processed[0]) {
+                note(page, applicant + " · " + label);
+            } else {
+                a.option(page, "userround", applicant + " · " + label, message,
+                        () -> new AlertDialog.Builder(a).setTitle(applicant + "님의 가입 신청")
+                                .setItems(new String[]{"승인", "거절"}, (dialog, index) ->
+                                        command(groupId, index == 0 ? "approve" : "decline", object("userId", request.optString("userId")), () -> {
+                                            processed[0] = true;
+                                            changed();
+                                        }))
+                                .setNegativeButton("닫기", null)
+                                .show());
+            }
+            a.line(page);
+        }
+        if (count == 0) note(page, processed[0] ? "아직 처리한 신청이 없어요." : "기다리는 가입 신청이 없어요.");
+    }
+
     private void openActivity(String groupId, String activityId) {
         LinearLayout page = a.scroll(a.screen("약속 상세", true));
         note(page, "불러오는 중…");

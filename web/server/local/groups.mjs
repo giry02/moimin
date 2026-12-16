@@ -196,7 +196,13 @@ export function createGroups(db, directory) {
       const joined=member(g.id,uid), owner=g.owner===uid;
       if (!joined && !g.published || uid && one("SELECT 1 FROM people WHERE gid=? AND uid=? AND status='BLOCKED'",g.id,uid)) return [];
       const members=joined?all("SELECT p.uid AS id,coalesce(nullif(p.nickname,''),u.display_name) AS name FROM people p JOIN users u ON u.id=p.uid WHERE p.gid=? AND p.status='APPROVED'",g.id):[];
-      const applications=uid?all("SELECT uid AS userId,nickname AS name,status,intro AS message,mode AS joinMode,created AS createdAt FROM people WHERE gid=? AND status IN ('PENDING','DECLINED') AND (uid=? OR ?=1) LIMIT 300",g.id,uid,+owner)
+      const applications=uid?all(`
+        SELECT uid AS userId,nickname AS name,status,intro AS message,mode AS joinMode,created AS createdAt
+        FROM people
+        WHERE gid=? AND mode='APPROVAL' AND status IN ('PENDING','APPROVED','DECLINED') AND (uid=? OR ?=1)
+        ORDER BY (status='PENDING') DESC, created DESC, uid
+        LIMIT 300
+      `,g.id,uid,+owner)
         .map(a=>({...a,id:g.id+':'+a.userId,groupId:g.id})):[];
       return [{...JSON.parse(g.profile),id:g.id,ownerId:g.owner,published:!!g.published,revision:g.revision,createdAt:g.created,
         members,applications,memberCount:one("SELECT count(*) n FROM people WHERE gid=? AND status='APPROVED'",g.id).n,

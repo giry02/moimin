@@ -91,9 +91,9 @@ export default function ChatMessageActions(props: Props) {
       }
     }}>
       <div className="tg-chat-action-heading"><span>{props.author} 메시지</span><button type="button" aria-label="메시지 도구 닫기" onClick={() => props.onClose(true)}><X size={18}/></button></div>
-      <div className="tg-chat-action-reactions" role="group" aria-label="빠른 반응">{ALLOWED_MESSAGE_REACTIONS.map(emoji => <button type="button" key={emoji} aria-label={`${emoji} 반응 ${props.activeReactions.includes(emoji) ? '취소' : '추가'}`} aria-pressed={props.activeReactions.includes(emoji)} disabled={!props.canReact} onClick={() => props.onReaction(emoji)}>{emoji}</button>)}</div>
+      {props.canReact && <div className="tg-chat-action-reactions" role="group" aria-label="빠른 반응">{ALLOWED_MESSAGE_REACTIONS.map(emoji => <button type="button" key={emoji} aria-label={`${emoji} 반응 ${props.activeReactions.includes(emoji) ? '취소' : '추가'}`} aria-pressed={props.activeReactions.includes(emoji)} onClick={() => props.onReaction(emoji)}>{emoji}</button>)}</div>}
       <div className="tg-chat-action-list">
-        <button type="button" disabled={!props.canReply} onClick={props.onReply}><Reply size={18}/><span>답장</span></button>
+        {props.canReply && <button type="button" onClick={props.onReply}><Reply size={18}/><span>답장</span></button>}
         {props.canMention && <button type="button" onClick={props.onMention}><AtSign size={18}/><span>{props.author}님 태그</span></button>}
         {props.canCopy && <button type="button" onClick={props.onCopy}><Copy size={18}/><span>내용 복사</span></button>}
         {props.canNotice && <button type="button" onClick={props.onNotice}><Bell size={18}/><span>공지로 편집</span></button>}

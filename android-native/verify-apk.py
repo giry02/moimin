@@ -5,7 +5,7 @@ import re
 import sys
 import zipfile
 
-apk = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent / 'build' / '스팟인모임-네이티브-1.1.2.apk'
+apk = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent / 'build' / '스팟인모임-네이티브-1.1.3.apk'
 with zipfile.ZipFile(apk) as package:
     names = package.namelist()
     assert not [name for name in names if name.lower().endswith(('.js', '.mjs', '.wasm', '.html', '.css'))]

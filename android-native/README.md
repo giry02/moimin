@@ -1,4 +1,4 @@
-# 스팟인모임 Android 1.1.2
+# 스팟인모임 Android 1.1.3
 
 기본 빌드는 Java와 Android View를 사용합니다. Android 8 이상에 설치되며 컴파일과 대상 SDK는 Android 16(API 36)입니다. 기기의 상태 표시줄, 내비게이션 바, 키보드 및 화면 잘림 영역은 공통 인셋 처리기가 반영합니다.
 
@@ -13,7 +13,7 @@ node --test android-native/export.test.mjs
 python -B android-native/verify-apk.py
 ```
 
-기본 결과물은 `android-native/build/스팟인모임-네이티브-1.1.2.apk`이며 패키지는 `kr.moimin.android.nativeapp`입니다. 개발 서명 키는 저장소 외부의 `%LOCALAPPDATA%/Moimin/AndroidPreview`에 보관합니다. Play 배포를 위한 운영 서명 및 AAB 생성은 별도 작업입니다.
+기본 결과물은 `android-native/build/스팟인모임-네이티브-1.1.3.apk`이며 패키지는 `kr.moimin.android.nativeapp`입니다. 개발 서명 키는 저장소 외부의 `%LOCALAPPDATA%/Moimin/AndroidPreview`에 보관합니다. Play 배포를 위한 운영 서명 및 AAB 생성은 별도 작업입니다.
 
 - 현재 체크아웃의 TypeScript 카탈로그에서 JSON, 사진과 검색 모델을 추출합니다. APK에 검수 계정 비밀번호, 웹 배포 파일, Supabase 주소 및 개발자 키를 넣지 않습니다.
 - 기본값은 검수 모드입니다. 인터넷 서버가 없으면 로컬 검수 계정으로 화면과 기기 저장 기능을 사용할 수 있습니다. 위치를 포함한 유료 경로 API 요청은 서버 로그인 후에만 보냅니다.

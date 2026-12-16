@@ -1,9 +1,22 @@
+import { koreaDay } from './discovery.ts';
 import { isChatStickerId } from './chatExpressionContract.ts';
 import { prepareChatMentionsForSend, type ChatMemberMention } from './chatMentions.ts';
-import { isMember, roomIdForActivity, roomIdForGroup, togetherId, type TogetherGroup, type TogetherMessage, type TogetherState } from './model.ts';
+import { isMember, roomIdForActivity, roomIdForGroup, togetherId, type TogetherActivity, type TogetherGroup, type TogetherMessage, type TogetherState } from './model.ts';
 
 export const ALLOWED_MESSAGE_REACTIONS = Object.freeze(['👍', '❤️', '😂', '✅', '❓'] as const);
 export type MessageReactionEmoji = typeof ALLOWED_MESSAGE_REACTIONS[number];
+
+export function chatReadOnlyReason(group: TogetherGroup, activity: TogetherActivity | undefined, sharedAppointment = false, now = new Date()): string {
+  if (activity?.status === 'CANCELLED') return '취소된 약속이에요. 기존 대화는 읽을 수 있어요.';
+  if (group.archived || group.temporaryRoom?.closedAt || group.temporaryRoom?.expiresAt && Date.parse(group.temporaryRoom.expiresAt) <= now.getTime()) {
+    return '보관된 모임이에요. 기존 대화는 읽을 수 있어요.';
+  }
+  const lastDay = activity?.endDate || activity?.date;
+  if (sharedAppointment && activity && (activity.status === 'COMPLETED' || lastDay && lastDay < koreaDay(now))) {
+    return '종료된 약속이에요. 기존 대화는 읽을 수 있어요.';
+  }
+  return '';
+}
 
 /** Resolve only canonical rooms. RSVP and personal itinerary ownership never grant chat access. */
 function writableRoom(state: TogetherState, actorId: string, roomId: string): TogetherGroup {
@@ -13,7 +26,8 @@ function writableRoom(state: TogetherState, actorId: string, roomId: string): To
     : state.groups.find(item => roomIdForGroup(item.id) === roomId);
   if (!group || !actorId || !state.members.some(item => item.id === actorId) || !isMember(state, actorId, group.id)
     || group.blockedMemberIds?.includes(actorId) || group.spaceType === 'ACTIVITY' && !activity) throw new Error('현재 모임원만 이 채팅을 이용할 수 있어요.');
-  if (group.archived || group.temporaryRoom?.closedAt || group.temporaryRoom?.expiresAt && Date.parse(group.temporaryRoom.expiresAt) <= Date.now()) throw new Error('보관된 모임에서는 메시지와 반응을 보낼 수 없어요.');
+  const readOnlyReason = chatReadOnlyReason(group, activity);
+  if (readOnlyReason) throw new Error(readOnlyReason);
   return group;
 }
 

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { ArrowDown, ArrowLeft, AtSign, BarChart3, Bell, BellOff, CalendarDays, Check, ChevronDown, ChevronRight, Dices, FolderOpen, ListChecks, MapPin, MessageCircle, MoreHorizontal, Plus, Reply, Search, Send, Smile, Sparkles, Trophy, Users, X } from 'lucide-react';
 import { BottomSheet } from '../BottomSheet';
 import { memberName, type TogetherActivity, type TogetherGroup, type TogetherMessage, type TogetherNotice, type TogetherState } from './model';
-import { canReplyToMessage } from './chatActions';
+import { canReplyToMessage, chatReadOnlyReason } from './chatActions';
 import { canUseRoomProfiles, resolveRoomIdentity } from './roomIdentity';
 import ChatMessageActions from './ChatMessageActions';
 import { findChatMentionQuery, insertChatMention, rebaseChatMentions, selectChatMentionCandidates, selectReadableChatMentions, type ChatMemberMention } from './chatMentions';
@@ -30,6 +30,7 @@ interface Props {
   searchMemory?: ChatSearchMemory;
   history?: MoiminCloudRepository;
   summaryResumable?: boolean;
+  sharedAppointment?: boolean;
   places?: Place[];
   onOpenPlace?: (place: Place) => void;
   onOpenPlaceProposal?: (messageId: string) => void;
@@ -61,7 +62,9 @@ interface Props {
 }
 
 /** Room-scoped interaction only. Opening/searching never advances the read cursor. */
-export default function ChatWorkspace({ draftMemory, history, searchMemory, summaryResumable = false, places, onOpenPlace, onOpenPlaceProposal, state, userId, group, activity, roomId, messages, highlight, canManage, error, onSummary, onSource, onClearHighlight, onNotice, onReport, onNavigate, onRead, onSend, onReaction, onAssistant, onPersonalRoute, onVisitGuide, onTool, onVotePoll, onClosePoll, onConfirmPoll, onEditPoll, onApplyPollToActivity, onParticipation, onToggleTask, onToggleMute, onBack, onOpenView, onManage, onResources, onMemberProfile, onEditOwnProfile, onCheckReply }: Props) {
+export default function ChatWorkspace({ draftMemory, history, searchMemory, summaryResumable = false, sharedAppointment = false, places, onOpenPlace, onOpenPlaceProposal, state, userId, group, activity, roomId, messages, highlight, canManage, error, onSummary, onSource, onClearHighlight, onNotice, onReport, onNavigate, onRead, onSend, onReaction, onAssistant, onPersonalRoute, onVisitGuide, onTool, onVotePoll, onClosePoll, onConfirmPoll, onEditPoll, onApplyPollToActivity, onParticipation, onToggleTask, onToggleMute, onBack, onOpenView, onManage, onResources, onMemberProfile, onEditOwnProfile, onCheckReply }: Props) {
+  const readOnlyReason = chatReadOnlyReason(group, activity, sharedAppointment);
+  const canWrite = !readOnlyReason;
   const sending = useRef(false);
   const [sendBusy, setSendBusy] = useState(false);
   const draftContext = { state, userId, groupId: group.id, roomId };
@@ -86,7 +89,7 @@ export default function ChatWorkspace({ draftMemory, history, searchMemory, summ
   const setStickerId = (value: string) => updateComposer({ stickerId: value });
   const setReplyId = (value: string) => updateComposer({ replyToMessageId: value });
   const beginReply = (messageId: string) => {
-    if (!canReplyToMessage(state, userId, roomId, messageId) || onCheckReply && !onCheckReply(messageId)) return;
+    if (!canWrite || !canReplyToMessage(state, userId, roomId, messageId) || onCheckReply && !onCheckReply(messageId)) return;
     setReplyId(messageId);
     closeMessageActions();
     const composerInput = input.current;
@@ -186,13 +189,14 @@ export default function ChatWorkspace({ draftMemory, history, searchMemory, summ
   const roomOptions = [...(group.spaceType === 'ACTIVITY' ? [] : [{ id: `groupchat-${group.id}`, label: '모임 전체 대화' }]), ...state.activities.filter(item => item.groupId === group.id).map(item => ({ id: `activitychat-${item.id}`, label: `${(item.kind || (item.journey ? 'TRIP' : 'MEETUP')) === 'TRIP' ? '여행' : '약속'} · ${item.title}` }))];
   const roomRoute = activity ? `activitychat-${activity.id}` : `groupchat-${group.id}`;
   const insert = (text: string) => {
+    if (!canWrite) return;
     const start = input.current?.selectionStart ?? body.length, end = input.current?.selectionEnd ?? start;
     const next = body.slice(0, start) + text + body.slice(end);
     if (next.length > 4000) return;
     setBody(next); setCaret(start + text.length);
     requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(start + text.length, start + text.length); });
   };
-  const mentionQuery = inputFocused && !composing && !group.archived ? findChatMentionQuery(body, caret, composer.mentions) : null;
+  const mentionQuery = canWrite && inputFocused && !composing ? findChatMentionQuery(body, caret, composer.mentions) : null;
   const mentionKey = mentionQuery ? JSON.stringify([body, mentionQuery.start, mentionQuery.end]) : '';
   const mentionCandidates = mentionQuery && mentionKey !== dismissedMention ? selectChatMentionCandidates(state, userId, roomId, mentionQuery.query).slice(0, 5) : [];
   const pickerCandidates = selectChatMentionCandidates(state, userId, roomId, memberQuery);
@@ -204,6 +208,7 @@ export default function ChatWorkspace({ draftMemory, history, searchMemory, summ
   };
   const activeMessage = sorted.find(message => message.id === selectedMessage);
   const chooseMention = (memberId: string, useTypedQuery = true) => {
+    if (!canWrite) return;
     try {
       let text = composerRef.current.body, mentions = composerRef.current.mentions || [];
       const start = input.current?.selectionStart ?? text.length, end = input.current?.selectionEnd ?? start;
@@ -260,9 +265,9 @@ export default function ChatWorkspace({ draftMemory, history, searchMemory, summ
     if (dock.current) observer?.observe(dock.current);
     update();
     return () => { container?.removeEventListener('scroll', update); observer?.disconnect(); };
-  }, [messages.length]);
+  }, [messages.length, canWrite]);
   useEffect(() => { if (highlight) { } }, [highlight]);
-  useLayoutEffect(resizeComposer, [body, replyId, emojiOpen, stickerId, error, group.archived]);
+  useLayoutEffect(resizeComposer, [body, replyId, emojiOpen, stickerId, error, canWrite]);
   useLayoutEffect(() => {
     if (!pendingOwnSendScroll.current) return;
     let secondFrame = 0;
@@ -291,7 +296,7 @@ export default function ChatWorkspace({ draftMemory, history, searchMemory, summ
       workspace.current.style.setProperty('--chat-bottom-offset', `${bottomOffset}px`);
       const composerHeight = dock.current?.querySelector<HTMLElement>('.tg-composer')?.getBoundingClientRect().height;
       const headerHeight = headerElement?.getBoundingClientRect().height || 56;
-      const composerSize = composerHeight ? Math.ceil(composerHeight) + 1 : 76;
+      const composerSize = composerHeight ? Math.ceil(composerHeight) + 1 : dock.current?.getBoundingClientRect().height || 76;
       const layout = chatComposerLayout(height, headerHeight, composerSize, Boolean(dock.current?.querySelector('.tg-composer-extras')));
       const { compactExtras } = layout;
       workspace.current.dataset.chatCompactExtras = compactExtras ? 'true' : 'false';
@@ -314,7 +319,15 @@ export default function ChatWorkspace({ draftMemory, history, searchMemory, summ
     window.visualViewport?.addEventListener('scroll', resized);
     resized();
     return () => { observer?.disconnect(); window.removeEventListener('resize', resized); window.visualViewport?.removeEventListener('resize', resized); window.visualViewport?.removeEventListener('scroll', resized); };
-  }, []);
+  }, [canWrite]);
+  useEffect(() => {
+    if (canWrite) return;
+    setAddOpen(false);
+    setEmojiOpen(false);
+    setMentionOpen(false);
+    setInputFocused(false);
+    setComposing(false);
+  }, [canWrite]);
   useEffect(() => {
     if (selectedMessage && !shown.some(item => item.id === selectedMessage && !item.deleted)) {
       setSelectedMessage('');
@@ -360,7 +373,7 @@ export default function ChatWorkspace({ draftMemory, history, searchMemory, summ
     </div>}
     <div className="tg-chat tg-room-stream" ref={stream} role="region" aria-label="채팅 대화">
       {history && <HistoryButton kind="messages" repository={history} onBefore={rememberPosition}/>}
-      {!shown.length && <div className="tg-empty"><MessageCircle size={28}/><h2>첫 인사를 나눠보세요</h2><p>이 방의 모임원끼리 대화를 확인해요.</p></div>}
+      {!shown.length && <div className="tg-empty"><MessageCircle size={28}/><h2>{canWrite ? '첫 인사를 나눠보세요' : '남아 있는 대화가 없어요'}</h2><p>이 방의 모임원끼리 대화를 확인해요.</p></div>}
       {shown.map(message => {
         const original = message.replyToMessageId ? sorted.find(item => item.id === message.replyToMessageId) : null;
         const reactions = Object.entries(message.reactions ?? {}).map(([emoji, ids]) => ({ emoji, ids: ids.filter(id => group.memberIds.includes(id)) })).filter(item => item.ids.length);
@@ -388,7 +401,7 @@ export default function ChatWorkspace({ draftMemory, history, searchMemory, summ
               <div className="tg-message-content">
                 {message.replyToMessageId && <button type="button" className="tg-quoted-message" disabled={!original} onClick={() => original && onSource(original.id)}><strong>{original ? `${roomMemberName(original.authorId)}에게 답장` : '원문을 확인할 수 없는 답장'}</strong><span>{original ? messageText(original) : '삭제되었거나 이 방에서 볼 수 없는 원문이에요.'}</span></button>}
                 {hasEntity(message) ? <ChatEntityCard entity={readChatEntity(state, userId, roomId, message)} places={places} onOpenPlace={onOpenPlace} state={state} userId={userId} onVotePoll={onVotePoll} onClosePoll={onClosePoll} onConfirmPoll={onConfirmPoll} onEditPoll={onEditPoll} onApplyPollToActivity={onApplyPollToActivity} onToggleTask={onToggleTask} onOpenEntity={(type, id) => onParticipation?.(type === 'GAME' ? 'games' : 'challenges', id)} onNavigate={onNavigate}/> :
-                  <SwipeReply className={proposal ? 'tg-proposal-surface' : undefined} enabled={canReplyToMessage(state, userId, roomId, message.id)} resetKey={`${userId}:${roomId}:${message.id}`} onReply={() => beginReply(message.id)} onLongPress={() => selectMessage(message.id, false)}>
+                  <SwipeReply className={proposal ? 'tg-proposal-surface' : undefined} enabled={canWrite && canReplyToMessage(state, userId, roomId, message.id)} resetKey={`${userId}:${roomId}:${message.id}`} onReply={() => beginReply(message.id)} onLongPress={() => selectMessage(message.id, false)}>
                     <div data-swipe-reply-surface data-message-id={message.id} className={`tg-message-select${proposal ? ' tg-message-select--proposal' : message.body ? '' : ' tg-message-select-sticker'}`} onClick={() => selectMessage(message.id)}>
                       {proposal ? <ChatPlaceProposalCard proposal={proposal}/> : <>
                         <span id={`tg-message-body-${message.id}`} className="tg-message-body">{message.body ? renderMessageBody(message) : !messageSticker || messageSticker.svg ? <span className="ui-sr-only">{messageSticker?.label || '메시지'}</span> : null}</span>
@@ -403,7 +416,7 @@ export default function ChatWorkspace({ draftMemory, history, searchMemory, summ
                 </div> : !mine && toolsButton}
               </div>
               {mine && toolsButton}
-              {reactions.length > 0 && <div className="tg-message-reactions" role="group" aria-label="메시지 반응">{reactions.map(item => <button type="button" key={item.emoji} aria-pressed={item.ids.includes(userId)} aria-label={`${item.emoji} 반응 ${item.ids.length}명`} disabled={group.archived} onClick={() => onReaction(message.id, item.emoji)}>{item.emoji} {item.ids.length}</button>)}</div>}
+              {reactions.length > 0 && <div className="tg-message-reactions" role="group" aria-label="메시지 반응">{reactions.map(item => <button type="button" key={item.emoji} aria-pressed={item.ids.includes(userId)} aria-label={`${item.emoji} 반응 ${item.ids.length}명`} disabled={!canWrite} onClick={() => onReaction(message.id, item.emoji)}>{item.emoji} {item.ids.length}</button>)}</div>}
 
             </div>
           </article>
@@ -411,22 +424,23 @@ export default function ChatWorkspace({ draftMemory, history, searchMemory, summ
       })}
     </div>
     {activeMessage && <ChatMessageActions id={`tg-message-actions-${activeMessage.id}`} author={activeMessage.authorId === userId ? '내' : roomMemberName(activeMessage.authorId)} anchor={document.getElementById(`tg-message-${activeMessage.id}`)?.querySelector<HTMLElement>('.tg-message-select') || document.getElementById(`tg-message-select-${activeMessage.id}`)} boundary={workspace.current}
-      canReply={canReplyToMessage(state, userId, roomId, activeMessage.id)} canReact={!group.archived} canMention={!group.archived && selectChatMentionCandidates(state, userId, roomId).some(item => item.userId === activeMessage.authorId)} canCopy={!hasEntity(activeMessage) && Boolean(activeMessage.body.trim())} canReport={activeMessage.authorId !== userId} canNotice={canManage && !hasEntity(activeMessage) && Boolean(activeMessage.body.trim())}
+      canReply={canWrite && canReplyToMessage(state, userId, roomId, activeMessage.id)} canReact={canWrite} canMention={canWrite && selectChatMentionCandidates(state, userId, roomId).some(item => item.userId === activeMessage.authorId)} canCopy={!hasEntity(activeMessage) && Boolean(activeMessage.body.trim())} canReport={activeMessage.authorId !== userId} canNotice={canWrite && canManage && !hasEntity(activeMessage) && Boolean(activeMessage.body.trim())}
       activeReactions={Object.entries(activeMessage.reactions || {}).filter(([, ids]) => ids.includes(userId)).map(([emoji]) => emoji)}
-      onReply={() => beginReply(activeMessage.id)} onReaction={emoji => { onReaction(activeMessage.id, emoji); closeMessageActions(true); }} onMention={() => chooseMention(activeMessage.authorId, false)} onCopy={() => void copyMessage(activeMessage)} onReport={() => { closeMessageActions(); onReport(activeMessage.id); }} onNotice={() => { closeMessageActions(); onNotice(activeMessage.body); }} onClose={closeMessageActions}/>}
+      onReply={() => beginReply(activeMessage.id)} onReaction={emoji => { if (!canWrite) return; onReaction(activeMessage.id, emoji); closeMessageActions(true); }} onMention={() => chooseMention(activeMessage.authorId, false)} onCopy={() => void copyMessage(activeMessage)} onReport={() => { closeMessageActions(); onReport(activeMessage.id); }} onNotice={() => { closeMessageActions(); onNotice(activeMessage.body); }} onClose={closeMessageActions}/>}
     {interactionFeedback && <div className={`tg-chat-feedback${interactionFeedback.error ? ' is-error' : ''}`} role={interactionFeedback.error ? 'alert' : 'status'}>{interactionFeedback.text}<button type="button" aria-label="메시지 안내 닫기" onClick={() => setInteractionFeedback(undefined)}><X size={16}/></button></div>}
-    {latestAvailable && !emojiOpen && <button type="button" className="tg-chat-latest" aria-label="최신 대화로 이동" title="최신 대화로 이동" onClick={latest}><ArrowDown size={20}/></button>}
+    {latestAvailable && (!emojiOpen || !canWrite) && <button type="button" className="tg-chat-latest" aria-label="최신 대화로 이동" title="최신 대화로 이동" onClick={latest}><ArrowDown size={20}/></button>}
     <div ref={dock} className="tg-composer-dock">
+      {readOnlyReason ? <p className="tg-chat-readonly" role="status">{readOnlyReason}</p> : <>
       {mentionCandidates.length > 0 && <div ref={mentionList} className="tg-chat-mention-suggestions"><div className="tg-chat-mention-label"><span>이 대화방의 멤버</span><button type="button" aria-label="멤버 추천 닫기" onClick={() => setDismissedMention(mentionKey)}><X size={16}/></button></div><div role="listbox" id="tg-chat-mention-suggestions" aria-label="태그할 멤버">{mentionCandidates.map((candidate, index) => <button type="button" role="option" tabIndex={-1} aria-selected={mentionIndex === index} id={`tg-chat-mention-option-${index}`} key={candidate.userId} onPointerDown={event => event.preventDefault()} onClick={() => chooseMention(candidate.userId)}><MemberAvatar name={candidate.name} avatar={candidate.avatar}/><span>{candidate.name}<small>{memberTagHint(candidate.userId)}</small></span><AtSign size={16}/></button>)}</div></div>}
-      {(error || replyId || emojiOpen && !group.archived || sticker) && <div className="tg-composer-extras" role="region" aria-label="답장·이모티콘 미리보기" tabIndex={0}>
+      {(error || replyId || emojiOpen || sticker) && <div className="tg-composer-extras" role="region" aria-label="답장·이모티콘 미리보기" tabIndex={0}>
       {error && <div className="tg-composer-error tg-error" role="alert">{error}</div>}
       {replyId && <div className="tg-reply-preview"><button type="button" className="tg-reply-original" disabled={!reply} aria-label="답장할 원문 보기" onClick={() => reply && onSource(reply.id)}><Reply size={16}/><span><strong>{reply ? `${roomMemberName(reply.authorId)}에게 답장` : '원문을 다시 확인해 주세요'}</strong><p>{reply ? messageText(reply) : '원문을 볼 수 없어요. 답장을 취소한 뒤 보낼 수 있어요.'}</p></span></button><button type="button" className="tg-icon" aria-label="답장 취소" onClick={() => setReplyId('')}><X size={18}/></button></div>}
-      {emojiOpen && !group.archived && <ChatEmojiPicker onInsertEmoji={insert} onSelectSticker={id => { setStickerId(id); setEmojiOpen(false); input.current?.focus(); }} onClose={() => setEmojiOpen(false)}/>}
+      {emojiOpen && <ChatEmojiPicker onInsertEmoji={insert} onSelectSticker={id => { setStickerId(id); setEmojiOpen(false); input.current?.focus(); }} onClose={() => setEmojiOpen(false)}/>}
       {sticker && <div className="tg-sticker-preview"><img src={sticker.src} alt={`선택한 이모티콘: ${sticker.label}`}/><strong>{sticker.label}</strong><button type="button" className="tg-icon" aria-label="선택한 이모티콘 빼기" onClick={() => setStickerId('')}><X size={18}/></button></div>}
       </div>}
       <form className="tg-composer" onSubmit={async event => {
         event.preventDefault();
-        if (sending.current || (!body.trim() && !sticker) || group.archived || (replyId && !reply)) return;
+        if (sending.current || (!body.trim() && !sticker) || !canWrite || (replyId && !reply)) return;
         sending.current = true;
         setSendBusy(true);
         const sentDraft = composerRef.current;
@@ -442,14 +456,15 @@ export default function ChatWorkspace({ draftMemory, history, searchMemory, summ
           setEmojiOpen(false);
         } finally { sending.current = false; setSendBusy(false); }
       }}>
-        <button className="tg-icon" type="button" aria-label="대화에 추가 · 도우미와 도구" aria-haspopup="dialog" onClick={() => setAddOpen(true)}><Plus size={21}/></button><textarea ref={input} id="tg-chat-input" aria-label="메시지" placeholder={group.archived ? '보관된 모임' : '메시지 입력'} value={body} onChange={event => { setBody(event.target.value); setCaret(event.target.selectionStart); setDismissedMention(''); }} onSelect={event => setCaret(event.currentTarget.selectionStart)} onFocus={() => setInputFocused(true)} onBlur={() => setInputFocused(false)} onCompositionStart={() => setComposing(true)} onCompositionEnd={event => { setComposing(false); setCaret(event.currentTarget.selectionStart); }} onKeyDown={event => {
+        <button className="tg-icon" type="button" aria-label="대화에 추가 · 도우미와 도구" aria-haspopup="dialog" onClick={() => setAddOpen(true)}><Plus size={21}/></button><textarea ref={input} id="tg-chat-input" aria-label="메시지" placeholder="메시지 입력" value={body} onChange={event => { setBody(event.target.value); setCaret(event.target.selectionStart); setDismissedMention(''); }} onSelect={event => setCaret(event.currentTarget.selectionStart)} onFocus={() => setInputFocused(true)} onBlur={() => setInputFocused(false)} onCompositionStart={() => setComposing(true)} onCompositionEnd={event => { setComposing(false); setCaret(event.currentTarget.selectionStart); }} onKeyDown={event => {
           if (composing || event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (mentionCandidates.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) { event.preventDefault(); setMentionIndex(value => (value + (event.key === 'ArrowDown' ? 1 : -1) + mentionCandidates.length) % mentionCandidates.length); }
           else if (mentionCandidates.length && event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); chooseMention(mentionCandidates[Math.min(mentionIndex, mentionCandidates.length - 1)].userId); }
           else if (mentionCandidates.length && event.key === 'Escape') { event.preventDefault(); setDismissedMention(mentionKey); }
           else if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); }
-        }} aria-autocomplete="list" aria-controls={mentionCandidates.length ? 'tg-chat-mention-suggestions' : undefined} aria-activedescendant={mentionCandidates.length ? `tg-chat-mention-option-${Math.min(mentionIndex, mentionCandidates.length - 1)}` : undefined} enterKeyHint="send" maxLength={4000} disabled={group.archived} rows={1}/><button className="tg-icon" type="button" aria-label="이모티콘 선택" aria-expanded={emojiOpen} disabled={group.archived} onClick={() => setEmojiOpen(value => !value)}><Smile size={21}/></button><button className="tg-primary tg-icon" type="submit" aria-label="메시지 보내기" disabled={sendBusy || (!body.trim() && !sticker) || group.archived || Boolean(replyId && !reply)}><Send size={18}/></button>
+        }} aria-autocomplete="list" aria-controls={mentionCandidates.length ? 'tg-chat-mention-suggestions' : undefined} aria-activedescendant={mentionCandidates.length ? `tg-chat-mention-option-${Math.min(mentionIndex, mentionCandidates.length - 1)}` : undefined} enterKeyHint="send" maxLength={4000} rows={1}/><button className="tg-icon" type="button" aria-label="이모티콘 선택" aria-expanded={emojiOpen} onClick={() => setEmojiOpen(value => !value)}><Smile size={21}/></button><button className="tg-primary tg-icon" type="submit" aria-label="메시지 보내기" disabled={sendBusy || (!body.trim() && !sticker) || Boolean(replyId && !reply)}><Send size={18}/></button>
       </form>
+      </>}
     </div>
     {contextOpen && <BottomSheet title="공지·진행 항목" description={activity?.title || group.name} onClose={() => setContextOpen(false)}><div className="tg tg-chat-context-panel">
       {notices.length > 0 && <section><h3>공지 · {notices.length}</h3>{notices.map(item => <details key={item.id}><summary>{item.title}<ChevronDown size={16}/></summary><div className="tg-chat-notice-text">{item.body}</div></details>)}</section>}
@@ -457,18 +472,18 @@ export default function ChatWorkspace({ draftMemory, history, searchMemory, summ
       {!notices.length && !activeCards.length && <p>현재 공지나 진행 중인 항목이 없어요.</p>}
     </div></BottomSheet>}
     {searchOpen && <ChatSearchPanel paged={Boolean(history)} context={draftContext} memory={currentSearchMemory} onClose={() => setSearchOpen(false)} onSource={onSource}/> }
-    {addOpen && <BottomSheet title="대화에 추가" description={activity?.title || group.name} onClose={() => setAddOpen(false)}><div className="tg tg-room-options">
+    {canWrite && addOpen && <BottomSheet title="대화에 추가" description={activity?.title || group.name} onClose={() => setAddOpen(false)}><div className="tg tg-room-options">
       {activity && onPersonalRoute && <button type="button" onClick={() => { setAddOpen(false); onPersonalRoute(); }}><MapPin size={18}/><span>내 참여 구간·변경 확인</span><ChevronRight size={17}/></button>}
       {activity && onVisitGuide && <button type="button" onClick={() => { setAddOpen(false); onVisitGuide(); }}><ListChecks size={18}/><span>입구·주차·방문 안내</span><ChevronRight size={17}/></button>}
       {onParticipation && <section className="tg-room-participation" aria-label="함께 정하고 즐기기"><h3>함께 정하고 즐기기</h3><div>{([['poll', '투표', BarChart3], ['games', '함께 놀기', Dices], ['challenges', '챌린지', Trophy]] as const).map(([id, label, Icon]) => <button type="button" key={id} onClick={() => { setAddOpen(false); onParticipation(id); }}><Icon size={23}/><span>{label}</span></button>)}</div></section>}
       {onTool ? <>
-        <button type="button" disabled={group.archived} onClick={() => { setAddOpen(false); onTool('places'); }}><MapPin size={18}/><span>장소 제안·투표</span><ChevronRight size={17}/></button>
-        {!onParticipation && <button type="button" disabled={group.archived} onClick={() => { setAddOpen(false); onTool('dates'); }}><CalendarDays size={18}/><span>날짜 투표</span><ChevronRight size={17}/></button>}
-        <button type="button" disabled={group.archived} onClick={() => { setAddOpen(false); onTool('departure'); }}><ListChecks size={18}/><span>준비물·할 일</span><ChevronRight size={17}/></button>
-        <button type="button" disabled={group.archived} onClick={() => { setAddOpen(false); onTool('plan'); }}><Plus size={18}/><span>약속·여행 계획</span><ChevronRight size={17}/></button>
-      </> : onAssistant && <button type="button" disabled={group.archived} onClick={() => { setAddOpen(false); onAssistant(); }}><ListChecks size={18}/><span>투표·준비·계획 도우미</span><ChevronRight size={17}/></button>}
-      <button type="button" disabled={group.archived} onClick={() => { setAddOpen(false); setEmojiOpen(true); }}><Smile size={18}/>이모티콘</button>
-      <button type="button" disabled={group.archived} onClick={() => { setAddOpen(false); setMemberQuery(''); setMentionOpen(true); }}><span aria-hidden="true">@</span>멤버 태그</button>
+        <button type="button" onClick={() => { setAddOpen(false); onTool('places'); }}><MapPin size={18}/><span>장소 제안·투표</span><ChevronRight size={17}/></button>
+        {!onParticipation && <button type="button" onClick={() => { setAddOpen(false); onTool('dates'); }}><CalendarDays size={18}/><span>날짜 투표</span><ChevronRight size={17}/></button>}
+        <button type="button" onClick={() => { setAddOpen(false); onTool('departure'); }}><ListChecks size={18}/><span>준비물·할 일</span><ChevronRight size={17}/></button>
+        <button type="button" onClick={() => { setAddOpen(false); onTool('plan'); }}><Plus size={18}/><span>약속·여행 계획</span><ChevronRight size={17}/></button>
+      </> : onAssistant && <button type="button" onClick={() => { setAddOpen(false); onAssistant(); }}><ListChecks size={18}/><span>투표·준비·계획 도우미</span><ChevronRight size={17}/></button>}
+      <button type="button" onClick={() => { setAddOpen(false); setEmojiOpen(true); }}><Smile size={18}/>이모티콘</button>
+      <button type="button" onClick={() => { setAddOpen(false); setMemberQuery(''); setMentionOpen(true); }}><span aria-hidden="true">@</span>멤버 태그</button>
       {canManage && <button type="button" onClick={() => { setAddOpen(false); onNotice(); }}><Bell size={18}/>공지 작성</button>}
     </div></BottomSheet>}
     {viewOpen && <BottomSheet title="화면·대화방 이동" description={activity ? `${group.name} 안의 ${activity.title}` : group.name} onClose={() => setViewOpen(false)}><div className="tg tg-room-options">
@@ -485,10 +500,10 @@ export default function ChatWorkspace({ draftMemory, history, searchMemory, summ
       {unread[0] && <button type="button" onClick={() => { setMoreOpen(false); onSource(unread[0].id); }}><MessageCircle size={17}/>첫 안 읽은 대화로 이동</button>}
       {onToggleMute && <button type="button" onClick={onToggleMute}>{state.mutedRooms.includes(roomId) ? <BellOff size={17}/> : <Bell size={17}/>}{state.mutedRooms.includes(roomId) ? '대화 알림 켜기' : '대화 알림 끄기'}</button>}
       <div><strong>채팅 글자 크기</strong><div className="tg-font-options" role="group" aria-label="채팅 글자 크기">{[14, 16, 18, 20].map(size => <button key={size} type="button" aria-pressed={fontSize === size} onClick={() => resizeText(size)}>{size}px</button>)}</div></div>
-      <p className="tg-chat-gesture-help">메시지를 오른쪽으로 밀면 답장, 길게 누르면 반응과 도구가 열려요. @를 입력하면 멤버를 태그할 수 있어요. Enter로 전송하고 Shift+Enter로 줄을 바꿔요.</p>
+      <p className="tg-chat-gesture-help">{canWrite ? '메시지를 오른쪽으로 밀면 답장, 길게 누르면 반응과 도구가 열려요. @를 입력하면 멤버를 태그할 수 있어요. Enter로 전송하고 Shift+Enter로 줄을 바꿔요.' : '메시지를 누르면 복사·신고 메뉴가 열려요.'}</p>
       <button type="button" onClick={() => { if (onRead()) { setBoundary(sorted.at(-1)?.createdAt); setMoreOpen(false); } }}><Check size={17}/>여기까지 읽음으로 표시</button>
       {onManage && <button type="button" onClick={() => { setMoreOpen(false); onManage(); }}><MoreHorizontal size={17}/>{activity ? '약속 설정' : '모임 설정'}</button>}
     </div></BottomSheet>}
-    {mentionOpen && <BottomSheet title="누구를 부를까요?" description="현재 대화방의 멤버를 선택해 태그해요." onClose={() => setMentionOpen(false)}><div className="tg tg-mention-picker"><label className="tg-mention-search"><Search size={18}/><input aria-label="태그할 멤버 검색" placeholder="멤버 이름 검색" value={memberQuery} onChange={event => setMemberQuery(event.target.value)}/></label>{pickerCandidates.map(candidate => <button type="button" key={candidate.userId} onClick={() => chooseMention(candidate.userId)}><MemberAvatar name={candidate.name} avatar={candidate.avatar}/><span>{candidate.name}<small>{memberTagHint(candidate.userId)}</small></span><AtSign size={16}/></button>)}{!pickerCandidates.length && <p>태그할 멤버가 없어요.</p>}</div></BottomSheet>}
+    {canWrite && mentionOpen && <BottomSheet title="누구를 부를까요?" description="현재 대화방의 멤버를 선택해 태그해요." onClose={() => setMentionOpen(false)}><div className="tg tg-mention-picker"><label className="tg-mention-search"><Search size={18}/><input aria-label="태그할 멤버 검색" placeholder="멤버 이름 검색" value={memberQuery} onChange={event => setMemberQuery(event.target.value)}/></label>{pickerCandidates.map(candidate => <button type="button" key={candidate.userId} onClick={() => chooseMention(candidate.userId)}><MemberAvatar name={candidate.name} avatar={candidate.avatar}/><span>{candidate.name}<small>{memberTagHint(candidate.userId)}</small></span><AtSign size={16}/></button>)}{!pickerCandidates.length && <p>태그할 멤버가 없어요.</p>}</div></BottomSheet>}
   </div>;
 }

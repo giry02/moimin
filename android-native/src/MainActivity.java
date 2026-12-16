@@ -1120,32 +1120,80 @@ public final class MainActivity extends NativeUi {
         option(page,"bookmark","저장한 장소",null,()->go(signedIn()?"saved":"login"));
         option(page,"users","가입 신청 관리",null,()->go(signedIn()?(shared==null?"requests":"mine"):"login"));
         line(page);
-        option(page,"clipboardlist","앱 정보 및 출처","스팟인모임 1.1.2 · Android 검수판",()->go("licenses"));
+        option(page,"clipboardlist","앱 정보 및 출처","스팟인모임 1.1.3 · Android 검수판",()->go("licenses"));
         if(signedIn()) option(page,"logout","로그아웃","이 기기에 저장한 내용은 유지돼요.",this::signOut);
         if (!signedIn()) return;
         gap(page,8);page.addView(txt(review?"체험 계정으로 이용 중이에요. 모임 가입, 대화, 글과 약속은 이 기기에만 저장돼요."
             :"서버 계정으로 로그인했어요. 저장한 장소와 내 동네 설정은 이 기기에만 남아요.",13,GRAY,false));
     }
-    private void requests(){
-        LinearLayout page=scroll(screen("가입 신청 관리",true));int count=0;
-        for(JSONObject x:rows("applications")){
-            if(!"PENDING".equals(x.optString("status")))continue;
-            JSONObject g=find("groups",x.optString("groupId"));if(g==null)continue;
-            if(uid.equals(x.optString("userId"))){option(page,"clock",g.optString("name"),"승인 대기 중",()->go("group:"+g.optString("id")));count++;}
-            else if(uid.equals(g.optString("ownerId"))&&joined(g)){
-                String applicant=x.optString("userId");JSONObject person=find("members",applicant);if(person==null)continue;
-                gap(page,14);page.addView(txt(g.optString("name"),13,GRAY,false));gap(page,6);
-                page.addView(txt(person.optString("name"),17,INK,true));gap(page,10);
-                LinearLayout tools=row();tools.addView(btn("거절",false,()->{put(x,"status","REJECTED");save();refresh();}),fill());gap(tools,10);
-                tools.addView(btn("승인",true,()->{put(x,"status","APPROVED");if(!has(g.optJSONArray("memberIds"),applicant))g.optJSONArray("memberIds").put(applicant);save();refresh();toast("멤버로 추가했어요.");}),fill());
-                page.addView(tools,MATCH,WRAP);gap(page,14);line(page);count++;
-            }
+    private boolean processedRequests;
+
+    private void requests() {
+        LinearLayout page = scroll(screen("가입 신청 관리", true));
+        gap(page, 14);
+        LinearLayout filters = row();
+        filters.addView(chip("승인 대기", !processedRequests, () -> {
+            processedRequests = false;
+            refresh();
+        }), fill());
+        gap(filters, 8);
+        filters.addView(chip("처리 완료", processedRequests, () -> {
+            processedRequests = true;
+            refresh();
+        }), fill());
+        page.addView(filters, MATCH, WRAP);
+        int count = 0;
+        for (JSONObject request : rows("applications")) {
+            String status = request.optString("status");
+            boolean pending = "PENDING".equals(status);
+            if (processedRequests ? !"APPROVED".equals(status) && !"REJECTED".equals(status) && !"DECLINED".equals(status) : !pending) continue;
+
+            JSONObject group = find("groups", request.optString("groupId"));
+            if (group == null) continue;
+            String applicant = request.optString("userId");
+            String label = pending ? "승인 대기 중" : "APPROVED".equals(status) ? "가입 승인" : "신청 거절";
+            if (uid.equals(applicant)) {
+                option(page, pending ? "clock" : "users", group.optString("name"), label,
+                        () -> go("group:" + group.optString("id")));
+            } else if (uid.equals(group.optString("ownerId")) && joined(group)) {
+                JSONObject person = find("members", applicant);
+                if (person == null) continue;
+                gap(page, 14);
+                page.addView(txt(group.optString("name"), 13, GRAY, false));
+                gap(page, 6);
+                page.addView(txt(person.optString("name") + (pending ? "" : " · " + label), 17, INK, true));
+                if (pending) {
+                    gap(page, 10);
+                    LinearLayout tools = row();
+                    tools.addView(btn("거절", false, () -> decideLocalRequest(request, group, false)), fill());
+                    gap(tools, 10);
+                    tools.addView(btn("승인", true, () -> decideLocalRequest(request, group, true)), fill());
+                    page.addView(tools, MATCH, WRAP);
+                }
+                gap(page, 14);
+                line(page);
+            } else continue;
+            count++;
         }
-        if(count==0){gap(page,20);page.addView(txt("대기 중인 가입 신청이 없어요.",15,GRAY,false));}
+        if (count == 0) {
+            gap(page, 20);
+            page.addView(txt(processedRequests ? "아직 처리한 신청이 없어요." : "대기 중인 가입 신청이 없어요.", 15, GRAY, false));
+        }
+    }
+
+    private void decideLocalRequest(JSONObject request, JSONObject group, boolean approved) {
+        if (!"PENDING".equals(request.optString("status")) || !uid.equals(group.optString("ownerId")) || !joined(group)) return;
+        String applicant = request.optString("userId");
+        if (approved && !has(group.optJSONArray("memberIds"), applicant)) group.optJSONArray("memberIds").put(applicant);
+        put(request, "status", approved ? "APPROVED" : "REJECTED");
+        processedRequests = true;
+        save();
+        refresh();
+        toast(approved ? "멤버로 추가했어요." : "가입 신청을 거절했어요.");
     }
     private void credits(){
         LinearLayout page=scroll(screen("앱 정보 및 출처",true));
-        section(page,"스팟인모임 1.1.2",null,null);page.addView(txt("검수 계정에서는 예시 모임과 글이 표시됩니다. 지도와 길찾기는 인터넷에 연결해야 사용할 수 있어요. 길찾기를 요청하면 현 위치와 목적지 좌표를 경로 서버로 보내요.",14,GRAY,false));
+        section(page,"스팟인모임 1.1.3",null,null);page.addView(txt("검수 계정에서는 예시 모임과 글이 표시됩니다. 지도와 길찾기는 인터넷에 연결해야 사용할 수 있어요. 길찾기를 요청하면 현 위치와 목적지 좌표를 경로 서버로 보내요.",14,GRAY,false));
         option(page,"clipboardlist","Lucide 아이콘",null,()->license("lucide-license.txt"));
         option(page,"sparkles","한국어 검색 모델","kekeappa/kor-static-embedding-64",()->license("semantic-search/NOTICE.md","semantic-search/LICENSE.txt"));
         option(page,"image","사진 출처","모임 대표 이미지는 활동을 설명하기 위한 예시입니다.",()->{

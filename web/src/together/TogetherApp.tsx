@@ -1183,7 +1183,7 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
     if (!group || (route.startsWith('activitychat-') && !activity)) return viewer ? missing() : loginWorkspace();
     if (!member) return denied();
     return <>
-      <ChatWorkspace history={(!activity || onlineActivity) && isLocalBackend() ? onlineWorkspace : undefined} key={`${uid}:${group.id}:${roomId}`} draftMemory={pageChatDraftMemory} searchMemory={searchMemory} summaryResumable={Boolean(summaryReturn && summaryReturn.userId === uid && summaryReturn.groupId === group.id && summaryReturn.roomId === roomId)} places={places} state={state} userId={uid} group={group} activity={activity} roomId={roomId} messages={messages} notices={notices} highlight={highlight} canManage={activity ? editor : manager} error={error}
+      <ChatWorkspace sharedAppointment={onlineActivity} history={(!activity || onlineActivity) && isLocalBackend() ? onlineWorkspace : undefined} key={`${uid}:${group.id}:${roomId}`} draftMemory={pageChatDraftMemory} searchMemory={searchMemory} summaryResumable={Boolean(summaryReturn && summaryReturn.userId === uid && summaryReturn.groupId === group.id && summaryReturn.roomId === roomId)} places={places} state={state} userId={uid} group={group} activity={activity} roomId={roomId} messages={messages} notices={notices} highlight={highlight} canManage={activity ? editor : manager} error={error}
         onBack={returnFromChat}
         onCheckReply={messageId => canReplyToMessage(repository.getSnapshot(), uid, roomId, messageId)}
         onOpenPlaceProposal={messageId => {
