@@ -6,8 +6,12 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.*;
 import android.widget.Toast;
 import java.io.*;
@@ -23,6 +27,9 @@ public final class MainActivity extends Activity {
     static final int GPS=10, FILE=11;
     private WebView view;
     private WebMessagePort sender;
+    private boolean deviceActionsReady;
+    private KakaoOAuthHandoff kakaoAuth;
+    private JSONObject pendingAuthResult;
     private String requestedOrigin;
     private GeolocationPermissions.Callback gpsCallback;
     private ValueCallback<Uri[]> fileCallback;
@@ -39,6 +46,8 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
+        kakaoAuth = new KakaoOAuthHandoff(this);
+        acceptAuthCallback(getIntent());
         boolean qa=(getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE)!=0;
         WebView.setWebContentsDebuggingEnabled(qa);
         view=new WebView(this);
@@ -74,7 +83,7 @@ public final class MainActivity extends Activity {
                 closePort();
             }
             @Override public void onPageFinished(WebView v,String url){
-                if(inApp() && main(url))enableAndroidShare(v);
+                if(inApp() && main(url))enableDeviceActions(v);
             }
             @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail details){
                 if (v==view) { closePort(); view=null; v.destroy();recreate(); }
@@ -117,6 +126,36 @@ public final class MainActivity extends Activity {
         if (state==null || view.restoreState(state)==null) view.loadUrl(HOME);
     }
 
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (!acceptAuthCallback(intent)) setIntent(intent);
+    }
+
+    private boolean acceptAuthCallback(Intent intent) {
+        if (!KakaoOAuthHandoff.isCallback(intent)) return false;
+        JSONObject result = kakaoAuth.receive(intent);
+        // Avoid retaining the authorization code on the Activity intent.
+        setIntent(new Intent(Intent.ACTION_MAIN));
+        if (result != null) {
+            pendingAuthResult = result;
+            sendPendingAuthResult();
+        }
+        return true;
+    }
+
+    private void sendPendingAuthResult() {
+        if (pendingAuthResult == null || !deviceActionsReady || sender == null || !inApp()) return;
+        try {
+            JSONObject message = new JSONObject();
+            message.put("type", "kakao-auth-result");
+            message.put("result", pendingAuthResult);
+            sender.postMessage(new WebMessage(message.toString()));
+            pendingAuthResult = null;
+        } catch (IllegalStateException | org.json.JSONException ignored) {
+            // A replacement document will announce readiness and retry delivery.
+        }
+    }
+
     private static final class StaticFiles extends ServiceWorkerClient {
         private final AssetManager files;
         StaticFiles(AssetManager files){this.files=files;}
@@ -149,17 +188,42 @@ public final class MainActivity extends Activity {
         catch(IOException e){return missing();}
     }
     private static WebResourceResponse missing(){return new WebResourceResponse("text/plain","UTF-8",404,"Not Found",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));}
-    private void closePort(){if(sender!=null){sender.close();sender=null;}}
-    private void enableAndroidShare(WebView v){
+    private void closePort() {
+        deviceActionsReady = false;
+        if (sender != null) { sender.close(); sender = null; }
+    }
+    private void enableDeviceActions(WebView v){
         if(sender!=null)return;
-        // Bind a send-only share port to the packaged top-level document, never to third-party frames.
+        // Send device actions from the packaged top-level page only.
         WebMessagePort[] pair=v.createWebMessageChannel();
         sender=pair[0];
         sender.setWebMessageCallback(new WebMessagePort.WebMessageCallback(){
             @Override public void onMessage(WebMessagePort port,WebMessage message){
-                if(!inApp() || port!=sender || !hasWindowFocus() || message.getData()==null || message.getData().length()>12000)return;
+                if(!inApp() || port!=sender || message.getData()==null || message.getData().length()>12000)return;
                 try {
                     JSONObject payload=new JSONObject(message.getData());
+                    String type = payload.optString("type");
+                    if ("device-actions-ready".equals(type)) {
+                        deviceActionsReady = true;
+                        sendPendingAuthResult();
+                        return;
+                    }
+                    if ("open-kakao-auth".equals(type)) {
+                        int requestId = payload.optInt("requestId", -1);
+                        if (requestId < 1) return;
+                        boolean opened = hasWindowFocus() && kakaoAuth.open(payload.optString("url"));
+                        JSONObject response = new JSONObject();
+                        response.put("type", "kakao-auth-opened");
+                        response.put("requestId", requestId);
+                        response.put("opened", opened);
+                        port.postMessage(new WebMessage(response.toString()));
+                        return;
+                    }
+                    if (!hasWindowFocus()) return;
+                    if("chat-reply-focus".equals(type)){
+                        showReplyKeyboard(v);
+                        return;
+                    }
                     String text=payload.getString("text");
                     if(text.trim().isEmpty())return;
                     Intent share=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,text)
@@ -168,12 +232,100 @@ public final class MainActivity extends Activity {
                 } catch(Exception ignored){Toast.makeText(MainActivity.this,"기기에서 공유 창을 열 수 없어요.",Toast.LENGTH_SHORT).show();}
             }
         });
-        v.evaluateJavascript("(function(){if(navigator.share)return;function receive(e){if(e.data!=='moimin-share-v1'||e.ports.length!==1)return;"
-           +"window.removeEventListener('message',receive);const port=e.ports[0];navigator.share=async function(p){"
-           +"if(navigator.userActivation&&!navigator.userActivation.isActive)throw new DOMException('Tap to share','NotAllowedError');"
-           +"port.postMessage(JSON.stringify({title:p.title||'',text:[p.text,p.url].filter(Boolean).join('\\n')}));};}"
-           +"window.addEventListener('message',receive);})()",null);
-        v.postWebMessage(new WebMessage("moimin-share-v1",new WebMessagePort[]{pair[1]}),Uri.parse(ORIGIN));
+        v.evaluateJavascript(deviceActionsScript(), ignored -> {
+            if (v == view && sender == pair[0] && inApp()) {
+                v.postWebMessage(new WebMessage("moimin-device-actions-v1",
+                        new WebMessagePort[]{pair[1]}), Uri.parse(ORIGIN));
+            } else {
+                pair[1].close();
+            }
+        });
+    }
+
+    private static String deviceActionsScript() {
+        return String.join("\n",
+            "(function () {",
+            "  let receivePort;",
+            "  let nextId = 0;",
+            "  let result = null;",
+            "  const requests = new Map();",
+            "  const portPromise = new Promise(resolve => { receivePort = resolve; });",
+            "  window.moiminAndroidAuth = Object.freeze({",
+            "    open(url) {",
+            "      return new Promise((resolve, reject) => {",
+            "        if (typeof url !== 'string' || url.length > 2048) { reject(new Error('invalid-auth-url')); return; }",
+            "        const requestId = ++nextId;",
+            "        const timeout = setTimeout(() => {",
+            "          requests.delete(requestId); reject(new Error('auth-browser-unavailable'));",
+            "        }, 10000);",
+            "        requests.set(requestId, { resolve, reject, timeout });",
+            "        portPromise.then(port => {",
+            "          if (requests.has(requestId)) port.postMessage(JSON.stringify({ type: 'open-kakao-auth', requestId, url }));",
+            "        });",
+            "      });",
+            "    },",
+            "    takeResult() { const value = result; result = null; return value; }",
+            "  });",
+            "  function receive(event) {",
+            "    if (event.data !== 'moimin-device-actions-v1' || event.ports.length !== 1",
+            "        || (event.source !== null && event.source !== window)) return;",
+            "    window.removeEventListener('message', receive);",
+            "    const port = event.ports[0];",
+            "    port.onmessage = event => {",
+            "      let message; try { message = JSON.parse(event.data); } catch { return; }",
+            "      if (message?.type === 'kakao-auth-opened') {",
+            "        const request = requests.get(message.requestId);",
+            "        if (!request) return;",
+            "        clearTimeout(request.timeout); requests.delete(message.requestId);",
+            "        if (message.opened === true) request.resolve();",
+            "        else request.reject(new Error('auth-browser-unavailable'));",
+            "      }",
+            "      if (message?.type === 'kakao-auth-result' && message.result) {",
+            "        result = Object.freeze(message.result);",
+            "        window.dispatchEvent(new CustomEvent('moimin:android-auth-result', { detail: result }));",
+            "      }",
+            "    };",
+            "    document.addEventListener('moimin-chat-reply-focus', event => {",
+            "      if (event.target === document.activeElement && event.target.id === 'tg-chat-input')",
+            "        port.postMessage(JSON.stringify({ type: 'chat-reply-focus' }));",
+            "    });",
+            "    if (!navigator.share) navigator.share = async function (payload) {",
+            "      if (navigator.userActivation && !navigator.userActivation.isActive)",
+            "        throw new DOMException('Tap to share', 'NotAllowedError');",
+            "      port.postMessage(JSON.stringify({ title: payload.title || '',",
+            "        text: [payload.text, payload.url].filter(Boolean).join('\\n') }));",
+            "    };",
+            "    receivePort(port);",
+            "    port.postMessage(JSON.stringify({ type: 'device-actions-ready' }));",
+            "  }",
+            "  window.addEventListener('message', receive);",
+            "  window.dispatchEvent(new Event('moimin:android-auth-ready'));",
+            "})()");
+    }
+
+    private void showReplyKeyboard(WebView v){
+        // After a swipe, the renderer can focus the field without requesting the Android IME.
+        v.evaluateJavascript("document.activeElement?.id === 'tg-chat-input'", focused->{
+            if (!"true".equals(focused)||v!=view||!inApp()||!hasWindowFocus())return;
+            if(!v.hasFocus()&&!v.requestFocusFromTouch())return;
+            InputMethodManager keyboard=getSystemService(InputMethodManager.class);
+            if(keyboard==null)return;
+            keyboard.restartInput(v);
+            // Wait for the renderer's input connection before requesting the keyboard.
+            v.postDelayed(()->{
+                if(v!=view||!inApp()||!hasWindowFocus()||!v.hasFocus())return;
+                v.evaluateJavascript("(function(){const input=document.getElementById('tg-chat-input');"
+                        +"if(!input||!document.querySelector('.tg-reply-preview'))return false;"
+                        +"input.focus({preventScroll:true});return document.activeElement===input;})()", active->{
+                    if(!"true".equals(active)||v!=view||!inApp()||!hasWindowFocus())return;
+                    if(Build.VERSION.SDK_INT>=30){
+                        WindowInsetsController insets=v.getWindowInsetsController();
+                        if(insets!=null)insets.show(WindowInsets.Type.ime());
+                    }
+                    keyboard.showSoftInput(v,InputMethodManager.SHOW_IMPLICIT);
+                });
+            },100);
+        });
     }
     private boolean hasLocation(){return checkSelfPermission(ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED||
             checkSelfPermission(ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED;}

@@ -31,6 +31,7 @@
 .tg .tg-chat-workspace .tg-own-message-time:focus-visible { outline:2px solid var(--ink); outline-offset:1px; }
 .tg-chat-workspace .tg-message-content>.tg-proposal-surface { align-self:start; width:min(100%,244px); }
 .tg .tg-chat-workspace .tg-message-select.tg-message-select--proposal { padding:7px 8px; }
+.tg-proposal-surface .tg-message-proposal-image { pointer-events:none; }
 .tg-chat-workspace .tg-message-proposal-tools { display:grid; align-self:stretch; align-content:space-between; gap:4px; justify-items:center; }
 .tg .tg-chat-workspace .tg-message-place-detail { box-sizing:border-box; display:grid; place-items:center; width:44px; height:44px; min-height:44px; margin:0; padding:0; border:0; border-radius:12px; background:var(--soft,#f3f3ef); color:var(--ink,#242421); }
 .tg .tg-chat-workspace .tg-message-place-detail:focus-visible { outline:2px solid var(--ink,#242421); outline-offset:-2px; }

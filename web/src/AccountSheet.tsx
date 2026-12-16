@@ -13,6 +13,7 @@ import { reportLoginHref } from './reportSample';
 import { useAccount, type AccountView, type AccountEntry } from './accountContext';
 import { ServiceError } from './serviceRequest';
 import { isNativeShell } from './nativeBridge';
+import { androidKakaoAuth } from './androidKakaoAuth';
 import './frontend-completion.css';
 import './account-privacy.css';
 
@@ -20,7 +21,7 @@ type SheetView = AccountView | 'email-login' | 'signup-terms' | 'signup-details'
 function ConsentRow({ name, label, checked, onChange, policy, bundle, disabled }: { name: keyof SignupChoices; label: string; checked: boolean; onChange: (checked: boolean) => void; policy?: PolicyId; bundle: PolicyBundle; disabled: boolean }) {
   return <div className="signup-consent-row"><label><input type="checkbox" name={name} checked={checked} disabled={disabled} onChange={e => onChange(e.target.checked)} /><span>{label}</span></label>{policy && <PolicyLink id={policy} bundle={bundle} />}</div>;
 }
-export function AccountSheet({ onClose, adapter: suppliedAdapter, initialView = 'login', initialEntry, reason, onSignedIn, navigate = url => window.location.assign(url) }: { onClose: () => void; adapter?: SocialAccountAdapter; initialView?: AccountView; initialEntry?: AccountEntry; reason?: string; onSignedIn?: (user: SocialAccountUser) => void; navigate?: (url: string) => void }) {
+export function AccountSheet({ onClose, adapter: suppliedAdapter, initialView = 'login', initialEntry, reason, authFeedback, onSignedIn, navigate = url => window.location.assign(url) }: { onClose: () => void; adapter?: SocialAccountAdapter; initialView?: AccountView; initialEntry?: AccountEntry; reason?: string; authFeedback?: string; onSignedIn?: (user: SocialAccountUser) => void; navigate?: (url: string) => void }) {
   const account = useAccount(), adapter = suppliedAdapter ?? account?.adapter ?? defaultAdapter;
   const reviewAccount = adapter.reviewAccount;
   const [session, setSession] = useState<SocialSession>(account?.session ?? { state: 'GUEST' });
@@ -108,7 +109,21 @@ export function AccountSheet({ onClose, adapter: suppliedAdapter, initialView = 
     if (busy || locked.current) return;
     changeView('social'); setSelected(p); setIntent(nextIntent);
     if (reviewAccount || !connected) { setSocialNotice(providerName(p) + ' 인증 연결이 아직 준비되지 않았어요. 다른 방식을 선택할 수 있어요.'); return; }
-    if (isNativeShell()) { setSocialNotice('앱의 ' + providerName(p) + ' 인증은 시스템 브라우저에서 인증하고 앱으로 돌아오는 연결이 필요해요. 이메일 로그인은 계속 사용할 수 있어요.'); return; }
+    const android = androidKakaoAuth();
+    if (android && p === 'KAKAO' && adapter.beginAndroidKakaoSignIn) {
+      const prepare = adapter.beginAndroidKakaoSignIn;
+      void run(async signal => {
+        const url = await prepare(signal);
+        signal.throwIfAborted();
+        await android.open(url);
+        if (!signal.aborted) setSocialNotice('브라우저에서 카카오 인증을 마치면 앱으로 돌아와요.');
+      }, p);
+      return;
+    }
+    if (android || isNativeShell()) {
+      setSocialNotice('앱에서 ' + providerName(p) + ' 인증 연결을 준비 중이에요.');
+      return;
+    }
     void run(async signal => { const url = await adapter.beginSignIn(p, window.location.pathname + '#profile', signal, nextIntent); if (!signal.aborted) navigate(url); }, p);
   };
   const agree = (key: keyof SignupChoices, value: boolean) => { clearVerification(); setChoices(current => ({ ...current, [key]: value })); };
@@ -133,6 +148,7 @@ export function AccountSheet({ onClose, adapter: suppliedAdapter, initialView = 
   const passwordBoundary = `${view}:${intent}:${selected}:${session.state}:${member?.id ?? ''}:${account?.session.state === 'SIGNED_IN' ? account.session.user.id : account?.session.state ?? ''}:${passwordResetVersion}`;
   return <BottomSheet title={title} onClose={close}><div className="account-form">
     {reason && !member && <p className="account-notice">{reason} 로그인 후 돌아와서 직접 완료해 주세요.</p>}
+    {authFeedback && (view === 'login' || view === 'signup') && <p className="account-notice" role="status">{authFeedback}</p>}
     {!connected && <p className="account-notice" role="status">인증 연결 전이에요. 화면을 확인할 수 있지만 실제 가입·이메일 발송·로그인은 아직 사용할 수 없어요.</p>}
     {reviewAccount && view === 'email-login' && <div className="account-review-notice"><div className="account-review-heading"><strong>화면 확인용 계정</strong><Button variant="ghost" size="compact" disabled={busy} onClick={() => { maskPasswords(); setEmail(reviewAccount.email); setPassword(reviewAccount.password); setError(''); }}>검수 계정 채우기</Button></div><p>실제 서비스 회원과 별도의 검수용 로그인이에요. 입력된 계정으로 화면을 확인할 수 있어요.</p></div>}
     {notice && <p className="account-notice" role="status">{notice}</p>}
@@ -161,7 +177,7 @@ export function AccountSheet({ onClose, adapter: suppliedAdapter, initialView = 
       {view === 'social' && <>
         <div className="signup-provider-summary"><ShieldCheck size={24} aria-hidden="true" /><div><strong>{providerName(selected)}로 {intent === 'signup' ? '회원가입' : '로그인'}</strong><p>인증 후 기존 계정은 로그인하고, 처음 가입하는 경우에만 가입 동의를 확인해요.</p></div></div>
         {socialNotice && <p className="account-social-notice" role="status">{socialNotice}</p>}
-        {connected && !reviewAccount && !isNativeShell() && <Button loading={busy} onClick={() => begin(selected)}>{providerName(selected)} 인증 다시 시도</Button>}
+        {connected && !reviewAccount && (!isNativeShell() && !androidKakaoAuth() || selected === 'KAKAO' && adapter.beginAndroidKakaoSignIn && androidKakaoAuth()) && <Button loading={busy} onClick={() => begin(selected)}>{providerName(selected)} 인증 다시 시도</Button>}
         <Button variant="secondary" disabled={busy} onClick={() => changeView(intent === 'signup' ? 'signup-terms' : 'email-login')}>이메일로 {intent === 'signup' ? '회원가입' : '로그인'}</Button>
       </>}
       {view === 'email-login' && <>

@@ -2,6 +2,8 @@
 
 모임 발견·가입, 약속, 대화, 업체 추천과 후기 기능을 실행하는 별도 웹 프로젝트입니다. 모임에 필요한 공용 UI와 장소 자료를 함께 포함합니다.
 
+[백엔드 인수인계용 기술 목록](TECH_STACK.md)
+
 ## Windows에서 시작하기
 
 Node.js 22.18 이상과 npm이 필요합니다. PowerShell에서 이 폴더를 연 뒤 실행합니다.
@@ -71,3 +73,9 @@ Supabase 프로젝트에서 [`202612140001_moimin_groups.sql`](supabase/migratio
 3. 이메일로 가입을 열려면 Confirm email을 사용하고 운영용 SMTP를 연결합니다. Confirm Signup 템플릿에서 `{{ .Token }}`으로 가입 인증번호를 보냅니다. Supabase 내장 SMTP는 프로젝트 팀 주소로만 발송합니다. [SMTP 설정](https://supabase.com/docs/guides/auth/auth-smtp) · [이메일 템플릿](https://supabase.com/docs/guides/auth/auth-email-templates)
 4. 카카오·Google·Apple은 Supabase에 각 제공자의 웹 OAuth 설정을 등록합니다. 네이버는 Custom OAuth Providers에서 `custom:naver`로 등록하고, 유형 OIDC, Issuer `https://nid.naver.com`, scope `openid`, 이메일 선택 제공으로 설정합니다. [Supabase 소셜 인증](https://supabase.com/docs/guides/auth/social-sign-in) · [사용자 지정 OIDC](https://supabase.com/docs/guides/auth/custom-oauth-providers) · [네이버 OIDC 설정](https://nid.naver.com/.well-known/openid-configuration)
 5. `public.moimin_account_configuration`의 `policy`에 운영자 정보, 최소 가입 연령과 실제 정책 문서 다섯 개를 포함한 `PUBLISHED` 번들을 저장합니다. 형식은 `web/src/accountPolicies.ts`의 `PolicyBundle`을 따릅니다. `methods`는 연결과 검증을 마친 `EMAIL`, `KAKAO`, `NAVER`, `GOOGLE`, `APPLE`만 추가합니다. GitHub Actions 변수 `VITE_MOIMIN_AUTH_ENROLLMENT=1`을 설정하고 배포합니다.
+
+### Android 카카오 로그인
+
+카카오 Developers의 기존 앱에서 카카오 로그인을 켜고 REST API 키의 Redirect URI에 `https://qefqqfonuljtxocjewkf.supabase.co/auth/v1/callback`을 등록합니다. Supabase Authentication의 Kakao Provider에 해당 앱의 REST API 키와 카카오 로그인 Client Secret을 입력합니다. Android 복귀 주소 `kr.moimin.android.preview://auth/callback`은 Supabase Authentication의 Redirect URLs에 추가합니다. 웹은 앞 절의 HTTPS 콜백 주소를 사용합니다. 현재 카카오 앱은 닉네임만 선택 동의로 요청합니다. Supabase의 Kakao 설정에서 `Allow users without an email`을 켭니다.
+
+가입 정책을 게시하고 카카오 방식을 활성화하면, 앱은 시스템 브라우저에서 카카오 인증을 진행합니다. 돌아온 인증 코드는 앱의 WebView에서 기존 PKCE 검증을 거칩니다. 처음 가입하는 계정은 가입 동의 화면으로 이동합니다. 로그인 비밀값은 제공자 콘솔과 Supabase에 보관합니다.

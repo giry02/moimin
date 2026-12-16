@@ -18,6 +18,8 @@ export interface SocialAccountAdapter {
   session(signal: AbortSignal): Promise<SocialSession>;
   policies(signal: AbortSignal): Promise<PolicyBundle>;
   beginSignIn(provider: LoginProvider, returnTo: string, signal: AbortSignal, intent?: AccountIntent): Promise<string>;
+  beginAndroidKakaoSignIn?(signal: AbortSignal): Promise<string>;
+  finishAndroidKakaoSignIn?(code: string, signal: AbortSignal): Promise<SocialSession>;
   completeSignup(bundle: PolicyBundle, choices: SignupChoices, signal: AbortSignal, expectedProvider?: AccountProvider): Promise<SocialAccountUser>;
   signInEmail(email: string, password: string, signal: AbortSignal): Promise<SocialAccountUser>;
   signUpEmail(input: EmailSignup, bundle: PolicyBundle, choices: SignupChoices, signal: AbortSignal): Promise<{ state: 'VERIFICATION_REQUIRED'; email: string }>;

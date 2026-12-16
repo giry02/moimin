@@ -1,4 +1,4 @@
-# 스팟인모임 Android 1.0.2
+# 스팟인모임 Android 1.0.5
 
 기존 웹과 같은 화면을 표시하는 Android 하이브리드 앱입니다. 기존 체험판과 같은 패키지(kr.moimin.android.preview)와 서명으로 업데이트할 수 있습니다. 설치한 뒤에는 스팟인모임 홈이 열립니다. 일반 로그인과 검수 계정은 배포본과 똑같이 분리됩니다. 검수 화면은 홈의 로그인에서 ‘검수 계정으로 체험하기’를 선택합니다. 이전 Java 체험판의 기기 전용 기록은 새 웹 저장소로 복사되지 않습니다.
 
@@ -11,7 +11,7 @@ Windows PowerShell 7, Node 22 이상, JDK 21, Android SDK Platform 34, Build Too
 ```
 
 - parity/prepare.mjs는 GitHub Pages의 현재 HTML과 스크립트, 스타일을 가져옵니다. 웹 소스의 Vite 빌드에서 해당 미디어, 한국어 검색 모델, 영수증 인식 자료를 가져옵니다. 배포할 커밋의 웹 소스를 사용하세요.
-- 결과 파일은 parity/build/스팟인모임-1.0.2.apk입니다. 같은 스냅샷으로 다시 빌드할 때는 -ReuseAssets를 사용합니다. parity/build/release.json에 파일별 SHA-256을 기록합니다. 웹이 업데이트돼도 APK 내부 화면은 해당 빌드 시점을 유지합니다.
+- 결과 파일은 parity/build/스팟인모임-1.0.5.apk입니다. 같은 스냅샷으로 다시 빌드할 때는 -ReuseAssets를 사용합니다. parity/build/release.json에 파일별 SHA-256을 기록합니다. 웹이 업데이트돼도 APK 내부 화면은 해당 빌드 시점을 유지합니다.
 - 기기 기능은 Android에서 담당합니다. WebView는 패키지에 들어 있는 웹 화면을 표시하고 서버, 지도, 인증 기능은 네트워크를 사용합니다. Android WebView에서 지원하지 않는 웹 푸시 등의 동작은 별도 확인이 필요합니다.
 - 설치 서명은 저장소 외부의 %LOCALAPPDATA%/Moimin/AndroidPreview에 보관합니다. 서명 암호는 Windows 사용자별로 보호합니다. 빌드 도구 경로는 JAVA_HOME 환경 변수와 -ToolsRoot 인수로 지정할 수 있습니다.
 

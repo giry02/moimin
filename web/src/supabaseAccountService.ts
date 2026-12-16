@@ -1,7 +1,8 @@
 import type { SupabaseClient, User } from '@supabase/supabase-js';
 import { draftPolicies, signupConsentPayload, type PolicyBundle } from './accountPolicies.ts';
+import { ANDROID_KAKAO_CALLBACK, isOAuthCode } from './androidKakaoAuth.ts';
 import { isRecord, ServiceError } from './serviceRequest.ts';
-import { isLoginProvider, validEmail, validSignupPassword, validatePolicies, validateReturnTo, validateSocialUser, type AccountProvider, type SocialAccountAdapter, type SocialAccountUser } from './socialAccountService.ts';
+import { isLoginProvider, validEmail, validSignupPassword, validatePolicies, validateReturnTo, validateSocialUser, type AccountProvider, type LoginProvider, type SocialAccountAdapter, type SocialAccountUser, type SocialSession } from './socialAccountService.ts';
 
 type AuthClient = Pick<SupabaseClient, 'auth' | 'rpc'>;
 type EnrollmentConsent = ReturnType<typeof signupConsentPayload>;
@@ -104,6 +105,52 @@ export function createSupabaseAccountAdapter(client: AuthClient | null, requeste
     if (verified.data.user?.id !== expectedId) throw new ServiceError(502, 'account-identity-changed');
     return verifiedMember(verified.data.user, emailLogin);
   };
+  const authenticatedSession = async (user: SocialAccountUser, token: string, signal: AbortSignal): Promise<SocialSession> =>
+    await isEnrolled(signal, token) ? { state: 'SIGNED_IN', user } : { state: 'PENDING_SIGNUP', provider: user.provider };
+  const exchangeVerifiedCode = async (code: string, signal: AbortSignal, requireKakao = false) => {
+    const result = await requireClient().auth.exchangeCodeForSession(code);
+    if (result.error) throw authFailure(result.error);
+    const token = result.data.session?.access_token;
+    try {
+      signal.throwIfAborted();
+      if (!token || !result.data.user) throw new ServiceError(502, 'invalid-authentication-response');
+      const verified = await requireClient().auth.getUser(token);
+      signal.throwIfAborted();
+      if (verified.error) throw authFailure(verified.error);
+      const account = verified.data.user;
+      if (!account || account.id !== result.data.user.id) throw new ServiceError(502, 'account-identity-changed');
+      if (requireKakao && account.app_metadata?.provider !== 'kakao' && !account.identities?.some(identity => identity.provider === 'kakao')) {
+        throw new ServiceError(409, 'unexpected-provider');
+      }
+      return { user: verifiedMember(account), token };
+    } catch (error) {
+      await discardSession(token);
+      throw error;
+    }
+  };
+  const authorize = async (provider: LoginProvider, redirectTo: string, signal: AbortSignal) => {
+    await requireMethod(provider, signal);
+    return write(signal, async () => {
+      const result = await requireClient().auth.signInWithOAuth({
+        provider: oauthProviders[provider],
+        options: {
+          redirectTo,
+          skipBrowserRedirect: true,
+          // Supabase appends scopes to the Kakao defaults. An explicit provider scope replaces them.
+          ...(provider === 'KAKAO' ? { queryParams: { scope: 'profile_nickname' } } : {}),
+        },
+      });
+      signal.throwIfAborted();
+      if (result.error) throw authFailure(result.error);
+      let url: URL;
+      try { url = new URL(result.data.url); } catch { throw new ServiceError(502, 'invalid-authorize-url'); }
+      if (url.origin !== options.projectOrigin || url.username || url.password || url.hash || url.pathname !== '/auth/v1/authorize'
+        || url.searchParams.get('provider') !== oauthProviders[provider] || url.searchParams.get('redirect_to') !== redirectTo
+        || url.searchParams.get('code_challenge_method') !== 's256' || !url.searchParams.get('code_challenge')
+        || provider === 'KAKAO' && url.searchParams.get('scope') !== 'profile_nickname') throw new ServiceError(502, 'invalid-authorize-url');
+      return url.href;
+    });
+  };
   let attemptedConsent: { email: string; consent: EnrollmentConsent; expiresAt: number } | undefined;
   // Only exchange a callback intended for this app. Keep the request alive across component remounts.
   let callbackExchange: Promise<void> | undefined;
@@ -118,12 +165,8 @@ export function createSupabaseAccountAdapter(client: AuthClient | null, requeste
     window.dispatchEvent(new Event('hashchange'));
     const signal = new AbortController().signal;
     callbackExchange = write(signal, async () => {
-      if (!code || !/^[\w-]{20,512}$/.test(code) || current.searchParams.has('error') || current.searchParams.has('error_code')) throw new ServiceError(400, 'oauth-callback-failed');
-      const result = await requireClient().auth.exchangeCodeForSession(code);
-      if (result.error) throw authFailure(result.error);
-      if (!result.data.session || !result.data.user) throw new ServiceError(502, 'invalid-authentication-response');
-      try { await checkedUser(result.data.session.access_token, result.data.user.id, signal); }
-      catch (error) { await discardSession(result.data.session.access_token); throw error; }
+      if (!isOAuthCode(code) || current.searchParams.has('error') || current.searchParams.has('error_code')) throw new ServiceError(400, 'oauth-callback-failed');
+      await exchangeVerifiedCode(code, signal);
     });
     const exchange = callbackExchange;
     const release = () => { if (callbackExchange === exchange) callbackExchange = undefined; };
@@ -132,7 +175,25 @@ export function createSupabaseAccountAdapter(client: AuthClient | null, requeste
   }
   return {
     configured: Boolean(client) || requested,
-    ...(enroll ? { signupMethods: async (signal: AbortSignal) => (await startupConfiguration(signal)).methods } : {}),
+    ...(enroll ? {
+      signupMethods: async (signal: AbortSignal) => (await startupConfiguration(signal)).methods,
+      beginAndroidKakaoSignIn: (signal: AbortSignal) => authorize('KAKAO', ANDROID_KAKAO_CALLBACK, signal),
+      async finishAndroidKakaoSignIn(code: string, signal: AbortSignal) {
+        if (!isOAuthCode(code)) throw new ServiceError(400, 'oauth-callback-failed');
+        await requireMethod('KAKAO', signal);
+        return write(signal, async () => {
+          const { user, token } = await exchangeVerifiedCode(code, signal, true);
+          try {
+            const session = await authenticatedSession(user, token, signal);
+            signal.throwIfAborted();
+            return session;
+          } catch (error) {
+            await discardSession(token);
+            throw error;
+          }
+        });
+      },
+    } : {}),
     async session(signal) {
       signal.throwIfAborted();
       await resolveCallback(); signal.throwIfAborted();
@@ -145,7 +206,7 @@ export function createSupabaseAccountAdapter(client: AuthClient | null, requeste
       const verified = await auth.getUser(token); signal.throwIfAborted();
       if (verified.error) { const failure = authFailure(verified.error); if (failure.status === 401) return { state: 'GUEST' }; throw failure; }
       const user = verifiedMember(verified.data.user);
-      return await isEnrolled(signal, token) ? { state: 'SIGNED_IN', user } : { state: 'PENDING_SIGNUP', provider: user.provider };
+      return authenticatedSession(user, token, signal);
     },
     async policies(signal) { signal.throwIfAborted(); return enroll ? (await startupConfiguration(signal)).policy : structuredClone(draftPolicies); },
     async signInEmail(email, password, signal) {
@@ -200,19 +261,7 @@ export function createSupabaseAccountAdapter(client: AuthClient | null, requeste
     },
     async beginSignIn(provider, returnTo, signal) {
       if (!isLoginProvider(provider)) throw new ServiceError(0, 'invalid-provider');
-      await requireMethod(provider, signal);
-      const redirectTo = signupCallback(returnTo).href;
-      return write(signal, async () => {
-        const result = await requireClient().auth.signInWithOAuth({ provider: oauthProviders[provider], options: { redirectTo, skipBrowserRedirect: true } });
-        signal.throwIfAborted();
-        if (result.error) throw authFailure(result.error);
-        let authorize: URL;
-        try { authorize = new URL(result.data.url); } catch { throw new ServiceError(502, 'invalid-authorize-url'); }
-        if (authorize.origin !== options.projectOrigin || authorize.username || authorize.password || authorize.pathname !== '/auth/v1/authorize'
-          || authorize.searchParams.get('provider') !== oauthProviders[provider] || authorize.searchParams.get('redirect_to') !== redirectTo
-          || authorize.searchParams.get('code_challenge_method') !== 's256' || !authorize.searchParams.get('code_challenge')) throw new ServiceError(502, 'invalid-authorize-url');
-        return authorize.href;
-      });
+      return authorize(provider, signupCallback(returnTo).href, signal);
     },
     async completeSignup(bundle, choices, signal, expectedProvider) {
       const consent = signupConsentPayload(validatePolicies(bundle), choices);

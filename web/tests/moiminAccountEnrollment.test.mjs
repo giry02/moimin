@@ -35,6 +35,7 @@ function authFixture({ configuration = { policy, methods: ['EMAIL', 'GOOGLE', 'K
     async signInWithOAuth(request) {
       calls.push(['oauth', request]);
       const params = new URLSearchParams({ provider: request.provider, redirect_to: request.options.redirectTo, code_challenge_method: 's256', code_challenge: 'fixture-challenge' });
+      for (const [key, value] of Object.entries(request.options.queryParams ?? {})) params.set(key, value);
       return { data: { url: `${projectOrigin}/auth/v1/authorize?${params}` } };
     },
     async exchangeCodeForSession(code) { calls.push(['exchange', code]); return authenticate(); },
@@ -101,6 +102,7 @@ test('all four provider buttons resolve to the configured project with PKCE and 
       assert.equal(url.origin, projectOrigin);
       assert.equal(url.searchParams.get('provider'), key);
       assert.equal(url.searchParams.get('code_challenge_method'), 's256');
+      assert.equal(url.searchParams.get('scope'), name === 'KAKAO' ? 'profile_nickname' : null);
     }
     await assert.rejects(adapter.beginSignIn('APPLE', '//phishing.example/#profile', signal()), { message: 'invalid-return-route' });
     browser('?auth_callback=1&code=00000000-0000-0000-0000-000000000000#unused');
@@ -140,4 +142,41 @@ test('auto-confirm from a misconfigured backend never installs an enrolled sessi
     assert.equal((await adapter.session(signal())).state, 'GUEST');
     assert.ok(calls.every(call => call[0] !== 'moimin_account_complete_signup'));
   } finally { delete globalThis.window; }
+});
+
+test('Android Kakao hands Supabase PKCE to the app callback and requires consent for a new member', async () => {
+  browser();
+  const { adapter, calls } = authFixture({ provider: 'kakao' });
+  try {
+    const url = new URL(await adapter.beginAndroidKakaoSignIn(signal()));
+    assert.equal(url.origin, projectOrigin);
+    assert.equal(url.searchParams.get('redirect_to'), 'kr.moimin.android.preview://auth/callback');
+    assert.equal(url.searchParams.get('provider'), 'kakao');
+    assert.equal(url.searchParams.get('scope'), 'profile_nickname');
+    assert.equal(url.searchParams.get('code_challenge_method'), 's256');
+    assert.deepEqual(await adapter.finishAndroidKakaoSignIn('00000000-0000-0000-0000-000000000000', signal()), { state: 'PENDING_SIGNUP', provider: 'KAKAO' });
+    assert.equal(calls.filter(([name]) => name === 'exchange').length, 1);
+    assert.ok(calls.every(([name]) => name !== 'moimin_account_complete_signup'));
+    assert.equal((await adapter.completeSignup(policy, choices, signal(), 'KAKAO')).provider, 'KAKAO');
+  } finally { delete globalThis.window; }
+});
+
+test('Android Kakao callback accepts the verified enrolled account and clears the wrong provider session', async () => {
+  browser();
+  const code = '01234567-0123-4567-0123-456789abcdef';
+  try {
+    const existing = authFixture({ provider: 'kakao', initiallyEnrolled: true });
+    assert.equal((await existing.adapter.finishAndroidKakaoSignIn(code, signal())).state, 'SIGNED_IN');
+    const unrelated = authFixture({ provider: 'google', initiallyEnrolled: true });
+    await assert.rejects(unrelated.adapter.finishAndroidKakaoSignIn(code, signal()), { message: 'unexpected-provider' });
+    assert.equal((await unrelated.adapter.session(signal())).state, 'GUEST');
+  } finally { delete globalThis.window; }
+});
+
+test('unpublished Kakao signup and invalid callback values do not run an Android exchange', async () => {
+  const { adapter, calls } = authFixture({ configuration: null });
+  await assert.rejects(adapter.beginAndroidKakaoSignIn(signal()), { message: 'signup-method-unavailable' });
+  await assert.rejects(adapter.finishAndroidKakaoSignIn('invalid code', signal()), { message: 'oauth-callback-failed' });
+  await assert.rejects(adapter.finishAndroidKakaoSignIn('00000000-0000-0000-0000-000000000000', signal()), { message: 'signup-method-unavailable' });
+  assert.ok(calls.every(([name]) => name !== 'exchange' && name !== 'oauth'));
 });

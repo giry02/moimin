@@ -26,7 +26,7 @@ $base=Join-Path $appRoot 'build'
 $manifest=Join-Path $appRoot 'AndroidManifest.xml'
 $assets=if($LegacyPreview){Join-Path $base 'assets'}else{Join-Path $base 'web'}
 if(!$Output) {
-  $file=if($LiveReference){'live-website-test.apk'}elseif($LegacyPreview){'moimin-native-preview.apk'}elseif($QaPackage){'moimin-qa.apk'}else{'스팟인모임-1.0.2.apk'}
+  $file=if($LiveReference){'live-website-test.apk'}elseif($LegacyPreview){'moimin-native-preview.apk'}elseif($QaPackage){'moimin-qa.apk'}else{'스팟인모임-1.0.5.apk'}
   $Output=Join-Path $base $file
 }
 if (!$LegacyPreview -and !$LiveReference -and !$ReuseAssets -and !$CompileOnly) {

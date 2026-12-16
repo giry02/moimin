@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 const build=fileURLToPath(new URL('./build/',import.meta.url));
 const dir=path.resolve(process.argv[2]);
-const apk='스팟인모임-1.0.2.apk';
+const apk='스팟인모임-1.0.5.apk';
 const rows=[['home','로그인 후 홈'],['guest','시작 화면'],['login','로그인'],['family','가족 약속'],['find','모임 찾기'],['mine','내 모임'],['inbox','대화함'],['profile','마이'],['trip','부산 가족여행'],['directions','길찾기']];
 const folder=path.join(build,'compare');
 const hash=a=>createHash('sha256').update(a).digest('hex');

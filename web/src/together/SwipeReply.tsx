@@ -138,7 +138,13 @@ export default function SwipeReply({ children, enabled, resetKey, onReply, onLon
     if (hold.current?.phase !== 'WAITING' || next?.phase !== 'PENDING') clearHold();
     if (next?.phase === 'DRAGGING') {
       if (event.cancelable) event.preventDefault();
-      try { if (!event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Pointer capture is optional for synthetic/test events. */ }
+      // Touch usually captures on the child hit by the finger. Only take capture if no child owns it.
+      const capturingTarget = event.target instanceof Element && event.target.hasPointerCapture(event.pointerId);
+      try {
+        if (!capturingTarget && !event.currentTarget.hasPointerCapture(event.pointerId)) {
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }
+      } catch { /* The browser may already have ended the pointer. */ }
     }
   };
   const up = (event: PointerEvent<HTMLDivElement>) => {
@@ -152,7 +158,14 @@ export default function SwipeReply({ children, enabled, resetKey, onReply, onLon
     if (result.reply) currentProps.current.onReply();
   };
   return <div ref={wrapper} className={`tg-swipe-reply ${className}`.trim()} data-swiping={offset > 0 ? 'true' : undefined} data-held={held ? 'true' : undefined} data-reply-ready={offset >= SWIPE_REPLY_THRESHOLD ? 'true' : undefined} style={{ '--swipe-reply-offset': `${offset}px`, '--swipe-reply-progress': Math.min(1, offset / SWIPE_REPLY_THRESHOLD) } as CSSProperties}
-    onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={event => { if (event.pointerId === gesture.current?.pointerId || event.pointerId === consumedPointer.current) cancel(); }} onLostPointerCapture={event => { if (event.pointerId === gesture.current?.pointerId || event.pointerId === consumedPointer.current) cancel(); }}
+    onPointerDown={down} onPointerMove={move} onPointerUp={up}
+    onPointerCancel={event => {
+      if (event.pointerId === gesture.current?.pointerId || event.pointerId === consumedPointer.current) cancel();
+    }}
+    onLostPointerCapture={event => {
+      // A child can lose implicit capture when the wrapper takes ownership during a hold.
+      if (event.target === event.currentTarget && (event.pointerId === gesture.current?.pointerId || event.pointerId === consumedPointer.current)) cancel();
+    }}
     onContextMenu={event => {
       if (!enabled || !onLongPress || !canStartSwipeReplyOnTargetPath(targetPath(event.target, event.currentTarget))) return;
       event.preventDefault(); event.stopPropagation();

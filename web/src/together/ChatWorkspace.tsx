@@ -86,7 +86,9 @@ export default function ChatWorkspace({ draftMemory, searchMemory, summaryResuma
     if (!canReplyToMessage(state, userId, roomId, messageId) || onCheckReply && !onCheckReply(messageId)) return;
     setReplyId(messageId);
     closeMessageActions();
-    requestAnimationFrame(() => input.current?.focus());
+    const composerInput = input.current;
+    composerInput?.focus({ preventScroll: true });
+    composerInput?.dispatchEvent(new Event('moimin-chat-reply-focus', { bubbles: true }));
   };
   const [boundary, setBoundary] = useState<string | undefined>(state.readCursors[roomId]);
   const [searchOpen, setSearchOpen] = useState(false);

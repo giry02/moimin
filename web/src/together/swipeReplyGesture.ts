@@ -1,5 +1,5 @@
-export const SWIPE_REPLY_THRESHOLD = 56;
-export const SWIPE_REPLY_MAX_OFFSET = 64;
+export const SWIPE_REPLY_THRESHOLD = 48;
+export const SWIPE_REPLY_MAX_OFFSET = 76;
 export const SWIPE_REPLY_AXIS_SLOP = 8;
 export const MESSAGE_HOLD_DELAY_MS = 450;
 export const MESSAGE_HOLD_MOVE_SLOP = 8;
@@ -51,13 +51,12 @@ export interface SwipeReplyGesture {
   phase: 'PENDING' | 'DRAGGING' | 'BLOCKED';
   offset: number;
   dragged: boolean;
-  crossed: boolean;
 }
 const validPoint = (point: SwipeReplyPoint) => Number.isInteger(point.pointerId) && point.pointerId >= 0 && Number.isFinite(point.x) && Number.isFinite(point.y);
 
 export function beginSwipeReplyGesture(input: SwipeReplyStart): SwipeReplyGesture | null {
   if (!input.enabled || !input.targetAllowed || !input.isPrimary || input.button !== 0 || !['touch', 'pen'].includes(input.pointerType) || !validPoint(input)) return null;
-  return { pointerId: input.pointerId, startX: input.x, startY: input.y, phase: 'PENDING', offset: 0, dragged: false, crossed: false };
+  return { pointerId: input.pointerId, startX: input.x, startY: input.y, phase: 'PENDING', offset: 0, dragged: false };
 }
 
 export function moveSwipeReplyGesture(gesture: SwipeReplyGesture | null, point: SwipeReplyPoint, enabled = true): SwipeReplyGesture | null {
@@ -66,10 +65,16 @@ export function moveSwipeReplyGesture(gesture: SwipeReplyGesture | null, point: 
   if (!validPoint(point)) return { ...gesture, phase: 'BLOCKED', offset: 0 };
   if (gesture.phase === 'BLOCKED') return gesture;
   const dx = point.x - gesture.startX, dy = Math.abs(point.y - gesture.startY);
-  if (dx <= -SWIPE_REPLY_AXIS_SLOP || dy >= SWIPE_REPLY_AXIS_SLOP && dy * HORIZONTAL_DOMINANCE >= Math.max(dx, 0)) return { ...gesture, phase: 'BLOCKED', offset: 0 };
-  if (gesture.phase === 'PENDING' && (dx < SWIPE_REPLY_AXIS_SLOP || dx < dy * HORIZONTAL_DOMINANCE)) return gesture;
-  const offset = Math.min(SWIPE_REPLY_MAX_OFFSET, Math.max(0, dx));
-  return { ...gesture, phase: 'DRAGGING', offset, dragged: true, crossed: gesture.crossed || offset >= SWIPE_REPLY_THRESHOLD };
+  if (gesture.phase === 'PENDING') {
+    if (dx <= -SWIPE_REPLY_AXIS_SLOP || dy >= SWIPE_REPLY_AXIS_SLOP && dy * HORIZONTAL_DOMINANCE >= Math.max(dx, 0)) {
+      return { ...gesture, phase: 'BLOCKED', offset: 0 };
+    }
+    if (dx < SWIPE_REPLY_AXIS_SLOP || dx < dy * HORIZONTAL_DOMINANCE) return gesture;
+  }
+  const distance = Math.max(0, dx);
+  const overshoot = Math.max(0, distance - SWIPE_REPLY_THRESHOLD);
+  const offset = Math.min(SWIPE_REPLY_MAX_OFFSET, distance - overshoot * 0.68);
+  return { ...gesture, phase: 'DRAGGING', offset, dragged: true };
 }
 
 /** Clear the returned gesture before invoking the callback so one pointer can reply only once. */
