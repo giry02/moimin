@@ -41,7 +41,7 @@ final class KoreanSearch {
             return out.toByteArray();
         }
     }
-    float[] encode(String text) {
+    synchronized float[] encode(String text) {
         float[] cached=cache.get(text);
         if(cached!=null)return cached;
         float[] v=new float[64];

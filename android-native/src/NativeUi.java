@@ -176,21 +176,21 @@ abstract class NativeUi extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setFocusableInTouchMode(true);
         windowContent.addView(root, new FrameLayout.LayoutParams(MATCH, MATCH, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
-        header=row();header.setPadding(dp(leading?4:16),dp(4),dp(10),dp(4));header.setMinimumHeight(dp(56));
+        header=row();header.setPadding(dp(leading?4:16),dp(4),dp(16),dp(4));header.setMinimumHeight(dp(56));
         if(leading)header.addView(action("arrowleft","뒤로",this::back));
         if(!TextUtils.isEmpty(title)){
-            header.addView(limit(txt(title,leading?20:22,INK,true),2),fill());root.addView(header,MATCH,WRAP); line(root);
+            header.addView(limit(txt(title,20,INK,true),2),fill());root.addView(header,MATCH,WRAP); line(root);
         }
         LinearLayout body=col();root.addView(body,rest());
         if(showNav()){
-            line(root);LinearLayout nav=row();nav.setBackgroundColor(WHITE);pad(nav,4,2);
+            line(root);LinearLayout nav=row();nav.setBackgroundColor(0xfffcfcfa);pad(nav,10,2);
             String[] targets={"home","find","mine","chats","profile"};
             String[] labels={"홈","모임 찾기","내 모임","대화함","마이"};
             String[] icons={"house","compass","users","messagecircle","circleuserround"};
             for(int i=0;i<targets.length;i++){
                 String target=targets[i];boolean active=target.equals(activeTab());int tint=active?INK:GRAY;
                 LinearLayout item=col();item.setGravity(Gravity.CENTER);item.setMinimumHeight(dp(66));pad(item,0,6);
-                item.addView(icon(icons[i],22,tint));gap(item,4);
+                item.addView(icon(icons[i],23,tint));gap(item,4);
                 TextView t=txt(labels[i],12,tint,active);t.setGravity(Gravity.CENTER);item.addView(t);
                 item.setSelected(active);tappable(item,()->go(target));nav.addView(item,fill());
             }

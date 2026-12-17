@@ -935,9 +935,11 @@ public final class MainActivity extends NativeUi {
     }
     private String placeLabel(String k){int i=Arrays.asList(kinds).indexOf(k);return i<0?"장소":kindNames[i];}
     private String groupIndex(JSONObject g){
-        StringBuilder text=new StringBuilder(g.optString("name")+" "+location(g)+" "+g.optString("introduction"));
+        JSONObject discovery=obj(g,"discovery");
+        StringBuilder text=new StringBuilder(g.optString("name")+" "+location(g)+" "+discovery.optString("neighborhood")
+                +" "+g.optString("introduction")+" "+discovery.optString("welcome"));
         for(String k:new String[]{"topics","subtopics"}){
-            JSONArray codes=obj(g,"discovery").optJSONArray(k);
+            JSONArray codes=discovery.optJSONArray(k);
             if(codes!=null)for(int i=0;i<codes.length();i++){
                 JSONObject label=find(k,codes.optString(i));if(label!=null)text.append(" ").append(label.optString("label")).append(" ").append(label.optString("keywords"));
             }
@@ -972,6 +974,19 @@ public final class MainActivity extends NativeUi {
         return ranked(query,places,places?requestedKind(query):"");
     }
     private List<JSONObject> ranked(String query,boolean places,String kind){
+        List<JSONObject> candidates=rows(places?"places":"groups");
+        if(!places)candidates.removeIf(item->!"PUBLIC".equals(item.optString("visibility"))||!item.optBoolean("promotionPublished")
+                ||item.optBoolean("archived")||has(item.optJSONArray("blockedMemberIds"),uid));
+        return rankCandidates(query,places,kind,candidates);
+    }
+    List<JSONObject> rankPublicGroups(String query,List<JSONObject> groups){
+        if(model==null)throw new IllegalStateException("Local semantic search unavailable");
+        List<JSONObject> candidates=new ArrayList<>(groups);
+        candidates.removeIf(group->!group.optBoolean("published")||group.optBoolean("archived")
+                ||!"OPEN".equals(obj(group,"discovery").optString("recruitment")));
+        return rankCandidates(query,false,"",candidates);
+    }
+    private List<JSONObject> rankCandidates(String query,boolean places,String kind,List<JSONObject> candidates){
         String q=query.trim().toLowerCase(Locale.ROOT);
         List<JSONObject> out=new ArrayList<>();
         Map<JSONObject,Double> scores=new HashMap<>();
@@ -979,15 +994,14 @@ public final class MainActivity extends NativeUi {
         float[] request=semantic==null||q.isEmpty()?null:semantic.encode(q);
         String located="";
         for(String city:new String[]{"서울","부산","강원","인천","제주","경기","대구","대전","울산","광주","경남","전주","강릉","속초","여수"})if(q.contains(city)){located=city;break;}
-        for(JSONObject item:rows(places?"places":"groups")){
-            if(!places&&(!"PUBLIC".equals(item.optString("visibility"))||!item.optBoolean("promotionPublished")||item.optBoolean("archived")||has(item.optJSONArray("blockedMemberIds"),uid)))continue;
+        for(JSONObject item:candidates){
             if(places&&!kind.isEmpty()&&!kind.equals(item.optString("kind")))continue;
             if(q.isEmpty()){out.add(item);continue;}
             String name=item.optString("name");
-            String candidates=places?name+" "+item.optString("area")+" "+item.optString("address")+" "+placeLabel(item.optString("kind"))+" "+item.optString("description")+" "+item.optString("tags"):groupIndex(item);
-            String sample=candidates.toLowerCase(Locale.ROOT);
+            String candidateText=places?name+" "+item.optString("area")+" "+item.optString("address")+" "+placeLabel(item.optString("kind"))+" "+item.optString("description")+" "+item.optString("tags"):groupIndex(item);
+            String sample=candidateText.toLowerCase(Locale.ROOT);
             if(!located.isEmpty()&&!sample.contains(located))continue;
-            double score=request==null?0:KoreanSearch.dot(request,semantic.encode(candidates));
+            double score=request==null?0:KoreanSearch.dot(request,semantic.encode(candidateText));
             if(!kind.isEmpty()&&q.matches("맛집|식당|커피|관광지|랜드마크|숙박|액티비티"))score+=1;
             if(sample.contains(q))score+=3;
             if(name.toLowerCase(Locale.ROOT).contains(q))score+=4;
