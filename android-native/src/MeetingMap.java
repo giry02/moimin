@@ -18,6 +18,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.text.TextUtils;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.*;
@@ -27,7 +29,12 @@ import org.json.JSONObject;
 import java.io.*;
 import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -36,6 +43,12 @@ import java.util.concurrent.Future;
 public final class MeetingMap extends Activity implements LocationListener {
     private static final String DAY_STOPS = "dayStops";
     private static final int MAX_DAY_STOPS = 32;
+    private static final long LOCATION_TIMEOUT_MS = 15_000;
+    private static final long GPS_PREFERENCE_NS = 750_000_000L;
+    private static final long MAX_FIX_DELIVERY_AGE_NS = 10_000_000_000L;
+    private static final float FAST_FIX_ACCURACY_METERS = 50;
+    private static final int MAX_TRANSIT_ROUTES = 5;
+    private static final String TIMING_TAG = "MoiminDirections";
     private static final String[] NAMES = {"대중교통", "자동차", "도보"};
     private static final String[] LINKS = {"traffic", "car", "walk"};
     private static final int INK = 0xff211f1e, MUTED = 0xff676562;
@@ -44,17 +57,18 @@ public final class MeetingMap extends Activity implements LocationListener {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newFixedThreadPool(2);
     private final TextView[] modes = new TextView[3];
-    private final Route[] cache = new Route[3];
+    private final Route[][] cache = new Route[3][];
     private Future<?> request;
     private String name;
     private double lat, lng;
     private int mode, generation;
-    private Location origin;
+    private Location origin, cachedOrigin, fallbackFix;
     private LocationManager gps;
-    private boolean waiting, settingsNeeded;
+    private long lookupStartedNs;
+    private boolean waiting, settingsNeeded, preferGps;
     private NativeRouteMap canvas;
     private TextView mapStatus, locate, summary;
-    private LinearLayout steps;
+    private LinearLayout transitOptions, steps;
     private NativeAccount.Session account;
     private JSONArray dayStops;
 
@@ -136,8 +150,7 @@ public final class MeetingMap extends Activity implements LocationListener {
             modes[i] = action(NAMES[i], 14, INK, SOFT, v -> {
                 mode = index;
                 styleMode();
-                if (origin == null || !fresh(origin) || !authorized()) locate();
-                else route();
+                locate(false);
             });
             LinearLayout.LayoutParams p = weighted(1);
             p.height = dp(46);
@@ -163,6 +176,9 @@ public final class MeetingMap extends Activity implements LocationListener {
         });
         locate.setMinHeight(dp(48));
         body.addView(locate, MATCH, WRAP);
+        transitOptions = box(false);
+        transitOptions.setVisibility(View.GONE);
+        body.addView(transitOptions, MATCH, WRAP);
         steps = box(false);
         body.addView(steps, MATCH, WRAP);
         if (!inKorea(lat, lng)) {
@@ -372,13 +388,32 @@ public final class MeetingMap extends Activity implements LocationListener {
                 checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
     }
     private boolean providersAvailable() {
-        return gps != null && (gps.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
-                gps.isProviderEnabled(LocationManager.NETWORK_PROVIDER));
+        if (gps == null) return false;
+        for (String provider : gps.getProviders(true)) {
+            if (routeLocationProvider(provider)) return true;
+        }
+        return false;
+    }
+    private static boolean routeLocationProvider(String provider) {
+        return LocationManager.GPS_PROVIDER.equals(provider) || LocationManager.NETWORK_PROVIDER.equals(provider)
+                || "fused".equals(provider);
+    }
+    private static void traceDuration(String stage, long startedNs) {
+        if (Log.isLoggable(TIMING_TAG, Log.DEBUG)) {
+            Log.d(TIMING_TAG, stage + " " + (SystemClock.elapsedRealtimeNanos() - startedNs) / 1_000_000 + "ms");
+        }
     }
     private boolean fresh(Location location) {
         long age = SystemClock.elapsedRealtimeNanos() - location.getElapsedRealtimeNanos();
         return age >= 0 && age < 120000000000L;
     }
+    private final Runnable useLocationFallback = () -> {
+        Location fix = fallbackFix;
+        fallbackFix = null;
+        if (waiting && fix != null && isCurrentFix(fix, SystemClock.elapsedRealtimeNanos())) {
+            chooseOrigin(fix);
+        }
+    };
     private final Runnable timeout = () -> {
         stopLocating();
         summary.setText("현재 위치를 찾지 못했어요. 창가나 실외에서 다시 시도해 주세요.");
@@ -387,18 +422,26 @@ public final class MeetingMap extends Activity implements LocationListener {
         if (waiting) {
             waiting = false;
             handler.removeCallbacks(timeout);
+            handler.removeCallbacks(useLocationFallback);
+            fallbackFix = null;
             try { gps.removeUpdates(this); } catch (SecurityException ignored) { }
         }
         locate.setEnabled(true);
         locate.setText(origin == null ? "현재 위치로 길찾기" : "현재 위치 다시 조회");
     }
-    @SuppressLint("MissingPermission")
     private void locate() {
+        locate(true);
+    }
+    @SuppressLint("MissingPermission")
+    private void locate(boolean refreshRoutes) {
         if (waiting) return;
         settingsNeeded = false;
         cancelRoute();
         origin = null;
-        for (int i = 0; i < cache.length; i++) cache[i] = null;
+        if (refreshRoutes) {
+            Arrays.fill(cache, null);
+            cachedOrigin = null;
+        }
         if (!authorized()) {
             requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
                     Manifest.permission.ACCESS_COARSE_LOCATION}, 41);
@@ -414,20 +457,17 @@ public final class MeetingMap extends Activity implements LocationListener {
         locate.setEnabled(false);
         locate.setText("위치 확인 중");
         waiting = true;
-        handler.postDelayed(timeout, 15000);
-        Location recent = null;
+        lookupStartedNs = SystemClock.elapsedRealtimeNanos();
+        preferGps = false;
+        boolean precise = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        handler.postDelayed(timeout, LOCATION_TIMEOUT_MS);
         for (String provider : gps.getProviders(true)) {
-            if (!"gps".equals(provider) && !"network".equals(provider) && !"fused".equals(provider)) continue;
+            if (!routeLocationProvider(provider)) continue;
             try {
-                Location known = gps.getLastKnownLocation(provider);
-                if (known != null && fresh(known)
-                        && (recent == null || known.getElapsedRealtimeNanos() > recent.getElapsedRealtimeNanos())) recent = known;
-                gps.requestLocationUpdates(provider, 1000, 0, this, Looper.getMainLooper());
+                gps.requestLocationUpdates(provider, 0, 0, this, Looper.getMainLooper());
+                if (precise && LocationManager.GPS_PROVIDER.equals(provider)) preferGps = true;
             } catch (SecurityException | IllegalArgumentException ignored) { }
         }
-        if (recent != null && SystemClock.elapsedRealtimeNanos()-recent.getElapsedRealtimeNanos()<10000000000L &&
-                (!recent.hasAccuracy() || recent.getAccuracy() <= 200 || !gps.isProviderEnabled(LocationManager.GPS_PROVIDER)))
-            onLocationChanged(recent);
     }
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
         super.onRequestPermissionsResult(code, names, results);
@@ -439,14 +479,41 @@ public final class MeetingMap extends Activity implements LocationListener {
             summary.setText("현재 위치로 길을 찾으려면 위치 권한이 필요해요. 목적지는 지도에서 볼 수 있어요.");
         }
     }
+    private boolean isCurrentFix(Location location, long nowNs) {
+        // Android can deliver a cached fix when a listener is registered.
+        long measuredAtNs = location.getElapsedRealtimeNanos();
+        return measuredAtNs >= lookupStartedNs && measuredAtNs <= nowNs
+                && nowNs - measuredAtNs <= MAX_FIX_DELIVERY_AGE_NS;
+    }
     @Override public void onLocationChanged(Location location) {
-        if (!waiting || !fresh(location) || SystemClock.elapsedRealtimeNanos()-location.getElapsedRealtimeNanos()>10000000000L) return;
+        long nowNs = SystemClock.elapsedRealtimeNanos();
+        if (!waiting || !isCurrentFix(location, nowNs)) return;
+        long gpsWaitNs = GPS_PREFERENCE_NS - (nowNs - lookupStartedNs);
+        boolean goodAccuracy = location.hasAccuracy() && location.getAccuracy() <= FAST_FIX_ACCURACY_METERS;
+        if (preferGps && !LocationManager.GPS_PROVIDER.equals(location.getProvider()) && !goodAccuracy && gpsWaitNs > 0) {
+            if (fallbackFix == null) {
+                handler.postDelayed(useLocationFallback, (gpsWaitNs + 999_999L) / 1_000_000L);
+            }
+            if (fallbackFix == null || location.getElapsedRealtimeNanos() > fallbackFix.getElapsedRealtimeNanos()) {
+                fallbackFix = new Location(location);
+            }
+            return;
+        }
+        chooseOrigin(location);
+    }
+    private void chooseOrigin(Location location) {
+        traceDuration("location", lookupStartedNs);
         stopLocating();
         if (!inKorea(location.getLatitude(), location.getLongitude())) {
             summary.setText("국내 경로만 조회할 수 있어요. 출발 위치를 다시 확인해 주세요.");
             return;
         }
-        origin = location;
+        origin = new Location(location);
+        if (cachedOrigin == null || cachedOrigin.getLatitude() != origin.getLatitude()
+                || cachedOrigin.getLongitude() != origin.getLongitude()) {
+            Arrays.fill(cache, null);
+            cachedOrigin = origin;
+        }
         locate.setText("현재 위치 다시 조회");
         route();
     }
@@ -456,6 +523,8 @@ public final class MeetingMap extends Activity implements LocationListener {
     private void cancelRoute() {
         generation++;
         if (request != null) request.cancel(true);
+        transitOptions.removeAllViews();
+        transitOptions.setVisibility(View.GONE);
         steps.removeAllViews();
         if (canvas != null) canvas.showRoute(null);
     }
@@ -467,7 +536,9 @@ public final class MeetingMap extends Activity implements LocationListener {
         summary.setText(NAMES[choice] + " 경로를 찾고 있어요…");
         request = worker.submit(() -> {
             try {
-                Route found = fetch(choice, y, x);
+                long startedNs = SystemClock.elapsedRealtimeNanos();
+                Route[] found = fetch(choice, y, x);
+                traceDuration("route[" + choice + "]", startedNs);
                 runOnUiThread(() -> {
                     if (token != generation || isDestroyed()) return;
                     cache[choice] = found;
@@ -484,7 +555,7 @@ public final class MeetingMap extends Activity implements LocationListener {
         RouteFailure(String message) { super(message); }
     }
     private static final class Route {
-        String summary;
+        String summary, optionTitle, optionService;
         JSONObject mapData;
         JSONArray steps;
     }
@@ -499,7 +570,7 @@ public final class MeetingMap extends Activity implements LocationListener {
             return new JSONObject(new String(bytes.toByteArray(), StandardCharsets.UTF_8));
         }
     }
-    private Route fetch(int choice, double y, double x) throws Exception {
+    private Route[] fetch(int choice, double y, double x) throws IOException, JSONException {
         boolean drive = choice == 1;
         String endpoint = drive ? "/api/routes/day" : "/api/routes/directions";
         JSONObject from = new JSONObject().put("lat", y).put("lng", x);
@@ -507,7 +578,20 @@ public final class MeetingMap extends Activity implements LocationListener {
         JSONObject body = new JSONObject();
         if (drive) body.put("stops", new JSONArray().put(from.put("id", "origin")).put(to.put("id", "destination")));
         else body.put("mode", choice == 0 ? "transit" : "walking").put("origin", from).put("destination", to);
-        return normalize(choice, y, x, postRoute(endpoint, body, NAMES[choice]));
+        JSONObject data = postRoute(endpoint, body, NAMES[choice]);
+        Route primary = normalize(choice, y, x, data);
+        JSONArray alternatives = choice == 0 ? data.optJSONArray("alternatives") : null;
+        if (alternatives == null || alternatives.length() == 0) return new Route[]{primary};
+        List<Route> routes = new ArrayList<>();
+        routes.add(primary);
+        for (int i = 0; i < Math.min(alternatives.length(), MAX_TRANSIT_ROUTES - 1); i++) {
+            try {
+                routes.add(normalize(choice, y, x, alternatives.getJSONObject(i)));
+            } catch (JSONException invalidAlternative) {
+                // A malformed optional route should not affect the primary route.
+            }
+        }
+        return routes.toArray(new Route[0]);
     }
 
     private JSONObject postRoute(String endpoint, JSONObject body, String modeName) throws IOException, JSONException {
@@ -561,9 +645,15 @@ public final class MeetingMap extends Activity implements LocationListener {
         if (!(meters > 0 && meters <= 1500000 && minutes >= 0 && minutes <= 10080)) throw new JSONException("Range");
         Route route = new Route();
         String distance = meters < 1000 ? Math.round(meters) + "m" : String.format(Locale.KOREA, "%.1fkm", meters / 1000);
-        route.summary = NAMES[choice] + " 약 " + Math.max(1, (int)Math.ceil(minutes)) + "분  ·  " + distance;
+        String time = "약 " + Math.max(1, (int)Math.ceil(minutes)) + "분";
+        route.summary = NAMES[choice] + " " + time + "  ·  " + distance;
+        route.optionTitle = time;
         if (choice == 0) {
-            if (data.has("transfers")) route.summary += "  ·  환승 " + data.getInt("transfers") + "회";
+            if (data.has("transfers")) {
+                String transfers = "환승 " + data.getInt("transfers") + "회";
+                route.summary += "  ·  " + transfers;
+                route.optionTitle += " · " + transfers;
+            }
             JSONObject range = data.optJSONObject("fareRangeKrw");
             if (data.has("fareKrw")) route.summary += "\n예상 요금 " + won(data.getInt("fareKrw"));
             else if (range != null) {
@@ -573,29 +663,91 @@ public final class MeetingMap extends Activity implements LocationListener {
         }
         route.steps = data.optJSONArray("steps");
         JSONArray lines = new JSONArray();
+        List<String> services = new ArrayList<>();
         if (route.steps != null && route.steps.length() > 128) throw new JSONException("Steps");
-        boolean transit = false;
         if (choice == 0 && route.steps != null) {
             for (int i = 0; i < route.steps.length(); i++) {
                 JSONObject step = route.steps.getJSONObject(i);
                 String kind = step.getString("mode");
                 boolean walk = "WALKING".equals(kind);
-                transit |= "BUS".equals(kind) || "SUBWAY".equals(kind);
+                if ("BUS".equals(kind) || "SUBWAY".equals(kind)) {
+                    services.add(transitServiceLabel(step, "BUS".equals(kind) ? "버스" : "지하철"));
+                }
                 JSONArray points = step.getJSONArray("geometry");
                 if (points.length() < 2) continue;
                 lines.put(new JSONObject().put("points", checkLine(points)).put("walk", walk)
                         .put("color", walk ? "#5b6765" : "SUBWAY".equals(kind) ? "#7358b1" : "#276ce8"));
             }
         }
-        if (choice == 0 && !transit) throw new JSONException("Transit steps");
+        if (choice == 0 && services.isEmpty()) throw new JSONException("Transit steps");
+        route.optionService = TextUtils.join(" → ", services);
         if (lines.length() == 0) lines.put(new JSONObject().put("points", geometry)
                 .put("color", choice == 2 ? "#228061" : "#276ce8"));
         route.mapData = new JSONObject().put("start", new JSONArray().put(x).put(y)).put("lines", lines);
         return route;
     }
+    private static Set<String> vehicleNames(JSONObject step) {
+        Set<String> names = new LinkedHashSet<>();
+        JSONArray vehicles = step.optJSONArray("vehicles");
+        if (vehicles != null) {
+            for (int i = 0; i < vehicles.length(); i++) {
+                String name = vehicles.optString(i).trim();
+                if (!name.isEmpty()) names.add(name);
+            }
+        }
+        return names;
+    }
+    private static String transitServiceLabel(JSONObject step, String kind) {
+        Set<String> names = vehicleNames(step);
+        if (names.isEmpty()) return kind;
+        StringBuilder label = new StringBuilder(kind);
+        int printed = 0;
+        for (String name : names) {
+            if (printed == 2) break;
+            label.append(printed == 0 ? " " : "·").append(name);
+            printed++;
+        }
+        if (names.size() > printed) label.append(" 외 ").append(names.size() - printed).append("개");
+        return label.toString();
+    }
+    private void display(Route[] results) {
+        if (results.length > 1) {
+            TextView title = text("대중교통 경로 " + results.length + "개", 15, INK, true);
+            title.setPadding(0, dp(15), 0, dp(7));
+            transitOptions.addView(title, MATCH, WRAP);
+            TextView[] choices = new TextView[results.length];
+            for (int i = 0; i < results.length; i++) {
+                Route route = results[i];
+                String label = i == 0 ? "추천 경로" : "경로 " + (i + 1);
+                TextView option = action(label + " · " + route.optionTitle + "\n" + route.optionService,
+                        14, INK, SOFT, view -> selectTransitRoute(choices, view, route));
+                option.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+                option.setPadding(dp(12), dp(8), dp(12), dp(8));
+                option.setMinHeight(dp(48));
+                LinearLayout.LayoutParams row = new LinearLayout.LayoutParams(MATCH, WRAP);
+                row.bottomMargin = dp(5);
+                choices[i] = option;
+                transitOptions.addView(option, row);
+            }
+            transitOptions.setVisibility(View.VISIBLE);
+            selectTransitRoute(choices, choices[0], results[0]);
+            return;
+        }
+        display(results[0]);
+    }
+    private void selectTransitRoute(TextView[] choices, View selected, Route route) {
+        for (TextView choice : choices) {
+            boolean active = choice == selected;
+            choice.setSelected(active);
+            choice.setBackground(round(active ? INK : SOFT));
+            choice.setTextColor(active ? WHITE : INK);
+        }
+        display(route);
+    }
     private void display(Route result) {
         if (canvas != null) canvas.showRoute(result.mapData);
         summary.setText(result.summary);
+        steps.removeAllViews();
         if (origin.hasAccuracy() && origin.getAccuracy() > 150) {
             TextView approximation = text("대략적인 위치 기준이에요. 정확한 위치를 켜면 출발지를 더 정확히 찾을 수 있어요.", 13, MUTED, false);
             approximation.setPadding(0, dp(11), 0, 0);
@@ -607,15 +759,8 @@ public final class MeetingMap extends Activity implements LocationListener {
             if (step == null) continue;
             String kind = step.optString("mode");
             String type = "BUS".equals(kind) ? "버스" : "SUBWAY".equals(kind) ? "지하철" : "도보";
-            JSONArray vehicles = step.optJSONArray("vehicles");
-            if (vehicles != null && vehicles.length() > 0) {
-                java.util.Set<String> names = new java.util.LinkedHashSet<>();
-                for (int j = 0; j < vehicles.length(); j++) {
-                    String name = vehicles.optString(j).trim();
-                    if (!name.isEmpty()) names.add(name);
-                }
-                if (!names.isEmpty()) type = android.text.TextUtils.join(", ",names);
-            }
+            Set<String> names = vehicleNames(step);
+            if (!names.isEmpty()) type = TextUtils.join(", ", names);
             int min = (int)Math.ceil(step.optDouble("durationSeconds", 0) / 60);
             TextView main = text((i+1) + "   " + type + (min > 0 ? "   ·   " + min + "분" : ""), 15, INK, true);
             main.setPadding(0, dp(16), 0, dp(4));

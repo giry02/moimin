@@ -16,6 +16,9 @@ const routeUnavailable = {
   transit: new Set(['STARTNODES_NULL', 'ENDNODES_NULL', 'EQUAL_POINTS', 'NO_RESULTS']),
 };
 const maxGeometry = 20_000;
+const maxTransitRoutes = 5;
+const maxNativeResponseBytes = 4 * 1024 * 1024;
+const utf8 = new TextEncoder();
 const minuteMs = 60_000;
 const dayMs = 24 * 60 * minuteMs;
 
@@ -133,10 +136,7 @@ function hasTransit(route: unknown): route is Record<string, unknown> & { steps:
     (step.properties.type === 'BUS' || step.properties.type === 'SUBWAY'));
 }
 
-function transitResult(routes: unknown) {
-  if (!Array.isArray(routes)) throw unavailable();
-  const route = routes.find(hasTransit);
-  if (!route) throw noRoute();
+function parseTransitRoute(route: Record<string, unknown> & { steps: unknown[] }) {
   if (!record(route.properties) || route.steps.length > 128) throw unavailable();
   const steps = route.steps.map(step => {
     if (!record(step) || !record(step.properties)) throw unavailable();
@@ -158,6 +158,38 @@ function transitResult(routes: unknown) {
     ...(typeof transfers === 'number' && Number.isInteger(transfers) && transfers >= 0 ? { transfers } : {}),
     ...(within(fareValue, 0, 10_000_000) ? { fareKrw: fareValue } : {}),
     ...(within(minFare, 0, 10_000_000) && within(maxFare, minFare, 10_000_000) ? { fareRangeKrw: { min: minFare, max: maxFare } } : {}) };
+}
+
+function transitResult(routes: unknown) {
+  if (!Array.isArray(routes)) throw unavailable();
+  const candidates = routes.filter(hasTransit);
+  if (!candidates.length) throw noRoute();
+
+  type TransitRoute = ReturnType<typeof parseTransitRoute>;
+  let primary: TransitRoute | undefined;
+  const alternatives: TransitRoute[] = [];
+  let remainingBytes = maxNativeResponseBytes - 32;
+  for (const candidate of candidates) {
+    let route: TransitRoute;
+    try {
+      route = parseTransitRoute(candidate);
+    } catch (error) {
+      if (!(error instanceof DirectionsFailure)) throw error;
+      continue;
+    }
+
+    const routeBytes = utf8.encode(JSON.stringify(route)).byteLength + 1;
+    if (routeBytes > remainingBytes) continue;
+    remainingBytes -= routeBytes;
+    if (!primary) {
+      primary = route;
+      continue;
+    }
+    alternatives.push(route);
+    if (alternatives.length === maxTransitRoutes - 1) break;
+  }
+  if (!primary) throw unavailable();
+  return alternatives.length ? { ...primary, alternatives } : primary;
 }
 
 export function normalizeKakaoMapDirections(mode: Mode, payload: unknown) {

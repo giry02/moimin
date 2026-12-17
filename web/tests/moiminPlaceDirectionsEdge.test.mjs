@@ -87,6 +87,37 @@ test('actual transit keeps provider geometry, stations, line and transfer count,
   ] });
   assert.equal(fixedFare.fareKrw, 1550);
   assert.equal(fixedFare.fareRangeKrw, undefined);
+  assert.equal(fixedFare.alternatives, undefined);
+});
+
+test('one transit request keeps the recommended route and up to four usable alternatives', async () => {
+  const alternativeGeometry = [routeGeometry[0], [129.164, 35.1577], routeGeometry.at(-1)];
+  const routeFor = (type, name, minutes, geometry) => {
+    const step = transitStep(type, geometry);
+    step.properties.vehicles = [{ name }];
+    return { properties: { ...totals, totalTime: minutes * 60, transfers: 0 }, steps: [step] };
+  };
+  const routes = [
+    routeFor('BUS', '추천', 16, routeGeometry),
+    routeFor('BUS', '잘못된 좌표', 8, [[0, 0], [0, 1]]),
+    routeFor('SUBWAY', '2호선', 14, alternativeGeometry),
+    ...['87', '1003', '88', '101'].map(name => routeFor('BUS', name, 19, routeGeometry)),
+  ];
+  let calls = 0;
+  const handle = createPlaceDirectionsHandler({ apiKey: serverKey, fetcher: async () => {
+    calls++;
+    return Response.json({ status: 'OK', routes });
+  } });
+  const response = await handle(post('transit'));
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(calls, 1);
+  assert.equal(result.durationSeconds, 16 * 60);
+  assert.deepEqual(result.steps[0].vehicles, ['추천']);
+  assert.deepEqual(result.alternatives.map(route => route.steps[0].vehicles[0]), ['2호선', '87', '1003', '88']);
+  assert.equal(result.alternatives[0].durationSeconds, 14 * 60);
+  assert.deepEqual(result.alternatives[0].geometry, alternativeGeometry);
+  assert.deepEqual(result.alternatives[0].steps[0].geometry, alternativeGeometry);
 });
 
 test('returns 404 for documented no-route results and rejects malformed provider data', async () => {
@@ -94,6 +125,7 @@ test('returns 404 for documented no-route results and rejects malformed provider
     ['walking', { status: 'ROUTE_RESULT_NOT_FOUND' }, 404],
     ['transit', { status: 'NO_RESULTS' }, 404],
     ['transit', { status: 'OK', routes: [{ properties: totals, steps: [transitStep('WALKING', routeGeometry)] }] }, 404],
+    ['transit', { status: 'OK', routes: [{ properties: totals, steps: [transitStep('BUS', [[0, 0], [0, 1]])] }] }, 502],
     ['walking', { status: 'OK', route: { properties: totals, legs: [{ steps: [{ path: { points: [[0, 0]] } }] }] } }, 502],
     ['walking', { status: 'UNKNOWN' }, 502],
   ]) {
