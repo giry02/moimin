@@ -13,7 +13,7 @@ node --test android-native/export.test.mjs
 python -B android-native/verify-apk.py
 ```
 
-기본 결과물은 `android-native/build/스팟인모임-네이티브-1.1.7.apk`이며 패키지는 `kr.moimin.android.nativeapp`입니다. 개발 서명 키는 저장소 외부의 `%LOCALAPPDATA%/Moimin/AndroidPreview`에 보관합니다. Play 배포를 위한 운영 서명 및 AAB 생성은 별도 작업입니다.
+기본 결과물은 `android-native/build/스팟인모임-네이티브-1.1.8.apk`이며 패키지는 `kr.moimin.android.nativeapp`입니다. 개발 서명 키는 저장소 외부의 `%LOCALAPPDATA%/Moimin/AndroidPreview`에 보관합니다. Play 배포를 위한 운영 서명 및 AAB 생성은 별도 작업입니다.
 
 - 현재 체크아웃의 TypeScript 카탈로그에서 JSON, 사진과 검색 모델을 추출합니다. APK에 검수 계정 비밀번호, 웹 배포 파일, Supabase 주소 및 개발자 키를 넣지 않습니다.
 - 기본값은 검수 모드입니다. 인터넷 서버가 없으면 로컬 검수 계정으로 화면과 기기 저장 기능을 사용할 수 있습니다. 위치를 포함한 유료 경로 API 요청은 서버 로그인 후에만 보냅니다.
@@ -24,8 +24,8 @@ python -B android-native/verify-apk.py
 
 | 용도 | 빌드 옵션 | APK와 패키지 |
 |---|---|---|
-| 로컬 서버 연결 | `-LocalAccountPort 8793` | `moimin-native-local-account-1.1.7.apk` · `kr.moimin.android.localaccount` |
-| HTTPS 서버 연결 | `-AccountOnly` | `moimin-native-account-1.1.7.apk` · `kr.moimin.android.account` |
+| 로컬 서버 연결 | `-LocalAccountPort 8793` | `moimin-native-local-account-1.1.8.apk` · `kr.moimin.android.localaccount` |
+| HTTPS 서버 연결 | `-AccountOnly` | `moimin-native-account-1.1.8.apk` · `kr.moimin.android.account` |
 
 로컬 계정 APK는 Android 기기의 `127.0.0.1:8793`로만 연결합니다. 개발 PC에서 로컬 서버를 시작한 후 `adb reverse tcp:8793 tcp:8793`로 연결하세요. 테스트 계정을 만드는 순서는 [검수 안내](PREVIEW.md)에 있습니다.
 
@@ -40,7 +40,7 @@ Remove-Item Env:MOIMIN_ANDROID_API_ORIGIN
 Android SDK의 `aapt2` 경로를 지정하면 APK의 패키지·버전과 통신 정책까지 함께 확인할 수 있습니다.
 
 ```powershell
-python -B android-native/verify-apk.py android-native/build/moimin-native-local-account-1.1.7.apk --variant local-account --aapt2 "$env:ANDROID_HOME/build-tools/36.0.0/aapt2.exe"
+python -B android-native/verify-apk.py android-native/build/moimin-native-local-account-1.1.8.apk --variant local-account --aapt2 "$env:ANDROID_HOME/build-tools/36.0.0/aapt2.exe"
 ```
 
 ## 자체 서버 계정 연결
