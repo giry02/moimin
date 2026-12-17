@@ -26,7 +26,7 @@ export interface ConversationSummaryProps {
   aiEndpoint?: string;
   /** Isolated development review may inject an HTTP transport without sending private text. */
   reviewAiFetch?: typeof fetch;
-  onCreateTask?: (action: Extract<ActivityAssistantAction, { type: 'CREATE_TASK' }>) => boolean;
+  onCreateTask?: (action: Extract<ActivityAssistantAction, { type: 'CREATE_TASK' }>) => boolean | Promise<boolean>;
   onViewActivity?: () => void;
   onDraftNotice?: (draft: { title: string; body: string }) => void;
   memory?: ChatSummaryMemory;
@@ -181,6 +181,7 @@ function AiSummaryPanel({ active, context, filters, purpose, selectionError, sel
   savedTaskItems: string[]; onSavedTask: (key: string) => void;
 }) {
   const [generating, setGenerating] = useState(false), [error, setError] = useState(''), [status, setStatus] = useState('');
+  const [savingTask, setSavingTask] = useState(false);
   const pending = useRef<{ controller: AbortController; request: ChatAiSummaryRequest } | null>(null);
   const generation = useRef(0), live = useRef(true);
   const latest = useRef({ context, filters, purpose, active });
@@ -248,17 +249,20 @@ function AiSummaryPanel({ active, context, filters, purpose, selectionError, sel
       {!output.sections.length && <p className="conversation-digest-meta" role="status">이 조건에 맞는 원문을 찾지 못했어요. 기간이나 요약 목적을 바꿔 보세요.</p>}
       {output.sections.map((section, sectionIndex) => <section className="conversation-ai-section" data-summary-kind={section.kind} key={sectionIndex}><h4>{section.heading}</h4>{onViewActivity && ['TIME_PLACE', 'CHANGED'].includes(section.kind || '') && <button type="button" className="conversation-ai-link" onClick={onViewActivity}>현재 약속의 일정·지도 보기</button>}<ul>{section.items.map((item, itemIndex) => section.kind === 'TIME_PLACE' && timePlaceNeedsReview && itemIndex > 0 ? null : <li key={itemIndex}><p>{section.kind === 'TIME_PLACE' && timePlaceNeedsReview ? '시간·장소의 변경 대화가 있어요. 현재 등록된 약속과 변경 원문을 함께 확인해 주세요.' : item.text}</p>{item.speakerId && !(section.kind === 'TIME_PLACE' && timePlaceNeedsReview) && <small className="conversation-summary-speaker">{item.volunteered ? '대화에서 맡겠다고 한 사람' : '관련 발언자'} · {speakerName(context, item.speakerId)}</small>}{citations(section.kind === 'TIME_PLACE' && timePlaceNeedsReview ? output.sections.filter(row => row.kind === 'CHANGED').flatMap(row => row.items.flatMap(value => value.sourceIds)) : item.sourceIds)}
         {snapshot.engine !== 'browser' && onCreateTask && ['PREPARATION', 'OPEN_QUESTIONS'].includes(section.kind || '') && (savedTaskItems.includes(snapshot.request.requestId + ':' + sectionIndex + ':' + itemIndex) ? <p className="conversation-summary-saved">준비 목록에 담았어요</p> : taskDraft?.section === sectionIndex && taskDraft.item === itemIndex
-          ? <form className="conversation-summary-task" onSubmit={event => {
-            event.preventDefault(); setError('');
+          ? <form className="conversation-summary-task" onSubmit={async event => {
+            event.preventDefault();
+            if (savingTask) return;
+            setError(''); setSavingTask(true);
             try {
               const action = createSummaryTaskAction(context, snapshot, sectionIndex, itemIndex, taskDraft.title, taskDraft.assignSelf);
-              if (onCreateTask(action)) { onSavedTask(snapshot.request.requestId + ':' + sectionIndex + ':' + itemIndex); setStatus('준비 목록에 담았어요.'); }
+              if (await onCreateTask(action)) { onSavedTask(snapshot.request.requestId + ':' + sectionIndex + ':' + itemIndex); setStatus('준비 목록에 담았어요.'); }
               else setError('저장하지 못했어요. 원문과 입력을 확인해 주세요.');
             } catch (cause) { setError(cause instanceof Error ? cause.message : '준비 목록에 담지 못했어요.'); }
+            finally { setSavingTask(false); }
           }}>
             <label>준비할 일<input maxLength={200} value={taskDraft.title} onChange={event => onTaskDraft({ ...taskDraft, title: event.target.value })}/></label>
             <label className="conversation-summary-task__check"><input type="checkbox" checked={taskDraft.assignSelf} onChange={event => onTaskDraft({ ...taskDraft, assignSelf: event.target.checked })}/>제가 맡을게요</label>
-            <div><button type="button" onClick={() => onTaskDraft(null)}>취소</button><button type="submit" disabled={!taskDraft.title.trim()}>확인하고 준비에 담기</button></div>
+            <div><button type="button" onClick={() => onTaskDraft(null)}>취소</button><button type="submit" disabled={savingTask || !taskDraft.title.trim()}>{savingTask ? '저장 중…' : '확인하고 준비에 담기'}</button></div>
           </form>
           : <button type="button" className="conversation-ai-link" onClick={() => onTaskDraft({ section: sectionIndex, item: itemIndex, title: item.text.slice(0, 200), assignSelf: false })}>준비할 일로 담기</button>)}
       </li>)}</ul>{snapshot.engine !== 'browser' && onDraftNotice && <button type="button" className="conversation-summary-notice" disabled={section.kind === 'TIME_PLACE' && timePlaceNeedsReview} onClick={() => {

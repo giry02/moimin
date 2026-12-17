@@ -71,7 +71,17 @@ export function AccountProvider({ children, adapter = defaultAdapter }: { childr
     const controller = new AbortController(); request.current?.abort(); request.current = controller;
     if (!adapter.configured) { setSession({ state: 'GUEST' }); setStatus('READY'); setFailureKind(null); return () => controller.abort(); }
     setStatus('CHECKING'); setFailureKind(null);
-    void adapter.session(controller.signal).then(next => { if (!controller.signal.aborted) { setSession(next); setStatus('READY'); if (next.state === 'PENDING_SIGNUP') setSheet(current => current ?? { view: 'signup', instance: ++sheetInstance.current }); else if (next.state === 'SIGNED_IN') setSheet(current => current?.view === 'manage' || current?.continuation ? current : null); } }).catch(error => { if (!controller.signal.aborted) { setSession({ state: 'GUEST' }); setFailureKind(errorKindForFailure(error)); setStatus('ERROR'); } });
+    void adapter.session(controller.signal).then(next => {
+      if (controller.signal.aborted) return;
+      setSession(next);
+      setStatus('READY');
+      if (next.state === 'PENDING_SIGNUP') setSheet(current => current ?? { view: 'signup', instance: ++sheetInstance.current });
+      else if (next.state === 'SIGNED_IN') setSheet(current => current?.view === 'manage' || current?.continuation ? current : null);
+      else if (next.authError) setSheet({ view: 'login', instance: ++sheetInstance.current,
+        authFeedback: next.authError === 'OAUTH_SIGNUP_UNAVAILABLE'
+          ? '아직 이 계정으로 회원가입할 수 없어요. 약관이 게시된 뒤 다시 시도해 주세요.'
+          : '로그인 정보를 확인하지 못했어요. 다시 시도해 주세요.' });
+    }).catch(error => { if (!controller.signal.aborted) { setSession({ state: 'GUEST' }); setFailureKind(errorKindForFailure(error)); setStatus('ERROR'); } });
     return () => controller.abort();
   }, [adapter, generation]);
   useEffect(() => {

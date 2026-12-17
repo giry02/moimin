@@ -1,4 +1,5 @@
 import { reportDataMode } from '../reportSample.ts';
+import { isLocalBackend } from '../localBackend.ts';
 import { getSpotlogSupabase, isSpotlogSupabaseConfigured } from '../supabaseClient.ts';
 
 const workerFile = 'group-notifications-sw.js';
@@ -14,9 +15,27 @@ function publicKeyBytes(key: string): Uint8Array<ArrayBuffer> | undefined {
   } catch { return undefined; }
 }
 
-function configuredKey() { return import.meta.env?.VITE_MOIMIN_PUSH_PUBLIC_KEY?.trim() || ''; }
+let localPushKey = '';
+let localConfigChecked = 0;
+let loadingLocalConfig: Promise<void> | undefined;
+
+async function refreshLocalConfig() {
+  if (!isLocalBackend() || Date.now() - localConfigChecked < 30_000) return;
+  loadingLocalConfig ??= (async () => {
+    try {
+      const response = await fetch('/api/push/config', { credentials: 'same-origin', signal: AbortSignal.timeout(5000) });
+      if (!response.ok) return;
+      const key: unknown = (await response.json()).publicKey;
+      localPushKey = typeof key === 'string' && publicKeyBytes(key) ? key : '';
+      localConfigChecked = Date.now();
+    } catch { /* A transient config failure keeps a working binding unchanged. */ }
+  })().finally(() => { loadingLocalConfig = undefined; });
+  return loadingLocalConfig;
+}
+
+function configuredKey() { return isLocalBackend() ? localPushKey : import.meta.env?.VITE_MOIMIN_PUSH_PUBLIC_KEY?.trim() || ''; }
 export function moiminWebPushConfigured() {
-  return !reportDataMode && isSpotlogSupabaseConfigured() && Boolean(publicKeyBytes(configuredKey()));
+  return !reportDataMode && (isLocalBackend() || isSpotlogSupabaseConfigured()) && Boolean(publicKeyBytes(configuredKey()));
 }
 
 export function moiminWebPushSupported() {
@@ -53,13 +72,21 @@ async function clientFor(actorId: string) {
   return { client, token: active.access_token };
 }
 
+async function requestPush(actorId: string, name: string, data: Record<string, string | string[]>) {
+  if (isLocalBackend()) {
+    const response = await fetch('/api/rpc/' + name, { method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'Spotlog', 'X-Moimin-Actor': actorId },
+      body: JSON.stringify(data), signal: AbortSignal.timeout(8000) });
+    return response.ok ? { data: await response.json(), error: false } : { error: true };
+  }
+  const auth = await clientFor(actorId);
+  if (!auth) return { error: true };
+  return auth.client.rpc(name, data).setHeader('Authorization', `Bearer ${auth.token}`);
+}
+
 async function removeSubscription(actorId: string, id: string) {
-  try {
-    const auth = await clientFor(actorId);
-    if (!auth) return false;
-    const { error } = await auth.client.rpc('moimin_push_remove', { p_subscription_id: id }).setHeader('Authorization', `Bearer ${auth.token}`);
-    return !error;
-  } catch { return false; }
+  try { return !(await requestPush(actorId, 'moimin_push_remove', { p_subscription_id: id })).error; }
+  catch { return false; }
 }
 
 function samePublicKey(subscription: PushSubscription, expected: Uint8Array) {
@@ -75,6 +102,7 @@ function mutedRoomIds(rooms: readonly string[]) {
 
 export async function connectMoiminWebPush(actorId: string, registration: ServiceWorkerRegistration, mutedRooms: readonly string[], signal?: AbortSignal) {
   if (!validId.test(actorId)) throw new Error('다시 로그인한 뒤 알림을 켜 주세요.');
+  await refreshLocalConfig();
   const key = configuredKey();
   const applicationServerKey = publicKeyBytes(key);
   if (!applicationServerKey) throw new Error('백그라운드 알림 설정을 확인해 주세요.');
@@ -92,16 +120,14 @@ export async function connectMoiminWebPush(actorId: string, registration: Servic
       subscription = null;
     }
     if (binding?.actorId === actorId && !subscription) await removeSubscription(actorId, binding.id);
-    const auth = await clientFor(actorId);
+    if (!isLocalBackend() && !await clientFor(actorId)) throw new Error('다시 로그인한 뒤 알림을 켜 주세요.');
     signal?.throwIfAborted();
-    if (!auth) throw new Error('다시 로그인한 뒤 알림을 켜 주세요.');
     let id: string | undefined;
     try {
       subscription ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
       signal?.throwIfAborted();
       // Let mutation finish to learn its id and clean it up if consent was withdrawn mid-flight.
-      const result = await auth.client.rpc('moimin_push_register', { p_endpoint: subscription.endpoint, p_muted_rooms: mutedRoomIds(mutedRooms) })
-        .setHeader('Authorization', `Bearer ${auth.token}`);
+      const result = await requestPush(actorId, 'moimin_push_register', { p_endpoint: subscription.endpoint, p_muted_rooms: mutedRoomIds(mutedRooms) });
       if (typeof result.data === 'string' && validId.test(result.data)) id = result.data;
       if (result.error || !id) throw new Error(failure);
       signal?.throwIfAborted();
@@ -120,10 +146,7 @@ export async function syncMoiminPushMutedRooms(actorId: string, rooms: readonly 
     const binding = readBinding();
     if (!binding || binding.actorId !== actorId) return true;
     try {
-      const auth = await clientFor(actorId);
-      if (!auth) return false;
-      const result = await auth.client.rpc('moimin_push_sync_muted', { p_subscription_id: binding.id, p_room_ids: mutedRoomIds(rooms) })
-        .setHeader('Authorization', `Bearer ${auth.token}`);
+      const result = await requestPush(actorId, 'moimin_push_sync_muted', { p_subscription_id: binding.id, p_room_ids: mutedRoomIds(rooms) });
       return !result.error;
     } catch { return false; }
   });
@@ -154,6 +177,7 @@ export async function disconnectMoiminWebPush(actorId: string, registration?: Se
 }
 
 export async function refreshMoiminWebPushBinding(actorId: string) {
+  if (actorId) await refreshLocalConfig();
   if (!hasMoiminPushBinding(actorId)) return;
   try {
     const binding = readBinding();

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, ArrowRight, BarChart3, Bell, BellOff, BookOpen, CalendarDays, Check, ChevronDown, ChevronRight, ClipboardList, Copy, Dices, Flag, Heart, ImagePlus, MapPin, MessageCircle, MoreHorizontal, Pencil, Plus, ReceiptText, Search, Send, Share2, Smile, Sparkles, Star, Trophy, Users, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BarChart3, Bell, BellOff, BookOpen, CalendarDays, Check, ChevronDown, ChevronRight, ClipboardList, Copy, Dices, Flag, Heart, ImagePlus, MapPin, MessageCircle, MoreHorizontal, Pencil, Plus, ReceiptText, Search, Send, Share2, Smile, Sparkles, Star, Trophy, Users, Wallet, X } from 'lucide-react';
 import { isLocalBackend } from '../localBackend';
 import { requestJson } from '../serviceRequest';
 import type { Journey, Place } from '../data';
@@ -82,12 +82,13 @@ import { buildCreationJourney, commitCreation, createPlanningPoll, savePlanningF
 import type { CreationBrief, CreationGroupDraft, CreationPlan } from './creationPlanner';
 import { getPlanningSupportContext } from './planningSupport';
 import { readRoomTask, shareChatEntity, toggleRoomTask, voteChatPoll, toggleChatTask } from './chatEntities';
-import { closeRoomPoll, confirmRoomPoll, createRoomPoll, editRoomPoll, pollInputFrom, voteRoomPoll } from './polls';
+import { closeRoomPoll, confirmRoomPoll, createRoomPoll, editRoomPoll, pollInputFrom, voteRoomPoll, type PollInput } from './polls';
 import PollComposer from './PollComposer';
 import PollView from './PollView';
 import RoomGamesPanel from './RoomGamesPanel';
 import { createRoomGame, rerunRoomGame } from './roomGames';
 import ChallengesPanel from './ChallengesPanel';
+import LocalGroupInvitePanel, { localGroupInviteRoute, readLocalGroupInviteRoute } from './LocalGroupInvitePanel';
 import GroupCreationForm from './GroupCreationForm';
 import type { GroupCreationDraft } from './groupCreation';
 import GroupJoinForm from './GroupJoinForm';
@@ -113,7 +114,7 @@ import MemberProfileEditor, { SharedRoomAvatarEditor } from './MemberProfileEdit
 import { updateOwnMemberPresentation } from './memberProfile';
 import { assertMemberRecordWriteAccess, resolveMemberRecordDestination, selectMemberRecords, shareMemberJournal, type MemberRecordTarget } from './memberRecords';
 import ActivityPlacesRoute, { ActivityPlaceDetail } from './ActivityPlacesRoute';
-import { applyActivityPlaceAction } from './activityPlaces';
+import { applyActivityPlaceAction, type ActivityPlaceAction } from './activityPlaces';
 import ReviewPostComposer, { BoardPostDisclosure, PostPhotoGallery, SharedBoardPhotos, TogetherPhotoPicker } from './ReviewPostComposer';
 import GroupMembersPanel, { GroupManagersPanel, MemberAvatar } from './GroupMembersPanel';
 import PublicGroupIntroduction from './PublicGroupIntroduction';
@@ -160,8 +161,9 @@ interface Props {
   myRegionLabel?: string; onManageMyRegions?: () => void; onUseMyRegion?: () => void;
   calendarView?: CalendarView; onCalendarViewChange?: (view: CalendarView) => void;
 }
-type Modal = 'repeat-activity' | 'personal-route' | 'visit-guide' | 'decide' | 'taste-map' | 'taste-place' | 'temporary-manage' | 'businesses' | 'create-group' | 'create-activity' | 'creation' | 'planning' | 'poll-apply' | 'members' | 'managers' | 'group-introduction' | 'place-detail' | 'chat-place-proposal' | 'member-records' | 'member-profile-edit' | 'share-record' | 'applications' | 'review-application' | 'apply' | 'manage' | 'promotion' | 'invite' | 'post' | 'task' | 'poll' | 'games' | 'challenges' | 'notice' | 'ai' | 'assistant' | 'places' | 'edit-activity' | 'upload' | 'album-media' | 'report' | 'share' | 'itinerary' | 'remove-member' | 'restore-member' | 'withdraw-shares' | 'resources' | 'room-tasks' | 'notice-view' | 'recent-groups' | 'join-settings' | 'edit-group';
+type Modal = 'group-settlement' | 'repeat-activity' | 'personal-route' | 'visit-guide' | 'decide' | 'taste-map' | 'taste-place' | 'temporary-manage' | 'businesses' | 'create-group' | 'create-activity' | 'creation' | 'planning' | 'poll-apply' | 'members' | 'managers' | 'group-introduction' | 'place-detail' | 'chat-place-proposal' | 'member-records' | 'member-profile-edit' | 'share-record' | 'applications' | 'review-application' | 'apply' | 'manage' | 'promotion' | 'invite' | 'post' | 'task' | 'poll' | 'games' | 'challenges' | 'notice' | 'ai' | 'assistant' | 'places' | 'edit-activity' | 'upload' | 'album-media' | 'report' | 'share' | 'itinerary' | 'remove-member' | 'restore-member' | 'withdraw-shares' | 'resources' | 'room-tasks' | 'notice-view' | 'recent-groups' | 'join-settings' | 'edit-group';
 const CustomerSettlement = lazy(() => import('../CustomerSettlement'));
+const SharedSettlement = lazy(() => import('../SharedSettlement'));
 const activitySettlementPrefix = 'activitysettlement-';
 const kindNames: Record<GroupKind, string> = { FAMILY: '가족', FRIENDS: '친구', HOBBY: '취미·지역', GUIDE: '가이드' };
 const directoryKinds: GroupKind[] = ['FAMILY', 'FRIENDS', 'HOBBY', 'GUIDE'];
@@ -219,7 +221,12 @@ function PlaceRow({ place, onSave }: { place: Place; onSave: (place: Place) => v
   return <details className="tg-place"><summary>{photos[0] ? <img src={photos[0].image} alt="" /> : <MapPin size={28} />}<div><span className="tg-tag">{placeNames[place.kind]}</span><strong>{place.name}</strong><small>{place.area}</small></div><ChevronDown size={18} /></summary><div className="tg-place-content">{photos[0] && <><img src={photos[0].image} alt={photos[0].alt || place.name} /><PhotoCredit image={photos[0].image} sourceId={photos[0].sourceId} /></>}<p>{place.description || '장소 소개를 준비하고 있어요.'}</p><small>{place.address}</small>{place.duration && <small>방문 참고 · {place.duration}</small>}<div className="tg-row"><button onClick={() => onSave(place)}><Heart size={16} />관심 장소 저장</button><GoogleDirectionsButton place={place}/></div></div></details>;
 }
 
-function sharedAppointmentFields(activity: TogetherActivity): Record<string, unknown> {
+function sharedGroupFields(group: TogetherGroup): Record<string, unknown> {
+  return { name: group.name, kind: group.kind, region: group.region, introduction: group.introduction,
+    discovery: discoveryProfile(group), joinFields: group.joinFields };
+}
+
+export function sharedAppointmentFields(activity: TogetherActivity): Record<string, unknown> {
   return { id: activity.id, title: activity.title, date: activity.date, endDate: activity.endDate,
     startTime: activity.startTime, endTime: activity.endTime, meetingPoint: activity.meetingPoint,
     description: activity.description, kind: activity.kind || 'MEETUP', capacity: activity.capacity,
@@ -259,6 +266,7 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [withdrawIds, setWithdrawIds] = useState<string[]>([]);
   const [error, setError] = useState('');
+  const [inviteCreating, setInviteCreating] = useState(false);
   const [toast, setToast] = useState('');
   const [highlight, setHighlight] = useState('');
   const [calendarDate, setCalendarDate] = useState(() => normalizeCalendarView(calendarView, dayKey().slice(0, 7)).date);
@@ -279,6 +287,7 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
   const [creationGroupId, setCreationGroupId] = useState('');
   const [creationReturn, setCreationReturn] = useState<Modal | null>(null);
   const groupCreationManualDraft = useRef<{ viewerId: string; route: string; draft: GroupCreationDraft; phase?: 'INPUT' | 'DRAFT' } | null>(null);
+  const manualGroupRequest = useRef<{ id: string; fingerprint: string } | null>(null);
   const [creationTarget, setCreationTarget] = useState<'PERSONAL' | 'TOGETHER'>(creationBoot.target);
   const [preparedCreationRoute, setPreparedCreationRoute] = useState(creationBoot.preparedRoute);
   const [tripRecommendation, setTripRecommendation] = useState<{ actor: string; route: string } | null>(null);
@@ -361,6 +370,7 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
     if (workspaceIdentity.current.route === route && workspaceIdentity.current.uid === uid) return;
     workspaceIdentity.current = { route, uid };
     groupCreationManualDraft.current = null;
+    manualGroupRequest.current = null;
     setModal(null); setError(''); setHighlight(''); setPlaceDetail(null); setPollApplication(null); setPlanningPicker(null);
   }, [route, uid]);
   useEffect(() => { if (!toast) return; const timer = window.setTimeout(() => setToast(''), 3200); return () => window.clearTimeout(timer); }, [toast]);
@@ -468,11 +478,23 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
       return false;
     }
   };
+  const serverRoomTools = (target: string) => isLocalBackend() && cloudGroups?.workspaceEnabled
+    && state.groups.some(item => item.id === target && item.sourceKind === 'SERVER');
+  const toolShareIds = useRef(new Map<string, string>());
+  const toolShareId = (id: string) => {
+    const previous = toolShareIds.current.get(id);
+    if (previous) return previous;
+    const messageId = crypto.randomUUID();
+    toolShareIds.current.set(id, messageId);
+    if (toolShareIds.current.size > 40) toolShareIds.current.delete(toolShareIds.current.keys().next().value!);
+    return messageId;
+  };
   const runWorkspace = async (groupId: string, action: MoiminWorkspaceAction, data: Record<string, unknown>, status?: string): Promise<boolean> => {
-    if (!onlineWorkspace) return false;
+    const backend = serverRoomTools(groupId) ? cloudGroups : onlineWorkspace;
+    if (!backend) return false;
     setError('');
     try {
-      await onlineWorkspace.workspace(groupId, action, data);
+      await backend.workspace(groupId, action, data);
       if (status) setToast(status);
       return true;
     } catch (reason) {
@@ -507,7 +529,9 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
       setForm({ introduction: group.introduction, region: group.region, cover: group.cover, ...profile,
         recruitment: group.promotionPublished ? profile.recruitment : 'OPEN',
         topics: profile.topics.join(','), subtopics: (profile.subtopics || []).join(','), ...initial });
-    } else setForm(initial);
+    } else if ((type === 'edit-group' || type === 'join-settings') && group?.sourceKind === 'SERVER' && cloudGroups && isLocalBackend()) {
+      setForm({ ...initial, expectedRevision: String(cloudGroups.revision(group.id)) });
+    } else setForm(type === 'task' ? { requestId: crypto.randomUUID(), ...initial } : initial);
     setError('');
     setSelectedIds(type === 'promotion' ? [...(group?.promotionActivityIds || [])] : type === 'edit-activity' ? [...(activity?.editorIds || [])] : []);
   };
@@ -526,8 +550,43 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
   const checkRoomItem = (item?: { groupId: string; activityId?: string }) => {
     if (!group || !item || item.groupId !== group.id || item.activityId !== activity?.id) throw new Error('이 대화방의 항목을 다시 확인해 주세요.');
   };
-  const closePoll = (id: string) => mutate(draft => { checkRoomItem(draft.polls.find(item => item.id === id)); closeRoomPoll(draft, uid, id); });
-  const confirmPoll = (id: string, optionId: string) => mutate(draft => { checkRoomItem(draft.polls.find(item => item.id === id)); confirmRoomPoll(draft, uid, id, optionId); }, '결과를 확정했어요. 일정·예약·참석은 그대로예요.');
+  const createSharedPoll = async (groupId: string, activityId: string | undefined, input: PollInput, activityRevision?: number) => {
+    const id = input.id || togetherId('poll'), messageId = toolShareId(id);
+    const ok = await runWorkspace(groupId, 'create-poll', { id, messageId, activityId, activityRevision, input }, '이 대화방에 투표를 올렸어요.');
+    if (ok) showChatResult(activityId ? roomIdForActivity(activityId) : roomIdForGroup(groupId), messageId);
+    return ok;
+  };
+  const votePoll = (id: string, optionId: string | null, fromChat = false) => {
+    if (group && serverRoomTools(group.id)) {
+      const option = state.polls.find(item => item.id === id && item.groupId === group.id && item.activityId === activity?.id)?.options.find(item => item.id === optionId);
+      return runWorkspace(group.id, 'vote-poll', { id, activityId: activity?.id, optionId, selected: !option?.voterIds.includes(uid) });
+    }
+    return mutate(draft => {
+      checkRoomItem(draft.polls.find(item => item.id === id));
+      if (fromChat) voteChatPoll(draft, uid, roomId, id, optionId);
+      else voteRoomPoll(draft, uid, id, optionId);
+    });
+  };
+  const closePoll = (id: string) => group && serverRoomTools(group.id)
+    ? runWorkspace(group.id, 'close-poll', { id, activityId: activity?.id })
+    : mutate(draft => { checkRoomItem(draft.polls.find(item => item.id === id)); closeRoomPoll(draft, uid, id); });
+  const confirmPoll = (id: string, optionId: string) => {
+    const success = '결과를 확정했어요. 일정·예약·참석은 그대로예요.';
+    return group && serverRoomTools(group.id) ? runWorkspace(group.id, 'confirm-poll', { id, activityId: activity?.id, optionId }, success)
+      : mutate(draft => { checkRoomItem(draft.polls.find(item => item.id === id)); confirmRoomPoll(draft, uid, id, optionId); }, success);
+  };
+  const toggleTask = (taskId: string, from: 'ROOM' | 'CHAT' | 'ASSIGNED' = 'ROOM') => {
+    const task = state.tasks.find(item => item.id === taskId);
+    if (task && serverRoomTools(task.groupId)) {
+      if (from === 'ASSIGNED' ? task.assigneeId !== uid : task.groupId !== group?.id || task.activityId !== activity?.id) return false;
+      return runWorkspace(task.groupId, 'task-completion', { id: taskId, activityId: task.activityId, completed: !task.completed });
+    }
+    return mutate(draft => {
+      if (from === 'ASSIGNED') toggleAssignedTask(draft, uid, taskId);
+      else if (from === 'CHAT') toggleChatTask(draft, uid, roomId, taskId);
+      else toggleRoomTask(draft, uid, roomId, taskId);
+    });
+  };
   const editPoll = (id: string) => { const poll = state.polls.find(item => item.id === id); if (poll) open('poll', { editId: id, revision: String(poll.revision ?? 0) }); };
   const openPollApplication = (pollId: string) => {
     if (!group || !activity) return setToast('이 투표가 속한 약속에서 다시 확인해 주세요.');
@@ -693,6 +752,32 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
     try { const ok = repository.update(recipe); if (!ok) { setError(repository.getError() || '저장하지 못했어요. 입력을 유지했으니 다시 시도해 주세요.'); return false; } if (success) setToast(success); setError(''); return true; }
     catch (reason) { setError(reason instanceof Error ? reason.message : '처리하지 못했어요. 다시 시도해 주세요.'); return false; }
   };
+  const changeActivityPlace = (action: ActivityPlaceAction, success?: string) => {
+    if (isLocalBackend() && onlineWorkspace?.isSharedActivity(action.activityId)) {
+      return runWorkspace(action.groupId, 'activity-place', { ...action }, success);
+    }
+    return mutate(draft => { applyActivityPlaceAction(draft, uid, action, places); }, success);
+  };
+  const changeGroupPlace = (groupId: string, placeId: string, selected: boolean, success?: string) => {
+    if (isLocalBackend() && onlineWorkspace && groupId === group?.id) {
+      return runWorkspace(groupId, 'group-place', { placeId, selected }, success);
+    }
+    return mutate(draft => {
+      const target = draft.groups.find(item => item.id === groupId);
+      if (!target || !isMember(draft, uid, groupId) || target.archived || target.blockedMemberIds?.includes(uid)) throw new Error('현재 모임원만 관심 장소를 변경할 수 있어요.');
+      const previous = target.interestPlaceIds ?? [];
+      target.interestPlaceIds = selected ? [...new Set([...previous, placeId])] : previous.filter(id => id !== placeId);
+    }, success);
+  };
+  const addScopedPlace = (scope: { groupId: string; activityId?: string }, placeId: string, expectedRevision?: number, success?: string) => {
+    if (isLocalBackend() && onlineWorkspace && scope.groupId === group?.id) {
+      if (!scope.activityId) return changeGroupPlace(scope.groupId, placeId, true, success);
+      if (onlineWorkspace.isSharedActivity(scope.activityId) && expectedRevision !== undefined) {
+        return changeActivityPlace({ type: 'ADD_CANDIDATE', groupId: scope.groupId, activityId: scope.activityId, expectedRevision, placeId }, success);
+      }
+    }
+    return mutate(draft => { addPlanningPlaceCandidate(draft, uid, scope, placeId, expectedRevision, places); }, success);
+  };
   const businessContent = (place?: Place, detailOnly = false, sourceScope?: { actorId: string; groupId: string; activityId?: string }, initialTab?: RoomBusinessWorkspaceProps['initialTab']): ReactNode => {
     const selectedScope = sourceScope || (group ? { actorId: uid, groupId: group.id, activityId: activity?.id } : null);
     if (!selectedScope || selectedScope.actorId !== uid) return null;
@@ -706,7 +791,7 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
     };
     const props: RoomBusinessWorkspaceProps = {
       state, userId: uid, groupId: selectedGroup.id, activityId: selectedActivity?.id, places, onSavePlace, initialTab,
-      onAddCandidate: writable ? (placeId, revision) => mutate(draft => { addPlanningPlaceCandidate(draft, uid, selectedScope, placeId, revision, places); }, '이 공간의 장소 후보로 담았어요.') : undefined,
+      onAddCandidate: writable ? (placeId, revision) => addScopedPlace(selectedScope, placeId, revision, '이 공간의 장소 후보로 담았어요.') : undefined,
       onSaveFeedback: (scope, input) => mutate(draft => { checkScope(scope); upsertPlaceFeedback(draft, uid, scope, input, places); }, '우리 모임의 업체 평가를 저장했어요.'),
       onWithdrawFeedback: (scope, revision) => mutate(draft => { checkScope(scope); withdrawPlaceFeedback(draft, uid, scope, revision); }, '내 업체 평가를 철회했어요.'),
       onSaveMenu: (scope, input) => mutate(draft => { checkScope(scope); savePlaceMenu(draft, uid, scope, input, places); }, '확인한 메뉴·가격 정보를 공유했어요.'),
@@ -726,7 +811,22 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
       nav(target);
     }
   };
-  const publishAssistantAction = (action: Parameters<typeof applyActivityAssistantAction>[2], keepSummary = false) => {
+  const publishAssistantAction = async (action: Parameters<typeof applyActivityAssistantAction>[2], keepSummary = false) => {
+    if (serverRoomTools(action.groupId) && action.type === 'CREATE_POLL') {
+      return createSharedPoll(action.groupId, action.activityId, {
+        id: action.id, question: action.question, options: action.placeIds.map(placeId => ({ placeId })),
+      }, action.expectedRevision);
+    }
+    if (serverRoomTools(action.groupId) && action.type === 'CREATE_TASK') {
+      const messageId = toolShareId(action.id);
+      const ok = await runWorkspace(action.groupId, 'create-task', {
+        id: action.id, messageId, activityId: action.activityId, activityRevision: action.expectedRevision,
+        title: action.title, assigneeId: action.assignee === 'SELF' ? uid : undefined,
+        sourceMessageIds: action.sourceMessageIds, sourceVersions: action.sourceVersions,
+      }, '준비 목록에 담았어요.');
+      if (ok && !keepSummary) showChatResult(action.activityId ? roomIdForActivity(action.activityId) : roomIdForGroup(action.groupId), messageId);
+      return ok;
+    }
     let destination = action.activityId ? roomIdForActivity(action.activityId) : roomIdForGroup(action.groupId);
     let messageId: string | undefined;
     const ok = mutate(draft => {
@@ -766,7 +866,27 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
     }
     let result: ReturnType<typeof commitCreation> | undefined;
     const request = { requestId: creationRequestId, brief, plan, groupDraft, groupId: creationGroupId || undefined };
-    if (onlineWorkspace && creationGroupId === group?.id && brief.purpose !== 'GROUP') {
+    if (brief.purpose === 'GROUP' && isLocalBackend() && cloudGroups) {
+      try {
+        const draft = structuredClone(repository.getSnapshot());
+        result = commitCreation(draft, uid, request, places);
+        const created = draft.groups.find(item => item.id === result?.id);
+        if (!created) throw new Error('만들 모임을 다시 확인해 주세요.');
+        if (!await runCloud(created.id, 'create-group', { ...sharedGroupFields(created), revision: 0 })) return false;
+        setToast('비공개 모임을 만들었어요.');
+      } catch (reason) { setError(reason instanceof Error ? reason.message : '모임을 만들지 못했어요.'); return false; }
+    } else if (isLocalBackend() && cloudGroups && !creationGroupId && brief.purpose !== 'GROUP') {
+      try {
+        const draft = structuredClone(repository.getSnapshot());
+        result = commitCreation(draft, uid, request, places);
+        const created = draft.activities.find(item => item.id === result?.id);
+        const space = draft.groups.find(item => item.id === created?.groupId);
+        if (!created || !space) throw new Error('만들 약속의 정보를 다시 확인해 주세요.');
+        await cloudGroups.workspace(space.id, 'create-standalone', { appointment: sharedAppointmentFields(created), region: space.region, kind: space.kind });
+        if (!await cloudGroups.refresh(space.id, created.id)) throw new Error('약속을 다시 불러와 주세요.');
+        setToast('초대해서 함께할 약속을 만들었어요.');
+      } catch (reason) { setError(reason instanceof Error ? reason.message : '약속을 만들지 못했어요.'); return false; }
+    } else if (onlineWorkspace && creationGroupId === group?.id && brief.purpose !== 'GROUP') {
       try {
         const draft = structuredClone(repository.getSnapshot());
         result = commitCreation(draft, uid, request, places);
@@ -994,7 +1114,18 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
     const pendingMemberships = selectPendingMemberships(state, uid);
     return <><ScreenHeader title={finding ? '모임 찾기' : temporaryView ? '일회성 모임' : showDirectoryTabs ? '모임' : '내 모임'} actions={<><button type="button" className="screen-header__text-action" onClick={() => nav('together-picks')}>관심 약속</button>{showDirectoryTabs && finding && !viewer && <button type="button" className="screen-header__text-action" onClick={onLogin}>내 모임</button>}{!temporaryView && <button type="button" aria-label="모임 만들기" onClick={openGroupCreation}><Plus size={22}/></button>}<AppMenuButton/></>}/>
       {showDirectoryTabs && (viewer || !finding) && <ScreenTabs label="모임에서 볼 내용" idPrefix="together-root" items={[{ id: 'together', label: '내 모임' }, { id: 'together-find', label: '모임 찾기' }, { id: 'together-oneoff', label: '일회성' }]} value={finding ? 'together-find' : temporaryView ? 'together-oneoff' : 'together'} onChange={nav}/>}
-      <div className="tg-pad tg-stack tg-groups-root">{temporaryView ? <TemporaryRoomsPanel state={state} userId={uid} onCreate={() => onCreateTemporaryRoom?.()} onLogin={onLogin} onOpen={id => nav(`activity-${id}`)} onRestore={(groupId, activityId, revision) => mutate(draft => { restoreTemporaryRoom(draft, uid, groupId, activityId, revision); }, '종료한 모임의 기록을 보관함으로 복원했어요.')}/> : finding ? <GroupDiscovery showCreate={false} aiSearchMemory={groupAiSearchMemory} state={state} viewerId={uid} onJoinGroup={openPublicJoin} myRegionLabel={myRegionLabel} onManageMyRegions={onManageMyRegions} onUseMyRegion={onUseMyRegion} onOpenGroup={(id, activityId) => nav(`group-${id}`, { ...discoveryFilters, publicActivityIntent: activityId ? createPublicActivityIntent(state, id, activityId) : undefined })} onCreate={openGroupCreation} initialFilters={discoveryFilters} onFiltersChange={onDiscoveryFiltersChange}/>
+      <div className="tg-pad tg-stack tg-groups-root">{temporaryView ? <TemporaryRoomsPanel state={state} userId={uid} onCreate={() => onCreateTemporaryRoom?.()} onLogin={onLogin} onOpen={id => nav(`activity-${id}`)} onRestore={async (groupId, activityId, revision) => {
+        if (isLocalBackend() && cloudGroups?.isSharedActivity(activityId)) {
+          try {
+            await cloudGroups.workspace(groupId, 'restore-temporary', {activityId, revision});
+            setToast('종료한 모임의 기록을 보관함으로 복원했어요.');
+            return true;
+          } catch (cause) {
+            throw new Error(cause instanceof Error ? cause.message : '기록을 복원하지 못했어요.');
+          }
+        }
+        return mutate(draft => { restoreTemporaryRoom(draft, uid, groupId, activityId, revision); }, '종료한 모임의 기록을 보관함으로 복원했어요.');
+      }}/> : finding ? <GroupDiscovery showCreate={false} aiSearchMemory={groupAiSearchMemory} state={state} viewerId={uid} onJoinGroup={openPublicJoin} myRegionLabel={myRegionLabel} onManageMyRegions={onManageMyRegions} onUseMyRegion={onUseMyRegion} onOpenGroup={(id, activityId) => nav(`group-${id}`, { ...discoveryFilters, publicActivityIntent: activityId ? createPublicActivityIntent(state, id, activityId) : undefined })} onCreate={openGroupCreation} initialFilters={discoveryFilters} onFiltersChange={onDiscoveryFiltersChange}/>
         : <>
           {onCreateTemporaryRoom && <button type="button" className="temporary-room-business-entry" onClick={() => nav('together-oneoff')}><CalendarDays size={20}/><span><strong>회식·고객 미팅은 일회성으로</strong><small>이번 만남만 준비하고, 끝나면 기록을 선택해요.</small></span><ChevronRight size={17}/></button>}
           {pendingMemberships.length > 0 && <section className="tg-pending-memberships" aria-labelledby="pending-memberships-title"><h2 id="pending-memberships-title">가입 신청 중 <span>{pendingMemberships.length}</span></h2>{pendingMemberships.map(item => <div className="tg-pending-membership" key={item.id}><button type="button" disabled={!item.publicNow} onClick={() => nav(`group-${item.groupId}`)}><span><strong>{item.title}</strong><small>운영진 승인 기다리는 중</small></span><ChevronRight size={17}/></button><button type="button" className="tg-text-button" aria-label={`${item.title} 가입 신청 취소`} onClick={() => void withdrawApplication(item.groupId)}>신청 취소</button></div>)}</section>}
@@ -1095,7 +1226,7 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
     </div></>;
   };
 
-  const prepScreen = () => <div className="tg-stack">{!canWriteRoom && <p className="tg-muted" role="note">지난·완료·취소·보관된 약속은 새 준비물이나 투표·놀이·챌린지를 만들 수 없어요. 기존 항목과 결과는 계속 볼 수 있어요.</p>}<div className="tg-section"><h2>준비물·담당 할 일</h2>{editor && <button disabled={!canWriteRoom} onClick={() => open('task')}><Plus size={16}/>추가</button>}</div>{state.tasks.filter(item => item.groupId === group?.id && item.activityId === activity?.id).slice().sort((a,b) => (a.completed ? 3 : a.assigneeId === uid ? 0 : !a.assigneeId ? 1 : 2) - (b.completed ? 3 : b.assigneeId === uid ? 0 : !b.assigneeId ? 1 : 2)).map(task => <div key={task.id}><label className={`tg-checkrow ${task.completed ? 'done' : ''}`}><input type="checkbox" checked={task.completed} disabled={!readRoomTask(state, uid, roomId, task.id)?.canInteract} onChange={() => mutate(draft => { toggleRoomTask(draft, uid, roomId, task.id); })}/><div><p>{task.title}</p><small>{task.assigneeId ? memberName(state, task.assigneeId, task.groupId, task.activityId) : '공동 준비'}{task.dueDate ? ` · ${dateLabel(task.dueDate)}까지` : ''}</small></div></label>{task.sourceMessageIds?.[0] && <button className="tg-text-button" onClick={() => openTaskSource(task.sourceMessageIds![0])}>관련 대화 보기<ArrowRight size={14}/></button>}</div>)}{!state.tasks.some(item => item.groupId === group?.id && item.activityId === activity?.id) && <p className="tg-muted">{canWriteRoom ? '챙길 물건이나 확인할 일을 등록해요.' : '등록한 준비물·할 일이 없어요.'}</p>}<div className="tg-section"><h2>함께 고르기</h2><button disabled={!canWriteRoom} onClick={() => open('poll')}><Plus size={16}/>투표</button></div>{state.polls.filter(item => item.groupId === group?.id && item.activityId === activity?.id).map(poll => <PollView key={poll.id} state={state} userId={uid} poll={poll} places={places} onVote={optionId => mutate(draft => { checkRoomItem(draft.polls.find(item => item.id === poll.id)); voteRoomPoll(draft, uid, poll.id, optionId); })} onClosePoll={() => closePoll(poll.id)} onConfirm={optionId => confirmPoll(poll.id, optionId)} onEdit={() => editPoll(poll.id)} onApplyToActivity={openPollApplication}/>)}<div className="tg-participation-links"><button type="button" onClick={() => openParticipation('games')}><Dices size={16}/>{canWriteRoom ? '함께 놀기' : '놀이 기록'}</button><button type="button" onClick={() => openParticipation('challenges')}><Trophy size={16}/>{canWriteRoom ? '챌린지' : '챌린지 기록'}</button><button type="button" onClick={() => openParticipation('poll')}><BarChart3 size={16}/>{canWriteRoom ? '투표 모아보기' : '투표 기록'}</button></div></div>;
+  const prepScreen = () => <div className="tg-stack">{!canWriteRoom && <p className="tg-muted" role="note">지난·완료·취소·보관된 약속은 새 준비물이나 투표·놀이·챌린지를 만들 수 없어요. 기존 항목과 결과는 계속 볼 수 있어요.</p>}<div className="tg-section"><h2>준비물·담당 할 일</h2>{editor && <button disabled={!canWriteRoom} onClick={() => open('task')}><Plus size={16}/>추가</button>}</div>{state.tasks.filter(item => item.groupId === group?.id && item.activityId === activity?.id).slice().sort((a,b) => (a.completed ? 3 : a.assigneeId === uid ? 0 : !a.assigneeId ? 1 : 2) - (b.completed ? 3 : b.assigneeId === uid ? 0 : !b.assigneeId ? 1 : 2)).map(task => <div key={task.id}><label className={`tg-checkrow ${task.completed ? 'done' : ''}`}><input type="checkbox" checked={task.completed} disabled={!readRoomTask(state, uid, roomId, task.id)?.canInteract} onChange={() => void toggleTask(task.id)}/><div><p>{task.title}</p><small>{task.assigneeId ? memberName(state, task.assigneeId, task.groupId, task.activityId) : '공동 준비'}{task.dueDate ? ` · ${dateLabel(task.dueDate)}까지` : ''}</small></div></label>{task.sourceMessageIds?.[0] && <button className="tg-text-button" onClick={() => openTaskSource(task.sourceMessageIds![0])}>관련 대화 보기<ArrowRight size={14}/></button>}</div>)}{!state.tasks.some(item => item.groupId === group?.id && item.activityId === activity?.id) && <p className="tg-muted">{canWriteRoom ? '챙길 물건이나 확인할 일을 등록해요.' : '등록한 준비물·할 일이 없어요.'}</p>}<div className="tg-section"><h2>함께 고르기</h2><button disabled={!canWriteRoom} onClick={() => open('poll')}><Plus size={16}/>투표</button></div>{state.polls.filter(item => item.groupId === group?.id && item.activityId === activity?.id).map(poll => <PollView key={poll.id} state={state} userId={uid} poll={poll} places={places} onVote={optionId => votePoll(poll.id, optionId)} onClosePoll={() => closePoll(poll.id)} onConfirm={optionId => confirmPoll(poll.id, optionId)} onEdit={() => editPoll(poll.id)} onApplyToActivity={openPollApplication}/>)}<div className="tg-participation-links"><button type="button" onClick={() => openParticipation('games')}><Dices size={16}/>{canWriteRoom ? '함께 놀기' : '놀이 기록'}</button><button type="button" onClick={() => openParticipation('challenges')}><Trophy size={16}/>{canWriteRoom ? '챌린지' : '챌린지 기록'}</button><button type="button" onClick={() => openParticipation('poll')}><BarChart3 size={16}/>{canWriteRoom ? '투표 모아보기' : '투표 기록'}</button></div></div>;
 
   const activitySettlementScreen = () => {
     if (!activity || !group) return viewer ? missing() : loginWorkspace();
@@ -1108,8 +1239,9 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
     return <>{header('비용 정산', activity.title, `activity-${activity.id}`)}
       <div className="tg-pad tg-stack">
         <Suspense fallback={<p role="status">비용 정산을 불러오는 중…</p>}>
-          <CustomerSettlement key={`${uid}:${activity.id}`} scope={{ kind: 'ACTIVITY', accountId: uid, groupId: group.id, id: activity.id }}
-            title={activity.title} roster={roster} canEdit={editor} allowFamilyExample={allowFamilyExample}/>
+          {isLocalBackend() && onlineActivity ? <SharedSettlement key={`${uid}:${activity.id}`} actorId={uid} groupId={group.id} activityId={activity.id} title={activity.title}/>
+          : <CustomerSettlement key={`${uid}:${activity.id}`} scope={{ kind: 'ACTIVITY', accountId: uid, groupId: group.id, id: activity.id }}
+            title={activity.title} roster={roster} canEdit={editor} allowFamilyExample={allowFamilyExample}/>}
         </Suspense>
       </div>
     </>;
@@ -1144,28 +1276,43 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
     const arrival = () => onlineActivity
       ? !activity.arrivedIds.includes(uid) && void runWorkspace(group.id, 'arrival', { activityId: activity.id })
       : mutate(draft => { const target = draft.activities.find(item => item.id === activity.id)!; if (!isMember(draft, uid, group.id) || target.status !== 'PLANNED' || target.participants[uid] !== 'JOINED' || draft.groups.find(item => item.id === group.id)?.archived || selectActivityWorkspace(draft, uid, group.id, activity.id)?.phase !== 'TODAY') throw new Error('참가하기로 한 약속 당일에 도착을 표시할 수 있어요.'); target.arrivedIds = target.arrivedIds.includes(uid) ? target.arrivedIds.filter(id => id !== uid) : [...target.arrivedIds, uid]; });
+    const changeWaitlist = (join: boolean) => {
+      const status = join ? '참가 대기를 신청했어요.' : '참가 대기를 취소했어요.';
+      if (onlineActivity && isLocalBackend()) return runWorkspace(group.id, 'waitlist', { activityId: activity.id, join }, status);
+      return mutate(draft => { setActivityWaitlist(draft, uid, group.id, activity.id, join); }, status);
+    };
+    const confirmWaitlist = () => {
+      const status = '참가를 확인했어요.';
+      if (onlineActivity && isLocalBackend()) return runWorkspace(group.id, 'rsvp', { activityId: activity.id, status: 'JOINED', confirmWaitlist: true }, status);
+      return mutate(draft => {
+        if (!selectActivityParticipation(draft, uid, group.id, activity.id)?.seatOffered) throw new Error('지금 참가를 확인할 수 있는 자리인지 다시 확인해 주세요.');
+        setGroupParticipation(draft, activity.id, uid, 'JOINED');
+      }, status);
+    };
     const rsvp = <><section className="tg-rsvp"><div className="tg-between"><h2>함께할까요?</h2><small>참가 선택 {participants.length}{activity.capacity ? `/${activity.capacity}` : ''}명</small></div><div className="tg-segments">{([['JOINED','참가'],['MAYBE','미정'],['DECLINED','불참']] as const).map(([id,label]) => <button type="button" key={id} aria-pressed={activity.participants[uid] === id} disabled={!active || id === 'JOINED' && !joined && !participation?.canJoin} onClick={() => onlineActivity
       ? void runWorkspace(group.id, 'rsvp', { activityId: activity.id, status: id }, `참가 상태를 ‘${label}’으로 변경했어요.`)
-      : mutate(draft => { setGroupParticipation(draft,activity.id,uid,id); }, `참가 상태를 ‘${label}’으로 변경했어요.`)}>{activity.participants[uid] === id && <Check size={15}/>} {label}</button>)}</div><small>{!active ? '종료·취소·보관된 약속은 참가 상태를 바꿀 수 없어요.' : activity.capacity && participants.length >= activity.capacity && !joined ? '정원이 찼어요. 아래에서 참가 대기를 신청할 수 있어요.' : group.spaceType === 'ACTIVITY' ? '함께할지 직접 선택해 주세요. 실제 참석·예약 완료와는 달라요.' : '모임 가입과 별도로 이 약속의 참가를 선택해요.'}</small></section><ActivityWaitlistPanel state={state} userId={uid} groupId={group.id} activityId={activity.id} onWaitlist={join => mutate(draft => { setActivityWaitlist(draft, uid, group.id, activity.id, join); }, join ? '참가 대기를 신청했어요.' : '참가 대기를 취소했어요.')} onConfirm={() => mutate(draft => { if (!selectActivityParticipation(draft, uid, group.id, activity.id)?.seatOffered) throw new Error('지금 참가를 확인할 수 있는 자리인지 다시 확인해 주세요.'); setGroupParticipation(draft, activity.id, uid, 'JOINED'); }, '참가를 확인했어요.')}/>{publicActivities(state, group).some(item => item.id === activity.id) && <SavePublicActivityButton state={state} viewerId={uid} groupId={group.id} activityId={activity.id}/>}</>;
+      : mutate(draft => { setGroupParticipation(draft,activity.id,uid,id); }, `참가 상태를 ‘${label}’으로 변경했어요.`)}>{activity.participants[uid] === id && <Check size={15}/>} {label}</button>)}</div><small>{!active ? '종료·취소·보관된 약속은 참가 상태를 바꿀 수 없어요.' : activity.capacity && participants.length >= activity.capacity && !joined ? '정원이 찼어요. 아래에서 참가 대기를 신청할 수 있어요.' : group.spaceType === 'ACTIVITY' ? '함께할지 직접 선택해 주세요. 실제 참석·예약 완료와는 달라요.' : '모임 가입과 별도로 이 약속의 참가를 선택해요.'}</small></section><ActivityWaitlistPanel state={state} userId={uid} groupId={group.id} activityId={activity.id} onWaitlist={changeWaitlist} onConfirm={confirmWaitlist}/>{publicActivities(state, group).some(item => item.id === activity.id) && <SavePublicActivityButton state={state} viewerId={uid} groupId={group.id} activityId={activity.id}/>}</>;
     const memberRows = <><div className="tg-section"><h2>함께하는 멤버 {participants.length}명</h2></div>{participants.map(([id]) => <button type="button" className="tg-member tg-activity-member" key={id} aria-label={`${memberName(state, id, group.id, activity.id)}님 프로필 보기`} onClick={() => { if (selectMemberRecords(repository.getSnapshot(), uid, group.id, id, activity.id)) open('member-records', { memberId: id, recordActivityId: activity.id }); }}><MemberAvatar name={memberName(state, id, group.id, activity.id)} avatar={resolveRoomIdentity(state, id, group.id, activity.id).avatar}/><span><strong>{memberName(state, id, group.id, activity.id)}</strong><small>{activity.arrivedIds.includes(id) ? '도착했어요' : '참석 예정'}</small></span><ChevronRight size={16}/></button>)}{!participants.length && <p>첫 참석을 기다리고 있어요.</p>}</>;
     const personal = activity.journey && <PersonalRouteSummary state={state} userId={uid} groupId={group.id} activityId={activity.id} places={places} onOpen={() => open('personal-route')} onMembers={() => open('personal-route', { tab: 'MEMBERS' })} onChanges={() => open('personal-route', { tab: 'CHANGES' })} onGuide={() => open('visit-guide')}/>;
     const records = <ActivityRecordShelf value={workspace} onPhoto={openPhoto} onPosts={() => openRecords('posts')} onMedia={() => openRecords('media')}/>;
     const sharedJourney = activity.journey;
     const route = <div ref={sharedRouteSection} className="activity-route-focus">
-      <ActivityPlacesRoute state={state} userId={uid} groupId={group.id} activityId={activity.id} places={places} compactContext={workspace.phase === 'TODAY'} onSavePlace={onSavePlace} onCreatePlacePoll={canWriteRoom ? () => open('planning', { tool: 'places' }) : undefined} renderPlaceDetail={place => businessContent(place, true)} onAction={action => mutate(draft => { applyActivityPlaceAction(draft, uid, action, places); })}/>
+      <ActivityPlacesRoute state={state} userId={uid} groupId={group.id} activityId={activity.id} places={places} compactContext={workspace.phase === 'TODAY'} onSavePlace={onSavePlace} onCreatePlacePoll={canWriteRoom ? () => open('planning', { tool: 'places' }) : undefined} renderPlaceDetail={place => businessContent(place, true)} onAction={changeActivityPlace}/>
       {sharedJourney && <div className="tg-activity-route-tools">
         {onCopyJourney && <button type="button" onClick={() => onCopyJourney(sharedJourney)}><Copy size={17} aria-hidden="true"/>내 여행으로 가져오기</button>}
         {editor && workspace.writable && <button type="button" className="tg-activity-route-edit" onClick={() => open('itinerary')} aria-label="공동 동선 상세 편집" title="공동 동선 상세 편집"><Pencil size={18} aria-hidden="true"/></button>}
       </div>}
     </div>;
     const canShareActivity = onSharedSource && manager && active && activity.leadId === uid;
+    const canInviteToServerActivity = isLocalBackend() && onlineActivity && active && group.ownerId === uid;
     return <>{spaceChrome()}<div className="tg-pad tg-stack tg-activity-content" data-activity-phase={workspace.phase}>{joinWelcome()}{pinnedNotices()}
       {activityTab === 'schedule' && <>
         <ActivityPhaseHeading value={workspace} when={activityWhen(activity)} venue={activity.meetingPoint} photo={activityPhoto} onChat={openChat} onRoute={openRoute} onRecords={() => openRecords()} onChooseDate={canWriteRoom ? () => liveActivityRoom ? nav(openSharedRoomRoute(liveActivityRoom)) : editor ? openActivitySettings() : open('planning', { tool: 'dates' }) : undefined}/>
         {before && rsvp}
         {workspace.phase === 'TODAY' && <div className="activity-day-presence"><span>{joined ? '나는 함께하기로 했어요' : '내 참가 상태를 확인해 주세요'}</span><button type="button" disabled={!active || !joined} onClick={arrival} aria-disabled={onlineActivity && activity.arrivedIds.includes(uid) || undefined}>{onlineActivity && activity.arrivedIds.includes(uid) ? '도착 확인' : activity.arrivedIds.includes(uid) ? '도착 취소' : '도착했어요'}</button></div>}
         {route}
-        {canShareActivity && <button type="button" className="tg-inline-tool" onClick={() => liveActivityRoom ? nav(openSharedRoomRoute(liveActivityRoom)) : void onSharedSource(sharedSourceFromActivity(activity))}><Users size={17} aria-hidden="true"/><span>{liveActivityRoom ? '공유 일정·초대' : '초대'}</span><ChevronRight size={16} aria-hidden="true"/></button>}
+        {canInviteToServerActivity ? <button type="button" className="tg-inline-tool" onClick={() => open('invite', { name: activity.title })}><Users size={17} aria-hidden="true"/><span>약속에 초대</span><ChevronRight size={16} aria-hidden="true"/></button>
+          : canShareActivity && <button type="button" className="tg-inline-tool" onClick={() => liveActivityRoom ? nav(openSharedRoomRoute(liveActivityRoom)) : void onSharedSource(sharedSourceFromActivity(activity))}><Users size={17} aria-hidden="true"/><span>{liveActivityRoom ? '공유 일정·초대' : '초대'}</span><ChevronRight size={16} aria-hidden="true"/></button>}
         {summaryShortcut}
         <button type="button" className="tg-inline-tool" onClick={() => nav(activitySettlementPrefix + activity.id)}><ReceiptText size={17} aria-hidden="true"/><span>비용 정산</span><ChevronRight size={16} aria-hidden="true"/></button>
         {personal}
@@ -1175,7 +1322,7 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
         {workspace.writable && workspace.pendingCount > 0 && <button type="button" className="tg-inline-tool" onClick={() => changeActivityView('prep')}><ClipboardList size={17}/><span>내 준비 {workspace.ownPending.length} · 공동 준비 {workspace.sharedPending.length}개 남음</span><ChevronRight size={16}/></button>}
         <details className="shared-route-planning"><summary>장소·준비 도구<ChevronDown size={17}/></summary><div><button type="button" onClick={() => open('businesses')}><MapPin size={18}/><span>업체 찾기·추천</span><ChevronRight size={16}/></button><button type="button" onClick={() => open('taste-map')}><Heart size={18}/><span>우리 모임이 좋아했던 곳</span><ChevronRight size={16}/></button>{!before && <button type="button" onClick={() => open('decide')}><Users size={18}/>함께 정한 기록<ChevronRight size={16}/></button>}{assistantEntry()}</div></details>
         {(activity.description || activityPhoto.image) && <details className="tg-activity-description"><summary>약속 소개<ChevronDown size={17}/></summary><ActivityCoverImage {...activityPhoto} className="tg-appointment-cover"/>{activity.description && <p>{activity.description}</p>}</details>}
-        {group.temporaryRoom && <details className="activity-temporary-details"><summary>일회성 모임 · {temporaryRoomPurposeLabel(group.temporaryRoom.purpose)}<ChevronDown size={16}/></summary><div className="temporary-room-banner"><small>{group.archived ? '종료한 모임이에요. 보관한 기록과 업체 평가는 볼 수 있어요.' : group.temporaryRoom.expiresAt ? `자동 종료 ${new Date(group.temporaryRoom.expiresAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : '종료와 기록 보관 여부는 만든 사람이 선택해요.'}</small><div className="temporary-room-controls">{!group.archived && manager && <button type="button" onClick={() => open('invite')}>초대하기</button>}{manager && <button type="button" onClick={() => open('temporary-manage', { expectedRevision: String(activity.revision), disposition: 'ARCHIVE' })}>{group.archived ? '기록 관리' : '종료·기록'}</button>}<button type="button" aria-label="내 일회성 모임" onClick={() => nav('together-oneoff')}><ClipboardList size={18}/></button></div></div></details>}
+        {group.temporaryRoom && <details className="activity-temporary-details"><summary>일회성 모임 · {temporaryRoomPurposeLabel(group.temporaryRoom.purpose)}<ChevronDown size={16}/></summary><div className="temporary-room-banner"><small>{group.archived ? '종료한 모임이에요. 보관한 기록과 업체 평가는 볼 수 있어요.' : group.temporaryRoom.expiresAt ? `자동 종료 ${new Date(group.temporaryRoom.expiresAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : '종료와 기록 보관 여부는 만든 사람이 선택해요.'}</small><div className="temporary-room-controls">{!group.archived && manager && <button type="button" onClick={() => open('invite')}>초대하기</button>}{(manager || group.ownerId === uid) && <button type="button" onClick={() => open('temporary-manage', { expectedRevision: String(activity.revision), disposition: 'ARCHIVE' })}>{group.archived ? '기록 관리' : '종료·기록'}</button>}<button type="button" aria-label="내 일회성 모임" onClick={() => nav('together-oneoff')}><ClipboardList size={18}/></button></div></div></details>}
       </>}
       {activityTab === 'prep' && <>{summaryShortcut}<section className="activity-prep-priority"><h2>{canWriteRoom ? '내가 먼저 챙길 일' : '함께 준비했던 내용'}</h2><p>{!canWriteRoom ? `등록한 준비 ${workspace.tasks.length}개 중 미완료 ${workspace.pendingCount}개가 기록되어 있어요.` : workspace.ownPending.length ? `내 담당 ${workspace.ownPending.length}개가 남아 있어요.` : workspace.sharedPending.length ? `공동 준비 ${workspace.sharedPending.length}개를 확인해 주세요.` : workspace.pendingCount ? '내 준비는 끝났어요. 다른 멤버의 준비를 기다리고 있어요.' : workspace.tasks.length ? '등록한 준비를 모두 마쳤어요.' : '아직 등록한 준비물이 없어요.'}</p><small>{canWriteRoom ? '준비물과 담당 할 일을 확인하고, 아래에서 함께 정할 내용을 살펴보세요.' : '당시 준비 항목과 투표 결과를 확인할 수 있어요.'}</small></section>{prepScreen()}<details className="activity-prep-tools"><summary>대화에서 정하기·추가 도구<ChevronDown size={16}/></summary>{assistantEntry()}</details></>}
       {(activityTab === 'record' || activityTab === 'album') && <div className="activity-record-panel">{records}{!workspace.hasRecords && <p className="activity-record-intro">{workspace.phase === 'PAST' ? '함께한 사진과 짧은 후기로 이 약속의 기억을 모아요.' : '이 약속에 남긴 글·사진·여행기를 한곳에서 볼 수 있어요.'}</p>}<div className="tg-segments" role="group" aria-label="약속 기록 종류"><button type="button" aria-pressed={recordView === 'posts'} onClick={() => setRecordView('posts')}>글·후기</button><button type="button" aria-pressed={recordView === 'media'} onClick={() => setRecordView('media')}>사진·영상</button></div><ActivityRecordActions canWrite={!group.archived && activity.status !== 'CANCELLED'} canJournal={Boolean(activity.journey && onCreateJournal)} onPost={() => open('post', { category: 'REVIEW' })} onUpload={() => open('upload')} onJournal={startActivityJournal}/>{recordView === 'media' ? gallery(true, undefined, undefined, true) : postList(true, undefined, undefined, undefined, true)}</div>}
@@ -1207,9 +1354,9 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
         onPersonalRoute={activity ? () => open('personal-route') : undefined}
         onVisitGuide={activity ? () => open('visit-guide') : undefined}
         onTool={tool => tool === 'plan' ? beginCreation({ purpose: activity?.kind === 'TRIP' ? 'TRIP' : 'MEETUP' }, 'planning') : open('planning', { tool })}
-        onVotePoll={(pollId, optionId) => mutate(draft => { voteChatPoll(draft, uid, roomId, pollId, optionId); })}
+        onVotePoll={(pollId, optionId) => votePoll(pollId, optionId, true)}
         onClosePoll={closePoll} onConfirmPoll={confirmPoll} onEditPoll={editPoll} onApplyPollToActivity={openPollApplication} onParticipation={openParticipation}
-        onToggleTask={taskId => mutate(draft => { toggleChatTask(draft, uid, roomId, taskId); })}
+        onToggleTask={taskId => toggleTask(taskId, 'CHAT')}
         onToggleMute={() => mutate(draft => { draft.mutedRooms = draft.mutedRooms.includes(roomId) ? draft.mutedRooms.filter(id => id !== roomId) : [...draft.mutedRooms, roomId]; }, state.mutedRooms.includes(roomId) ? '이 기기에 채팅 알림 켜짐 설정을 저장했어요. 알림 발송은 아직 연결 전이에요.' : '이 기기에 채팅 알림 꺼짐 설정을 저장했어요.')}
         onSummary={unreadAfter => open('ai', summaryReturn && summaryReturn.userId === uid && summaryReturn.groupId === group.id && summaryReturn.roomId === roomId ? summaryReturn.form : { scope: 'unread', person: 'all', unreadCaptured: 'yes', ...(unreadAfter ? { unreadAfter } : {}) })}
         onSource={jumpToMessage} onClearHighlight={() => setHighlight('')} onNotice={body => open('notice', body ? { title: '고정 안내', body } : {})} onReport={id => report('MESSAGE', id)} onNavigate={nav}
@@ -1232,7 +1379,7 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
     const due = pending.filter(item => item.task.dueDate && item.task.dueDate <= today);
     const upcoming = pending.filter(item => !item.task.dueDate || item.task.dueDate > today);
     const records = assigned.filter(item => item.task.completed || !item.canInteract);
-    const renderTask = ({ task, canInteract, groupName, route: taskRoute }: typeof assigned[number]) => <article className="tg-assigned-task" key={task.id}><label className={`tg-checkrow ${task.completed ? 'done' : ''}`}><input type="checkbox" checked={task.completed} disabled={!canInteract} onChange={() => mutate(draft => { toggleAssignedTask(draft, uid, task.id); })}/><div><strong>{task.title}</strong><small>{groupName}{task.dueDate && ` · ${dateLabel(task.dueDate)}까지`}{!canInteract && ' · 기록만 볼 수 있어요'}</small></div></label><button type="button" className="tg-text-button" onClick={() => nav(taskRoute)}>원래 일정으로<ArrowRight size={15}/></button></article>;
+    const renderTask = ({ task, canInteract, groupName, route: taskRoute }: typeof assigned[number]) => <article className="tg-assigned-task" key={task.id}><label className={`tg-checkrow ${task.completed ? 'done' : ''}`}><input type="checkbox" checked={task.completed} disabled={!canInteract} onChange={() => void toggleTask(task.id, 'ASSIGNED')}/><div><strong>{task.title}</strong><small>{groupName}{task.dueDate && ` · ${dateLabel(task.dueDate)}까지`}{!canInteract && ' · 기록만 볼 수 있어요'}</small></div></label><button type="button" className="tg-text-button" onClick={() => nav(taskRoute)}>원래 일정으로<ArrowRight size={15}/></button></article>;
     return <>{header('내 할 일', '여러 모임의 준비를 한눈에', 'together')}<div className="tg-pad tg-stack"><div className="tg-task-inbox-summary"><strong>내가 챙길 일 {pending.length}개</strong><small>공동 준비가 아닌, 나에게 배정된 항목이에요.</small></div>{due.length > 0 && <section className="tg-task-inbox-section"><h2>오늘까지 확인할 일 <small>{due.length}</small></h2>{due.map(renderTask)}</section>}{upcoming.length > 0 && <section className="tg-task-inbox-section"><h2>다가오는 준비 <small>{upcoming.length}</small></h2>{upcoming.map(renderTask)}</section>}{records.length > 0 && <details className="tg-task-inbox-section"><summary>완료·지난 준비 기록 {records.length}개<ChevronDown size={16}/></summary>{records.map(renderTask)}</details>}{!assigned.length && <Empty title="맡은 할 일이 없어요">모임 일정의 준비 탭에서 담당 할 일을 확인할 수 있어요.</Empty>}</div></>;
   };
   const invitesScreen = () => <>{header('초대·가입 신청', '초대 링크와 가입 신청', 'together')}<div className="tg-pad tg-stack"><h2>확인할 초대</h2>{state.invites.filter(item => item.senderId !== uid && !item.revoked).map(item => <button className="tg-activity" key={item.id} onClick={() => nav(`group-invite-${item.id}`)}><Users size={24} /><div><h3>{item.name}</h3><small>{memberName(state, item.senderId, group?.id)}의 초대</small></div><ChevronRight size={18} /></button>)}<h2>보낸 초대</h2>{state.invites.filter(item => item.senderId === uid).map(item => <div className="tg-card tg-stack" key={item.id}><h3>{item.name}</h3><small>{item.revoked ? '취소됨' : item.groupId ? state.groups.find(group => group.id === item.groupId)?.spaceType === 'ACTIVITY' ? '약속 초대' : '모임 연결됨' : '첫 수락을 기다리는 중'} · 수락 {item.acceptedBy.length}명</small><div className="tg-row"><button onClick={() => nav(`group-invite-${item.id}`)}>초대 보기</button>{!item.revoked && <button onClick={() => mutate(draft => { draft.invites.find(value => value.id === item.id)!.revoked = true; }, '초대를 취소했어요.')}>초대 취소</button>}</div></div>)}<h2>내 가입 신청</h2>{state.applications.filter(item => item.userId === uid).map(item => <div className="tg-card" key={item.id}><h3>{state.groups.find(value => value.id === item.groupId && (isDiscoverableGroup(value) || isMember(state, uid, value.id) && !value.blockedMemberIds?.includes(uid)))?.name || '공개가 종료된 모임'}</h3><small>{item.status === 'PENDING' ? '승인 대기' : item.status === 'APPROVED' ? item.joinMode === 'DIRECT' ? '직접 가입 완료' : '가입 승인됨' : '신청 종료'}</small>{item.message && <p>{item.message}</p>}{item.publicActivityIntent && (() => { const selected = resolvePublicActivityIntent(state, item.publicActivityIntent, uid); return selected ? <div className="tg-stack"><span className="tg-tag coral">선택한 정모</span><strong>{selected.activity.title}</strong><small>{activityWhen(selected.activity)}</small>{item.status === 'APPROVED' && selected.canOpen ? <button className="tg-primary" onClick={() => goToSelectedActivity(item.publicActivityIntent!)}>선택한 정모로 가기<ArrowRight size={16} /></button> : item.status === 'PENDING' ? <small>가입 승인 후 이 정모로 돌아갈 수 있어요. 참석은 별도로 선택해요.</small> : null}</div> : <p>선택한 정모의 공개 안내가 바뀌었어요. 모임에서 다시 확인해 주세요.</p>; })()}<button className="tg-text-button" onClick={() => nav(`group-${item.groupId}`, { ...discoveryFilters, publicActivityIntent: item.publicActivityIntent })}>{item.status === 'APPROVED' ? '모임으로 가기' : '모임 소개 보기'}<ChevronRight size={16} /></button>{item.status === 'PENDING' && <button className="tg-text-button" onClick={() => void withdrawApplication(item.groupId)}>신청 취소</button>}</div>)}{!state.invites.length && !state.applications.length && <Empty title="아직 초대가 없어요">모임에서 함께할 친구를 초대하거나 공개 모임에 가입해 보세요.</Empty>}</div></>;
@@ -1241,6 +1388,11 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
     return <>{header('내 공유 관리', '내 여행기의 모임 공유', 'together')}<div className="tg-pad tg-stack"><div className="tg-summary"><h2>공유 중인 여행기 {ownShares.length}개</h2><p>모임에서 나온 뒤에도 내가 공유한 여행기를 관리할 수 있어요. 공유를 해제해도 개인 원본은 유지돼요.</p></div>{ownShares.map(item => { const targetGroup = state.groups.find(value => value.id === item.groupId); const sourceId = item.sourceJourneyId || item.journey.sourceJourneyId; return <article className="tg-card tg-stack" key={item.id}><label className="tg-checkrow"><input type="checkbox" checked={withdrawIds.includes(item.id)} onChange={() => setWithdrawIds(current => current.includes(item.id) ? current.filter(id => id !== item.id) : [...current, item.id])} /><div><small>{targetGroup?.name || '기존 모임'} · {targetGroup?.memberIds.includes(uid) ? '가입 중' : '나온 모임에 공유 중'}</small><h3>{item.journey.title}</h3></div></label><div className="tg-row">{onOpenJourney && sourceId && journeys.some(journey => journey.id === sourceId && !journey.trash) && <button onClick={() => onOpenJourney(sourceId)}>개인 원본 보기</button>}<button className="tg-danger" onClick={() => { setWithdrawIds([item.id]); open('withdraw-shares'); }}>이 공유 해제</button></div></article>; })}{ownShares.length > 0 ? <><button className="tg-primary tg-wide" disabled={!withdrawIds.some(id => ownShares.some(item => item.id === id))} onClick={() => open('withdraw-shares')}>선택한 공유 해제</button><button className="tg-danger tg-wide" onClick={() => open('withdraw-shares', { all: 'yes' })}>모든 모임의 내 여행기 공유 해제</button></> : <Empty title="모임에 공유 중인 여행기가 없어요" action={<button onClick={() => nav('trips')}>내 여행 열기</button>}>개인 여행기에서 함께하기를 눌러 모임에 공유할 수 있어요.</Empty>}</div></>;
   };
   const inviteScreen = () => {
+    const localInvite = isLocalBackend() ? readLocalGroupInviteRoute(route) : undefined;
+    if (localInvite && cloudGroups) return <>{header('함께해요', '모임 초대', 'together')}<div className="tg-pad">
+      {viewer ? <LocalGroupInvitePanel key={localInvite.token} {...localInvite} repository={cloudGroups} open={nav}/>
+        : <Empty title="로그인하고 초대를 확인해요" action={<button type="button" className="tg-primary" onClick={onLogin}>로그인</button>}>로그인한 뒤 같은 화면에서 초대를 수락할 수 있어요.</Empty>}
+    </div></>;
     const invite = state.invites.find(item => item.id === route.slice(13)); if (!invite) return missing();
     const invitedGroup = state.groups.find(item => item.id === invite.groupId);
     const standalone = invitedGroup?.spaceType === 'ACTIVITY';
@@ -1299,8 +1451,20 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
       shareChatEntity(draft, uid, { type: 'ACTIVITY', id });
     }, '번개·정모를 만들었어요.')) { setModal(null); nav(`activity-${id}`); }
   });
-  const createInvite = (event: React.FormEvent) => submit(event, () => {
-    if (!requireUser()) return; if (sourceJourney && !isShareableJourney(sourceJourney)) return setError('방문 장소와 후보를 확인하고 내 여행에서 먼저 완료해 주세요.'); let id = '';
+  const createInvite = (event: React.FormEvent) => submit(event, async () => {
+    if (!requireUser() || inviteCreating) return;
+    if (onlineGroup && group && isLocalBackend() && !sourceJourney) {
+      const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('');
+      setInviteCreating(true);
+      try {
+        if (await runCloud(group.id, 'create-invite', { token, ...(onlineActivity && activity ? { activityId: activity.id } : {}) })) {
+          setModal(null);
+          nav(localGroupInviteRoute(group.id, token));
+        }
+      } finally { setInviteCreating(false); }
+      return;
+    }
+    if (sourceJourney && !isShareableJourney(sourceJourney)) return setError('방문 장소와 후보를 확인하고 내 여행에서 먼저 완료해 주세요.'); let id = '';
     if (mutate(draft => { if (!sourceJourney) { const target = draft.groups.find(item => item.id === group?.id); if (!target || target.archived || !target.memberIds.includes(uid) || target.ownerId !== uid && !target.managerIds.includes(uid)) throw new Error('기존 모임의 직접 초대는 모임장과 운영진이 할 수 있어요.'); } id = togetherId('invite'); draft.invites.push({ id, intentId: togetherId('intent'), sourceTripId: sourceJourney?.id, sourceJourney: sourceJourney ? snapshotJourneyForGroup(sourceJourney, viewer!.name) : undefined, groupId: sourceJourney ? undefined : group?.id, senderId: uid, name: form.name || group?.name || '우리 모임', kind: (form.kind || group?.kind || 'FAMILY') as GroupKind, region: form.region || group?.region || '', acceptedBy: [], expiresAt: new Date(Date.now() + 7 * 86400000).toISOString(), revoked: false }); }, '초대를 만들었어요.')) { setModal(null); nav(`group-invite-${id}`); }
   });
   const jumpToMessage = (id: string) => {
@@ -1326,7 +1490,7 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
       : mutate(draft => { changeActivityLifecycle(draft, uid, group.id, activity.id, revision, status); }, label);
     if (ok) setModal(null);
   };
-  const modalTitle: Record<Modal, string> = { 'repeat-activity': '반복 약속 만들기', 'personal-route': '내 구간과 함께하는 일정', 'visit-guide': '방문 안내', decide: '함께 결정하기', 'taste-map': '우리 취향 지도', 'taste-place': '우리 평가', 'temporary-manage': '일회성 모임 종료·기록', businesses: '업체 찾기·추천', 'poll-apply': '일정 변경 확인', 'edit-group': '모임 정보 수정', managers: '운영진 관리', 'group-introduction': '모임 소개·안내', 'place-detail': '장소 상세', 'chat-place-proposal': '장소 상세', 'member-records': '멤버 프로필', 'member-profile-edit': '방 멀티프로필', 'share-record': '내 기록 공유하기', resources: '대화방 자료 모아보기', 'room-tasks': '이 방의 준비물·할 일', 'notice-view': '공지', 'recent-groups': '최근 본 모임', 'join-settings': '새 멤버 가입 안내', creation: '계획 초안 만들기', planning: planningPicker ? '장소 후보 담기' : form.tool === 'dates' ? '날짜 투표' : form.tool === 'places' ? '장소 제안·투표' : form.tool === 'departure' ? '준비물·할 일' : '약속 도우미', 'create-group': '새 모임 만들기', 'create-activity': '새 약속 만들기', members: '모임 멤버', applications: '가입 신청 관리', 'review-application': '가입 신청 확인', apply: form.joinMode === 'DIRECT' ? '모임 가입' : '모임 가입 신청', manage: '모임 메뉴', promotion: '모임 홍보', invite: group?.spaceType === 'ACTIVITY' ? '약속에 초대' : '모임으로 초대', post: form.category === 'REVIEW' ? (activity ? '약속 후기 쓰기' : '모임 후기 쓰기') : '이야기 남기기', task: '준비할 일 추가', poll: form.editId ? '투표 수정' : '투표', games: '함께 놀기', challenges: '챌린지', notice: activity ? '이 일정 공지' : '모임 전체 공지', ai: '대화 요약·정리', assistant: '약속 도우미', places: form.mode === 'append' ? activity && activityKind(activity) === 'MEETUP' ? '모임 장소 찾기' : '일정에 장소 추가' : '모임 관심 장소', 'remove-member': '모임원 내보내기', 'restore-member': '가입 제한 해제', 'withdraw-shares': '여행기 공유 해제', 'edit-activity': activity && activityKind(activity) === 'TRIP' ? '여행 일정 관리' : '번개·정모 관리', itinerary: '공동 동선 수정', upload: '사진·영상 올리기', 'album-media': '앨범 상세', report: '신고하기', share: '새 모임으로 초대' };
+  const modalTitle: Record<Modal, string> = { 'group-settlement': '모임 정산', 'repeat-activity': '반복 약속 만들기', 'personal-route': '내 구간과 함께하는 일정', 'visit-guide': '방문 안내', decide: '함께 결정하기', 'taste-map': '우리 취향 지도', 'taste-place': '우리 평가', 'temporary-manage': '일회성 모임 종료·기록', businesses: '업체 찾기·추천', 'poll-apply': '일정 변경 확인', 'edit-group': '모임 정보 수정', managers: '운영진 관리', 'group-introduction': '모임 소개·안내', 'place-detail': '장소 상세', 'chat-place-proposal': '장소 상세', 'member-records': '멤버 프로필', 'member-profile-edit': '방 멀티프로필', 'share-record': '내 기록 공유하기', resources: '대화방 자료 모아보기', 'room-tasks': '이 방의 준비물·할 일', 'notice-view': '공지', 'recent-groups': '최근 본 모임', 'join-settings': '새 멤버 가입 안내', creation: '계획 초안 만들기', planning: planningPicker ? '장소 후보 담기' : form.tool === 'dates' ? '날짜 투표' : form.tool === 'places' ? '장소 제안·투표' : form.tool === 'departure' ? '준비물·할 일' : '약속 도우미', 'create-group': '새 모임 만들기', 'create-activity': '새 약속 만들기', members: '모임 멤버', applications: '가입 신청 관리', 'review-application': '가입 신청 확인', apply: form.joinMode === 'DIRECT' ? '모임 가입' : '모임 가입 신청', manage: '모임 메뉴', promotion: '모임 홍보', invite: group?.spaceType === 'ACTIVITY' ? '약속에 초대' : '모임으로 초대', post: form.category === 'REVIEW' ? (activity ? '약속 후기 쓰기' : '모임 후기 쓰기') : '이야기 남기기', task: '준비할 일 추가', poll: form.editId ? '투표 수정' : '투표', games: '함께 놀기', challenges: '챌린지', notice: activity ? '이 일정 공지' : '모임 전체 공지', ai: '대화 요약·정리', assistant: '약속 도우미', places: form.mode === 'append' ? activity && activityKind(activity) === 'MEETUP' ? '모임 장소 찾기' : '일정에 장소 추가' : '모임 관심 장소', 'remove-member': '모임원 내보내기', 'restore-member': '가입 제한 해제', 'withdraw-shares': '여행기 공유 해제', 'edit-activity': activity && activityKind(activity) === 'TRIP' ? '여행 일정 관리' : '번개·정모 관리', itinerary: '공동 동선 수정', upload: '사진·영상 올리기', 'album-media': '앨범 상세', report: '신고하기', share: '새 모임으로 초대' };
 
   const moveVisit = (dayNumber: number, index: number, direction: number) => {
     if (!activity || !editor) return;
@@ -1353,15 +1517,26 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
       <dl><div><dt>현재 일정</dt><dd>{pollApplication.beforeLabel}</dd></div><div className="tg-poll-proposed"><dt>반영할 내용</dt><dd>{pollApplication.afterLabel}</dd></div></dl>
       {pollApplication.notes.map(note => <p className="tg-muted" key={note}>{note}</p>)}
       <p className="tg-muted">참석 선택과 예약은 그대로예요. 기존 공지 내용은 필요하면 직접 수정해 주세요.</p>
-      <button type="button" className="tg-primary" onClick={() => {
+      <button type="button" className="tg-primary" onClick={async () => {
         if (pollApplication.groupId !== group.id || pollApplication.activityId !== activity.id) return setError('이 투표가 속한 약속을 다시 확인해 주세요.');
-        if (mutate(draft => { applyPollActivityApplication(draft, uid, pollApplication, places); }, '확정안을 일정에 반영했어요. 참석 선택은 유지해요.')) {
+        const success = '확정안을 일정에 반영했어요. 참석 선택은 유지해요.';
+        const ok = serverRoomTools(group.id)
+          ? await runWorkspace(group.id, 'apply-poll', { id: pollApplication.pollId, activityId: activity.id,
+            optionId: pollApplication.optionId, activityRevision: pollApplication.activityRevision, pollRevision: pollApplication.pollRevision, after: pollApplication.after }, success)
+          : mutate(draft => { applyPollActivityApplication(draft, uid, pollApplication, places); }, success);
+        if (ok) {
           setModal(null); activityTabs.current[activity.id] = 'schedule'; setActivityTab('schedule'); nav(`activity-${activity.id}`);
         }
       }}>일정에 반영</button>
       <button type="button" onClick={() => open('poll', { mode: 'list', id: pollApplication.pollId })}>투표로 돌아가기</button>
     </div>;
     if (modal && ['personal-route','visit-guide','decide','taste-map','taste-place','members','managers','group-introduction','place-detail','member-records','member-profile-edit','share-record','manage','places','upload','post','task','notice','temporary-manage','businesses','poll','poll-apply','games','challenges','resources','room-tasks','notice-view','join-settings','edit-group','applications','review-application','itinerary','edit-activity','ai','assistant','planning','remove-member','restore-member'].includes(modal) && (!group || !member)) return denied();
+    if (modal === 'group-settlement') {
+      if (!group || !member || !isLocalBackend() || !onlineWorkspace || group.spaceType === 'ACTIVITY') return denied();
+      return <Suspense fallback={<p role="status">모임 정산을 불러오는 중…</p>}>
+        <SharedSettlement key={`${uid}:${group.id}`} actorId={uid} groupId={group.id} title={group.name}/>
+      </Suspense>;
+    }
     if (modal === 'temporary-manage') {
       if (!group?.temporaryRoom || !activity || group.ownerId !== uid && !group.managerIds.includes(uid)) return denied();
       const trash = form.disposition === 'TRASH' && group.ownerId === uid;
@@ -1372,9 +1547,14 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
         {group.ownerId === uid && <label><input type="radio" name="temporary-disposition" checked={trash} onChange={() => set('disposition', 'TRASH')}/><span><strong>휴지통으로 이동</strong><small>다른 멤버에게는 보이지 않아요. 만든 사람은 내 일회성 모임의 휴지통에서 보관함으로 복원할 수 있어요.</small></span></label>}
         {group.ownerId !== uid && <small>휴지통 이동은 모임을 만든 사람만 선택할 수 있어요.</small>}
         {activity.revision !== reviewedRevision && <div className="tg-error" role="alert">일정이 변경됐어요. 창을 닫고 최신 내용을 확인한 뒤 다시 선택해 주세요.</div>}
-        <button type="button" className="tg-primary" disabled={activity.revision !== reviewedRevision} onClick={() => {
+        <button type="button" className="tg-primary" disabled={activity.revision !== reviewedRevision} onClick={async () => {
           if (group.archived && !trash) { setModal(null); return; }
-          if (mutate(draft => { closeTemporaryRoom(draft, uid, group.id, activity.id, reviewedRevision, trash ? 'TRASH' : 'ARCHIVE'); }, trash ? '종료한 모임을 휴지통으로 이동했어요. 만든 사람이 복원할 수 있어요.' : '모임을 종료하고 기록을 보관했어요.')) {
+          const disposition = trash ? 'TRASH' : 'ARCHIVE';
+          const status = trash ? '종료한 모임을 휴지통으로 이동했어요. 만든 사람이 복원할 수 있어요.' : '모임을 종료하고 기록을 보관했어요.';
+          const result = isLocalBackend() && onlineActivity
+            ? await runWorkspace(group.id, 'close-temporary', {activityId: activity.id, revision: reviewedRevision, disposition}, status)
+            : mutate(draft => { closeTemporaryRoom(draft, uid, group.id, activity.id, reviewedRevision, disposition); }, status);
+          if (result) {
             setModal(null); if (trash) nav('together-oneoff');
           }
         }}>{group.archived ? trash ? '휴지통으로 이동' : '보관 유지' : trash ? '종료하고 휴지통으로' : '종료하고 보관'}</button>
@@ -1404,8 +1584,41 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
         }}/>;
     }
     if (modal === 'share-record' && group && member && !group.archived) return <MemberRecordSharePanel key={`${uid}:${group.id}:${memberRecordScopeId || ''}`} journeys={journeys} initialJourneyId={form.sourceJourneyId} sharedSourceIds={state.sharedJournals.filter(item => item.groupId === group.id && item.activityId === memberRecordScopeId && item.authorId === uid).map(item => item.sourceJourneyId || item.journey.sourceJourneyId || '')} scopeLabel={`${group.name}${memberRecordScopeId ? ` › ${memberRecordActivity?.title || '약속을 다시 확인해 주세요'}` : ' · 모임 전체'}`} onShare={source => { const ok = mutate(draft => { shareMemberJournal(draft, uid, group.id, source, memberRecordScopeId); }, '선택한 여행기를 이 공간에 공유했어요. 원본은 유지돼요.'); if (ok) open('member-records', { memberId: uid, recordActivityId: memberRecordScopeId || '' }); return ok; }} onPost={() => open('post', { category: memberRecordScopeId ? 'REVIEW' : 'FREE', recordReturn: 'yes', recordActivityId: memberRecordScopeId || '' })} onUpload={() => open('upload', { recordReturn: 'yes', recordActivityId: memberRecordScopeId || '' })} onBack={() => open('member-records', { memberId: uid, recordActivityId: memberRecordScopeId || '' })}/>;
-    if (modal === 'edit-group' && group && manager) return <GroupCreationForm mode="EDIT" initial={{ name: group.name, kind: group.kind, region: group.region, district: discoveryProfile(group).district, neighborhood: discoveryProfile(group).neighborhood, topics: discoveryProfile(group).topics, subcategoryIds: discoveryProfile(group).subtopics, introduction: group.introduction, joinMode: discoveryProfile(group).joinMode, joinFields: group.joinFields }} onSubmit={input => { const ok = mutate(draft => { const target = draft.groups.find(item => item.id === group.id); if (!target || target.archived || !target.memberIds.includes(uid) || target.ownerId !== uid && !target.managerIds.includes(uid)) throw new Error('모임 정보를 수정할 수 없어요.'); Object.assign(target, { name: input.name, kind: input.kind, region: input.region, introduction: input.introduction, joinFields: input.joinFields, discovery: { ...discoveryProfile(target), topics: input.topics, subtopics: input.subcategoryIds, district: input.district, neighborhood: input.neighborhood || undefined, joinMode: input.joinMode, welcome: input.joinFields.welcome } }); }, '모임 정보를 저장했어요.'); if (ok) setModal(null); return ok; }}/>;
-    if (modal === 'join-settings' && group && manager) return <GroupJoinSettingsForm initial={group.joinFields} onSave={fields => { const ok = mutate(draft => { const target = draft.groups.find(item => item.id === group.id); if (!target || target.archived || !target.memberIds.includes(uid) || target.ownerId !== uid && !target.managerIds.includes(uid)) throw new Error('모임 운영진만 가입 안내를 수정할 수 있어요.'); target.joinFields = fields; target.discovery = { ...discoveryProfile(target), welcome: fields.welcome }; }, '가입 안내를 저장했어요.'); if (ok) setModal(null); return ok; }}/>;
+    if (modal === 'edit-group' && group && manager) return <GroupCreationForm mode="EDIT" initial={{ name: group.name, kind: group.kind, region: group.region, district: discoveryProfile(group).district, neighborhood: discoveryProfile(group).neighborhood, topics: discoveryProfile(group).topics, subcategoryIds: discoveryProfile(group).subtopics, introduction: group.introduction, joinMode: discoveryProfile(group).joinMode, joinFields: group.joinFields }} onSubmit={async input => {
+      const edit = (target: TogetherGroup) => {
+        Object.assign(target, { name: input.name, kind: input.kind, region: input.region, introduction: input.introduction, joinFields: input.joinFields,
+          discovery: { ...discoveryProfile(target), topics: input.topics, subtopics: input.subcategoryIds, district: input.district,
+            neighborhood: input.neighborhood || undefined, joinMode: input.joinMode, welcome: input.joinFields.welcome } });
+      };
+      let ok: boolean;
+      if (onlineGroup && isLocalBackend()) {
+        const target = structuredClone(group);
+        edit(target);
+        ok = await runCloud(group.id, 'edit-group', { ...sharedGroupFields(target), revision: Number(form.expectedRevision) });
+        if (ok) setToast('모임 정보를 저장했어요.');
+      } else ok = mutate(draft => {
+        const target = draft.groups.find(item => item.id === group.id);
+        if (!target || target.archived || !target.memberIds.includes(uid) || target.ownerId !== uid && !target.managerIds.includes(uid)) throw new Error('모임 정보를 수정할 수 없어요.');
+        edit(target);
+      }, '모임 정보를 저장했어요.');
+      if (ok) setModal(null);
+      return ok;
+    }}/>;
+    if (modal === 'join-settings' && group && manager) return <GroupJoinSettingsForm initial={group.joinFields} onSave={async fields => {
+      let ok: boolean;
+      if (onlineGroup && isLocalBackend()) {
+        ok = await runCloud(group.id, 'edit-group', { ...sharedGroupFields(group), joinFields: fields,
+          discovery: { ...discoveryProfile(group), welcome: fields.welcome }, revision: Number(form.expectedRevision) });
+        if (ok) setToast('가입 안내를 저장했어요.');
+      } else ok = mutate(draft => {
+        const target = draft.groups.find(item => item.id === group.id);
+        if (!target || target.archived || !target.memberIds.includes(uid) || target.ownerId !== uid && !target.managerIds.includes(uid)) throw new Error('모임 운영진만 가입 안내를 수정할 수 있어요.');
+        target.joinFields = fields;
+        target.discovery = { ...discoveryProfile(target), welcome: fields.welcome };
+      }, '가입 안내를 저장했어요.');
+      if (ok) setModal(null);
+      return ok;
+    }}/>;
     if (modal === 'resources' && group && member) return <RoomResourcesPanel state={state} userId={uid} groupId={group.id} activityId={activity?.id} canCreate={canWriteRoom}
       onActivity={id => { if (!selectMemberRecords(repository.getSnapshot(), uid, group.id, uid, id)) return setToast('현재 모임의 약속을 다시 확인해 주세요.'); setModal(null); activityTabs.current[id] = 'schedule'; setActivityTab('schedule'); nav(`activity-${id}`); }} onParticipation={openParticipation} onNotice={id => open('notice-view', { id })} onTasks={() => open('room-tasks')} onMembers={() => open('members')}
       onRecord={(type, id) => { setModal(null); openDashboardRecord(type, id); }}
@@ -1413,7 +1626,7 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
       onBoard={() => { if (!selectMemberRecords(repository.getSnapshot(), uid, group.id, uid, activity?.id)) return setToast('현재 모임의 기록을 다시 확인해 주세요.'); setModal(null); setBoardCategory('ALL'); setRecordView('posts'); if (activity) changeActivityView('record'); else changeGroupView('board'); }}
       onCreateActivity={() => { if (canWriteRoom) beginCreation({ purpose: 'MEETUP' }); }} onCreatePoll={() => { if (canWriteRoom) open('poll'); }}/>;
     if (modal === 'notice-view' && group && member) { const notice = selectRoomResources(state, uid, group.id, activity?.id)?.notices.find(item => item.id === form.id); return notice ? <div className="tg-stack"><h3>{notice.title}</h3><p className="tg-preserve-lines">{notice.body}</p><button type="button" onClick={() => open('resources')}>자료 모아보기</button></div> : <p>이 방의 공지를 다시 확인해 주세요.</p>; }
-    if (modal === 'room-tasks' && group && member) { const tasks = selectRoomResources(state, uid, group.id, activity?.id)?.tasks || []; return <div className="tg-stack"><p className="tg-muted">{activity?.title || group.name} · 이 방에 등록한 항목</p>{tasks.length ? tasks.map(task => <label key={task.id} className="tg-checkrow"><input type="checkbox" checked={task.completed} disabled={!readRoomTask(state, uid, roomId, task.id)?.canInteract} onChange={() => mutate(draft => { toggleRoomTask(draft, uid, roomId, task.id); })}/><span><strong>{task.title}</strong><small>{task.assigneeId ? memberName(state, task.assigneeId, task.groupId, task.activityId) : '공동 준비'}{task.dueDate ? ` · ${task.dueDate}까지` : ''}</small></span></label>) : <p>아직 준비할 일이 없어요.</p>}<button type="button" onClick={() => open('resources')}>자료 모아보기</button></div>; }
+    if (modal === 'room-tasks' && group && member) { const tasks = selectRoomResources(state, uid, group.id, activity?.id)?.tasks || []; return <div className="tg-stack"><p className="tg-muted">{activity?.title || group.name} · 이 방에 등록한 항목</p>{canWriteRoom && (activity ? editor : group.ownerId === uid || group.managerIds.includes(uid)) && <button type="button" onClick={() => open('task')}><Plus size={16}/>준비할 일 추가</button>}{tasks.length ? tasks.map(task => <label key={task.id} className="tg-checkrow"><input type="checkbox" checked={task.completed} disabled={!readRoomTask(state, uid, roomId, task.id)?.canInteract} onChange={() => void toggleTask(task.id)}/><span><strong>{task.title}</strong><small>{task.assigneeId ? memberName(state, task.assigneeId, task.groupId, task.activityId) : '공동 준비'}{task.dueDate ? ` · ${task.dueDate}까지` : ''}</small></span></label>) : <p>아직 준비할 일이 없어요.</p>}<button type="button" onClick={() => open('resources')}>자료 모아보기</button></div>; }
     if (modal === 'recent-groups') { const entries = selectRecentGroups(state, uid, recentStorage ? readRecentGroups(recentStorage, uid) : []); return <div className="tg-stack"><div className="tg-between"><small>최근에 열어본 모임 {entries.length}개</small><button type="button" className="tg-text-button" disabled={!entries.length} onClick={() => { if (recentStorage && clearRecentGroups(recentStorage, uid)) refreshRecentGroups(value => value + 1); else setError('최근 본 기록을 지우지 못했어요.'); }}>전체 지우기</button></div>{entries.length ? entries.map(({ group: item }) => <div className="tg-recent-group-row" key={item.id}><button type="button" onClick={() => { setModal(null); nav(`group-${item.id}`); }}><span>{item.cover ? <img src={item.cover} alt=""/> : <Users size={24}/>}</span><span><strong>{item.name}</strong><small>{[item.region, discoveryProfile(item).district, discoveryProfile(item).neighborhood].filter(Boolean).join(' · ')} · {item.memberIds.length}명</small></span><ChevronRight size={16}/></button><button type="button" className="tg-icon" aria-label={`${item.name} 최근 본 기록 삭제`} onClick={() => { if (recentStorage && clearRecentGroups(recentStorage, uid, item.id)) refreshRecentGroups(value => value + 1); else setError('최근 본 기록을 지우지 못했어요.'); }}><X size={16}/></button></div>) : <Empty title="최근 본 모임이 없어요">관심 있는 모임을 열어보면 여기서 다시 찾을 수 있어요.</Empty>}</div>; }
     if (modal === 'visit-guide' && group && activity && member) return <VisitGuidePanel key={`${uid}:${group.id}:${activity.id}`} state={state} userId={uid} groupId={group.id} activityId={activity.id} places={places}
       onSave={input => { const ok = mutate(draft => { saveVisitGuide(draft, uid, { groupId: group.id, activityId: activity.id }, input, places); }, '방문 안내를 이 약속에 저장했어요. 외부 링크는 발급하지 않았어요.'); if (ok && guidePublicStore) try { reconcileVisitGuidePublicStore(repository.getSnapshot(), places, guidePublicStore); } catch { setError('안내는 저장했지만 이전 링크 중단을 확인하지 못했어요. 다시 확인해 주세요.'); return false; } return ok; }}
@@ -1449,6 +1662,9 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
       onApply={publishAssistantAction}
       onPlan={initial => beginCreation({ purpose: activity && activityKind(activity) === 'TRIP' ? 'TRIP' : 'OUTING', ...initial }, 'planning')}
       onPoll={(question, options, expectedRevision, dates) => {
+        if (serverRoomTools(group.id)) return createSharedPoll(group.id, activity?.id, {
+          question, kind: dates ? 'DATE' : 'TEXT', options: dates || options.map(label => ({ label })), multiple: Boolean(dates),
+        }, expectedRevision);
         let messageId: string | undefined;
         const ok = mutate(draft => {
           const id = createPlanningPoll(draft, uid, { id: togetherId('planning-poll'), groupId: group.id, activityId: activity?.id, expectedRevision, question, options, dates });
@@ -1458,7 +1674,7 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
         return ok;
       }}
       onFeedback={body => mutate(draft => { savePlanningFeedback(draft, uid, { id: togetherId('planning-review'), groupId: group.id, activityId: activity?.id, expectedRevision: activity?.revision, body }); }, '이 모임의 후기로 남겼어요.')}/><details className="tg-assistant-extra"><summary>시간 변경·관련 대화 등 추가 도구<ChevronDown size={16}/></summary><ActivityAssistant state={state} userId={uid} groupId={group.id} activityId={activity?.id} places={places} lockScope features={activity ? ['changes', 'conditions', 'first', 'plan-b', 'language'] : ['conditions', 'first', 'plan-b', 'language']} onApply={publishAssistantAction} onSource={(_roomId, messageId) => openTaskSource(messageId)}/></details></div>{planningPicker && planningPicker.actorId === uid && planningPicker.groupId === group.id && planningPicker.activityId === activity?.id && <PlanningPlacePicker state={state} userId={uid} groupId={planningPicker.groupId} activityId={planningPicker.activityId} places={places}
-      onAdd={(placeId, expectedRevision) => mutate(draft => { addPlanningPlaceCandidate(draft, uid, planningPicker, placeId, expectedRevision, places); })}
+      onAdd={(placeId, expectedRevision) => addScopedPlace(planningPicker, placeId, expectedRevision)}
       onDone={() => {
         try { if (!getPlanningSupportContext(repository.getSnapshot(), uid, planningPicker).canWrite) setError('현재 공간의 장소 제안 권한을 다시 확인해 주세요.'); }
         catch (reason) { setError(reason instanceof Error ? reason.message : '현재 공간의 장소 제안 권한을 다시 확인해 주세요.'); }
@@ -1471,7 +1687,7 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
         if (onlineGroup) {
           const ok = await runCloud(group.id, 'join', {
             revision: onlineGroup.revision(group.id), joinMode: direct ? 'DIRECT' : 'APPROVAL',
-            nickname: input.nickname.trim(), message: input.introduction.trim(),
+            nickname: input.nickname.trim(), message: input.introduction.trim(), ...(isLocalBackend() ? { joinProfile: input } : {}),
           });
           if (ok) {
             setModal(null);
@@ -1522,11 +1738,23 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
       return <GroupCreationForm resumePhase={manual ? saved?.phase : undefined} onDraftChange={(draft, phase) => { if (creationAccount.current === uid) groupCreationManualDraft.current = { viewerId: uid, route, draft, phase }; }} initial={manual ?? { name: form.name, kind: directoryKinds.includes(form.kind as GroupKind) ? form.kind as GroupKind : 'HOBBY', region: form.region, district: discoveryFilters?.district, neighborhood: discoveryFilters?.neighborhood, categoryId: discoveryFilters?.topic, subcategoryIds: discoveryFilters?.subtopic && discoveryFilters.subtopic !== 'ALL' ? [discoveryFilters.subtopic] : undefined, introduction: form.introduction }} onAssist={draft => {
         groupCreationManualDraft.current = { viewerId: uid, route, draft, phase: 'DRAFT' };
         beginCreation({ purpose: 'GROUP', region: draft.region ? [draft.region, draft.district, draft.neighborhood].filter(Boolean).join(' ') : discoveryFilters?.region || '' }, 'create-group');
-      }} onSubmit={input => {
+      }} onSubmit={async input => {
         if (!requireUser()) return false;
         let id = '';
-        const ok = mutate(draft => { id = createConfiguredGroup(draft, uid, input); }, '모임을 만들었어요.');
-        if (ok) { groupCreationManualDraft.current = null; setModal(null); nav(`group-${id}`); }
+        let ok: boolean;
+        if (cloudGroups && isLocalBackend()) {
+          try {
+            const draft = structuredClone(repository.getSnapshot());
+            const proposed = createConfiguredGroup(draft, uid, input);
+            const fields = sharedGroupFields(draft.groups.find(item => item.id === proposed)!);
+            const fingerprint = JSON.stringify([uid, fields]);
+            if (manualGroupRequest.current?.fingerprint !== fingerprint) manualGroupRequest.current = { id: proposed, fingerprint };
+            id = manualGroupRequest.current.id;
+            ok = await runCloud(id, 'create-group', { ...fields, revision: 0 });
+            if (ok) setToast('비공개 모임을 만들었어요.');
+          } catch (reason) { setError(reason instanceof Error ? reason.message : '모임을 만들지 못했어요.'); return false; }
+        } else ok = mutate(draft => { id = createConfiguredGroup(draft, uid, input); }, '모임을 만들었어요.');
+        if (ok) { manualGroupRequest.current = null; groupCreationManualDraft.current = null; setModal(null); nav(`group-${id}`); }
         return ok;
       }}/>;
     }
@@ -1551,6 +1779,12 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
         {form.activityKind === 'TRIP' && <div className="tg-form">{field('endDate', '마지막 날짜 · 선택', 'date')}<label>내 여행 동선 가져오기<select value={form.journeyId || ''} onChange={event => { const item = journeys.find(value => value.id === event.target.value); set('journeyId', event.target.value); if (item) { set('title', item.title); set('date', item.startDate || (/^\d{4}-\d{2}-\d{2}$/.test(item.days[0]?.date || '') ? item.days[0].date : '')); set('endDate', /^\d{4}-\d{2}-\d{2}$/.test(item.days.at(-1)?.date || '') ? item.days.at(-1)!.date : ''); } }}><option value="">동선 없이 직접 만들기</option>{journeys.filter(item => item.purpose === 'PLAN' && isShareableJourney(item)).map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label><small>개인 원본은 유지하고 이 모임에서 사용할 사본을 만들어요.</small></div>}
       </div></details>
       <button className="tg-primary" type="submit">약속 만들기</button>
+    </form>;
+    if (modal === 'invite' && group && onlineGroup && isLocalBackend() && !sourceJourney) return <form className="tg-form" onSubmit={createInvite}>
+      <section className="tg-publish-context"><small>{onlineActivity ? '약속에 초대' : '모임에 초대'}</small><strong>{onlineActivity ? activity?.title : group.name}</strong>
+        <p>한 사람이 수락할 수 있는 링크를 만듭니다. 유효기간은 7일이에요. 새 링크를 만들면 이 공간의 이전 링크는 취소돼요.</p>
+      </section>
+      <button className="tg-primary" type="submit" disabled={inviteCreating}>{inviteCreating ? '만드는 중…' : '초대 링크 만들기'}</button>
     </form>;
     if ((modal === 'invite' || modal === 'share')) return <form className="tg-form" onSubmit={createInvite}><section className="tg-publish-context"><small>{sourceJourney ? '여행기에서 새 모임 초대' : activity ? '이 약속에 초대' : '이 모임에 초대'}</small><strong>{sourceJourney?.title || activity?.title || group?.name || form.name || '새 모임'}</strong><p>{sourceJourney ? '첫 수락 때 초대자가 모임장이 돼요. 개인 원본은 그대로 남아요.' : activity ? '초대를 수락해도 참가 상태는 따로 선택해요.' : '초대할 공간을 확인하고 초대장을 만들어요.'}</p></section>{activity && member && <button type="button" className="tg-inline-tool" onClick={() => open('visit-guide')}><MapPin size={17}/><span>가입 없이 보는 입구·주차 안내 만들기</span><ChevronRight size={16}/></button>}{field('name', group?.spaceType === 'ACTIVITY' ? '초대할 약속' : '모임 이름', 'text', true)}{sourceJourney && <><label>모임 종류<select value={form.kind || 'HOBBY'} onChange={event => set('kind', event.target.value)}>{Object.entries(kindNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label><p>첫 수락 시 모임을 만들고 초대자가 모임장이 돼요. 내 여행 원본은 그대로 유지해요.</p></>}<small>초대 유효기간 7일. 현재는 이 기기에서 초대와 수락 흐름을 확인할 수 있어요. 카카오톡 전송·다른 기기 수락은 서버 연결 후 이용 가능해요.</small><button className="tg-primary" type="submit">초대 만들기</button></form>;
     if (modal === 'manage' && group && group.spaceType !== 'ACTIVITY') {
@@ -1590,6 +1824,7 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
           {canSharePublicGroup(group) && <button type="button" onClick={() => sharePublicGroup(group)}><Share2 size={18}/><span>친구에게 모임 보내기</span><ChevronRight size={16}/></button>}
           <button type="button" onClick={() => open('members')}><Users size={18}/><span>멤버 보기</span><ChevronRight size={16}/></button>
           <button type="button" onClick={() => open('places')}><MapPin size={18}/><span>모임 관심 장소</span><ChevronRight size={16}/></button>
+          {isLocalBackend() && onlineWorkspace && <button type="button" onClick={() => open('group-settlement')}><Wallet size={18}/><span>모임 정산</span><ChevronRight size={16}/></button>}
         </div></section>
         {manager && <><section><h3>모임 운영</h3><div className="tg-manage-nav">
           <button type="button" onClick={() => open('applications')}><Users size={18}/><span>가입 신청 관리</span>{pendingApplications.length > 0 && <b aria-label={`승인 대기 ${pendingApplications.length}건`}>{pendingApplications.length}</b>}<ChevronRight size={16}/></button>
@@ -1735,8 +1970,24 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
         return ok;
       }}/>;
     }
-    if (modal === 'task' && activity && !canWriteRoom) return <div className="tg-stack"><p>이 약속은 준비 목록을 읽기만 할 수 있어요. 지난·완료·취소·보관된 약속에는 새 항목을 만들 수 없어요.</p><button type="button" onClick={() => open('room-tasks')}>기존 준비 목록 보기</button></div>;
-    if (modal === 'task' && activity && editor) return <form className="tg-form" onSubmit={event => submit(event, () => { if (mutate(draft => { if (!getPlanningSupportContext(draft, uid, { groupId: activity.groupId, activityId: activity.id }).canWrite || !canEditActivity(draft, uid, draft.activities.find(item => item.id === activity.id)!)) throw new Error('현재 편집 가능한 약속에서만 준비할 일을 추가할 수 있어요.'); const id = togetherId('task'); draft.tasks.push({ id, groupId: activity.groupId, activityId: activity.id, title: form.title.trim(), assigneeId: form.assigneeId || undefined, dueDate: form.dueDate || undefined, completed: false }); shareChatEntity(draft, uid, { type: 'TASK', id }); }, '준비할 일을 추가했어요.')) setModal(null); })}>{field('title', '준비물·할 일', 'text', true)}<label>담당자<select value={form.assigneeId || ''} onChange={event => set('assigneeId', event.target.value)}><option value="">공동 준비</option>{group?.memberIds.map(id => <option key={id} value={id}>{memberName(state, id, group?.id)}</option>)}</select></label>{field('dueDate', '기한 · 선택', 'date')}<button className="tg-primary" type="submit">준비 목록에 추가</button></form>;
+    if (modal === 'task' && !canWriteRoom) return <div className="tg-stack"><p>이 약속은 준비 목록을 읽기만 할 수 있어요. 지난·완료·취소·보관된 약속에는 새 항목을 만들 수 없어요.</p><button type="button" onClick={() => open('room-tasks')}>기존 준비 목록 보기</button></div>;
+    if (modal === 'task' && group && (activity ? editor : group.ownerId === uid || group.managerIds.includes(uid))) {
+      const scope = { groupId: group.id, activityId: activity?.id };
+      return <form className="tg-form" onSubmit={event => submit(event, async () => {
+        const title = (form.title || '').trim(), id = form.requestId;
+        if (!title || title.length > 200 || !id) return setError('준비할 일을 200자 이내로 적어 주세요.');
+        const task = { id, ...scope, title, assigneeId: form.assigneeId || undefined, dueDate: form.dueDate || undefined, completed: false };
+        const success = '준비할 일을 추가했어요.';
+        const ok = serverRoomTools(group.id) ? await runWorkspace(group.id, 'create-task', { ...task, messageId: id }, success)
+          : mutate(draft => {
+            const current = getPlanningSupportContext(draft, uid, scope);
+            if (!current.canWrite || (current.activity ? !canEditActivity(draft, uid, current.activity) : current.group.ownerId !== uid && !current.group.managerIds.includes(uid))) throw new Error('현재 관리할 수 있는 공간에서만 준비할 일을 추가할 수 있어요.');
+            draft.tasks.push(task);
+            shareChatEntity(draft, uid, { type: 'TASK', id });
+          }, success);
+        if (ok) setModal(null);
+      })}>{field('title', '준비물·할 일', 'text', true)}<label>담당자<select value={form.assigneeId || ''} onChange={event => set('assigneeId', event.target.value)}><option value="">공동 준비</option>{group.memberIds.map(id => <option key={id} value={id}>{memberName(state, id, group.id)}</option>)}</select></label>{field('dueDate', '기한 · 선택', 'date')}<button className="tg-primary" type="submit">준비 목록에 추가</button></form>;
+    }
     if (modal === 'poll' && group && member) {
       if (!canWriteRoom && form.mode !== 'list') return <div className="tg-stack"><p>이 약속은 기존 투표와 결과만 볼 수 있어요. 새 투표를 만들거나 수정할 수 없어요.</p><button type="button" onClick={() => open('poll', { mode: 'list' })}>기존 투표 보기</button></div>;
       const roomPolls = state.polls.filter(item => item.groupId === group.id && item.activityId === activity?.id).slice().reverse();
@@ -1744,7 +1995,13 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
       const shownPolls = form.id ? roomPolls.filter(item => item.id === form.id) : roomPolls;
       if (form.editId && !editing) return <p role="alert">수정할 투표를 다시 확인해 주세요.</p>;
       if (!canWriteRoom && form.mode !== 'list' && !editing) return <div className="tg-stack"><p>종료·취소·보관된 공간에서는 기존 투표를 확인할 수 있어요.</p><button type="button" onClick={() => open('poll', { mode: 'list' })}>이 방의 투표 보기</button></div>;
-      return <div className="tg-stack"><p className="tg-room-scope">{activity?.title || group.name} · {activity ? '약속 대화' : '모임 전체 대화'}</p>{form.mode === 'list' && !editing ? <><button type="button" className="tg-primary" disabled={!canWriteRoom} onClick={() => open('poll')}><Plus size={16}/>새 투표 만들기</button><div className="tg-participation-list">{form.id && <button type="button" onClick={() => open('poll', { mode: 'list' })}>이 방의 투표 전체 보기</button>}{shownPolls.length ? shownPolls.map(poll => <PollView key={poll.id} state={state} userId={uid} poll={poll} places={places} onVote={optionId => mutate(draft => { checkRoomItem(draft.polls.find(item => item.id === poll.id)); voteRoomPoll(draft, uid, poll.id, optionId); })} onClosePoll={() => closePoll(poll.id)} onConfirm={optionId => confirmPoll(poll.id, optionId)} onEdit={() => editPoll(poll.id)} onApplyToActivity={openPollApplication}/>) : <p>이 대화방의 투표가 없어요. 날짜나 장소, 함께 정할 주제를 올려보세요.</p>}</div></> : <PollComposer key={editing?.id || 'new'} initial={editing ? pollInputFrom(editing) : undefined} submitLabel={editing ? '변경 저장' : undefined} onCancel={() => open('poll', { mode: 'list' })} onCreate={input => {
+      return <div className="tg-stack"><p className="tg-room-scope">{activity?.title || group.name} · {activity ? '약속 대화' : '모임 전체 대화'}</p>{form.mode === 'list' && !editing ? <><button type="button" className="tg-primary" disabled={!canWriteRoom} onClick={() => open('poll')}><Plus size={16}/>새 투표 만들기</button><div className="tg-participation-list">{form.id && <button type="button" onClick={() => open('poll', { mode: 'list' })}>이 방의 투표 전체 보기</button>}{shownPolls.length ? shownPolls.map(poll => <PollView key={poll.id} state={state} userId={uid} poll={poll} places={places} onVote={optionId => votePoll(poll.id, optionId)} onClosePoll={() => closePoll(poll.id)} onConfirm={optionId => confirmPoll(poll.id, optionId)} onEdit={() => editPoll(poll.id)} onApplyToActivity={openPollApplication}/>) : <p>이 대화방의 투표가 없어요. 날짜나 장소, 함께 정할 주제를 올려보세요.</p>}</div></> : <PollComposer key={editing?.id || 'new'} initial={editing ? pollInputFrom(editing) : undefined} submitLabel={editing ? '변경 저장' : undefined} onCancel={() => open('poll', { mode: 'list' })} onCreate={async input => {
+        if (serverRoomTools(group.id)) {
+          if (!editing) return createSharedPoll(group.id, activity?.id, input);
+          const ok = await runWorkspace(group.id, 'edit-poll', { id: editing.id, activityId: activity?.id, revision: Number(form.revision), input }, '투표 내용을 수정했어요.');
+          if (ok) open('poll', { mode: 'list' });
+          return ok;
+        }
         let messageId: string | undefined;
         const ok = mutate(draft => {
           if (editing) { checkRoomItem(draft.polls.find(item => item.id === editing.id)); editRoomPoll(draft, uid, editing.id, input, Number(form.revision)); }
@@ -1774,14 +2031,17 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
       /></>;
     }
     if (modal === 'places' && group && member) {
-      if (form.mode === 'append' && activity) return <ActivityPlacesRoute state={state} userId={uid} groupId={group.id} activityId={activity.id} places={places} onSavePlace={onSavePlace} onCreatePlacePoll={canWriteRoom ? () => open('planning', { tool: 'places' }) : undefined} renderPlaceDetail={place => businessContent(place, true)} onAction={action => mutate(draft => { applyActivityPlaceAction(draft, uid, action, places); })}/>;
+      if (form.mode === 'append' && activity) return <ActivityPlacesRoute state={state} userId={uid} groupId={group.id} activityId={activity.id} places={places} onSavePlace={onSavePlace} onCreatePlacePoll={canWriteRoom ? () => open('planning', { tool: 'places' }) : undefined} renderPlaceDetail={place => businessContent(place, true)} onAction={changeActivityPlace}/>;
       const interestIds = group.interestPlaceIds || [];
       const catalogue = places.filter(place => !place.personal && `${place.name} ${place.area} ${place.address}`.includes(form.search || '') && (form.catalogue === 'yes' || interestIds.includes(place.id)));
       const shared = places.filter(place => !place.personal && interestIds.includes(place.id));
-      return <div className="tg-stack">{shared.length > 0 && <Suspense fallback={<p>장소 지도를 불러오는 중…</p>}><TogetherInterestMap places={shared} onSelectPlace={openPlaceDetail}/></Suspense>}<div className="tg-row"><input aria-label="장소 검색" placeholder="장소·지역·주소 검색" value={form.search || ''} onChange={event => set('search', event.target.value)}/><button type="button" onClick={() => set('catalogue', form.catalogue === 'yes' ? '' : 'yes')}>{form.catalogue === 'yes' ? '담은 장소' : '장소 찾기'}</button></div><small>모임원이 함께 모으는 관심 장소예요. 개별 약속에서는 사용할 후보를 따로 선택해요.</small>{catalogue.slice(0, 30).map(place => <div className="tg-stack" key={place.id}><PlaceRow place={place} onSave={onSavePlace}/>{!group.archived && <button type="button" className={interestIds.includes(place.id) ? 'tg-soft' : ''} onClick={() => mutate(draft => { const target = draft.groups.find(item => item.id === group.id); if (!target || !isMember(draft, uid, group.id) || target.archived || target.blockedMemberIds?.includes(uid)) throw new Error('현재 모임원만 관심 장소를 변경할 수 있어요.'); target.interestPlaceIds = target.interestPlaceIds?.includes(place.id) ? target.interestPlaceIds.filter(id => id !== place.id) : [...(target.interestPlaceIds || []), place.id]; }, interestIds.includes(place.id) ? '모임 관심 장소에서 뺐어요.' : '모임 관심 장소에 담았어요.')}>{interestIds.includes(place.id) ? '모임 관심 장소에서 빼기' : '모임 관심 장소에 담기'}</button>}</div>)}{!catalogue.length && <Empty title="담은 장소가 없어요" action={<button type="button" onClick={() => set('catalogue', 'yes')}>장소 찾아 담기</button>}>맛집·카페·숙소도 명소 없이 모을 수 있어요.</Empty>}</div>;
+      return <div className="tg-stack">{shared.length > 0 && <Suspense fallback={<p>장소 지도를 불러오는 중…</p>}><TogetherInterestMap places={shared} onSelectPlace={openPlaceDetail}/></Suspense>}<div className="tg-row"><input aria-label="장소 검색" placeholder="장소·지역·주소 검색" value={form.search || ''} onChange={event => set('search', event.target.value)}/><button type="button" onClick={() => set('catalogue', form.catalogue === 'yes' ? '' : 'yes')}>{form.catalogue === 'yes' ? '담은 장소' : '장소 찾기'}</button></div><small>모임원이 함께 모으는 관심 장소예요. 개별 약속에서는 사용할 후보를 따로 선택해요.</small>{catalogue.slice(0, 30).map(place => <div className="tg-stack" key={place.id}><PlaceRow place={place} onSave={onSavePlace}/>{!group.archived && <button type="button" className={interestIds.includes(place.id) ? 'tg-soft' : ''} onClick={() => void changeGroupPlace(group.id, place.id, !interestIds.includes(place.id), interestIds.includes(place.id) ? '모임 관심 장소에서 뺐어요.' : '모임 관심 장소에 담았어요.')}>{interestIds.includes(place.id) ? '모임 관심 장소에서 빼기' : '모임 관심 장소에 담기'}</button>}</div>)}{!catalogue.length && <Empty title="담은 장소가 없어요" action={<button type="button" onClick={() => set('catalogue', 'yes')}>장소 찾아 담기</button>}>맛집·카페·숙소도 명소 없이 모을 수 있어요.</Empty>}</div>;
     }
+    if (modal === 'itinerary' && activity?.journey && group && editor && isLocalBackend() && onlineActivity) return <ActivityPlacesRoute state={state} userId={uid} groupId={group.id} activityId={activity.id} places={places} onSavePlace={onSavePlace} renderPlaceDetail={place => businessContent(place, true)} onAction={changeActivityPlace}/>;
     if (modal === 'itinerary' && activity?.journey && editor) return <div className="tg-stack"><p>모임의 공동 동선만 수정해요. 원래 개인 여행은 바뀌지 않아요.</p>{activity.journey.days.map(day => <section className="tg-stack" key={day.dayId || day.day}><h3>DAY {day.day}</h3>{day.places.map((place, index) => <div className="tg-card tg-stack" key={place.visitId || place.id}><div className="tg-between"><div><small>{placeNames[place.kind]}</small><h3>{index + 1}. {place.name}</h3></div></div><div className="tg-row"><button disabled={index === 0 || !canDragPlanVisit(day, place.visitId || '')} onClick={() => moveVisit(day.day, index, -1)}>위로</button><button disabled={index === day.places.length - 1 || !canDragPlanVisit(day, place.visitId || '')} onClick={() => moveVisit(day.day, index, 1)}>아래로</button><button className="tg-danger" disabled={place.bookingFixed} onClick={() => { if (form.remove !== place.visitId) return set('remove', place.visitId || place.id); mutate(draft => { const target = draft.activities.find(item => item.id === activity.id)!; if (place.bookingFixed) throw new Error('고정한 예약은 먼저 확인해야 해요.'); target.journey = { ...removePlanVisit({ ...target.journey!, isMine: true }, place.visitId!, false), isMine: false }; target.revision += 1; }, '공동 동선에서 방문을 뺐어요. 관심 장소와 원본은 유지돼요.'); }}>{form.remove === (place.visitId || place.id) ? '빼기 확인 · 연결 업체 유지' : place.bookingFixed ? '예약 고정됨' : '빼기'}</button></div></div>)}</section>)}<button className="tg-primary" onClick={() => setModal(null)}>닫기</button></div>;
-    if (modal === 'repeat-activity' && activity && group) return <ActivityRepeatPanel state={state} userId={uid} groupId={group.id} activityId={activity.id} onCreate={preview => mutate(draft => { applyActivityRepeatPreview(draft, uid, preview); }, '반복 약속을 만들었어요. 회차마다 참가 여부를 선택해요.')}/>;
+    if (modal === 'repeat-activity' && activity && group) return <ActivityRepeatPanel state={state} userId={uid} groupId={group.id} activityId={activity.id} onCreate={preview => onlineActivity && isLocalBackend()
+      ? runWorkspace(group.id, 'repeat-appointment', { activityId: activity.id, preview }, '반복 약속을 만들었어요. 회차마다 참가 여부를 선택해요.')
+      : mutate(draft => { applyActivityRepeatPreview(draft, uid, preview); }, '반복 약속을 만들었어요. 회차마다 참가 여부를 선택해요.')}/>;
     if (modal === 'edit-activity' && activity) return editor ? <form className="tg-form" onSubmit={event => submit(event, async () => { if (form.endDate && (!form.date || form.endDate < form.date)) return setError('종료 날짜를 확인해 주세요.'); if (form.startTime && !form.date) return setError('시간을 정하려면 날짜도 선택해 주세요.'); if (form.endTime && (!form.startTime || !form.date || (!((activity.journey && form.date ? setPlanDates(activity.journey, form.date).days.at(-1)!.date : form.endDate) > form.date) && form.endTime <= form.startTime))) return setError('종료 시간은 시작 시간 이후로 선택해 주세요.'); if (form.capacity && (!Number.isInteger(Number(form.capacity)) || Number(form.capacity) < Math.max(1, countGroupParticipants(state, activity.id)) || Number(form.capacity) > 500)) return setError('정원은 현재 참석 인원 이상, 500명 이하로 입력해 주세요.'); const applyEdit = (draft: TogetherState) => { const target = assertCurrentActivityEditor(draft, uid, group!.id, activity.id, Number(form.expectedRevision)); if (form.capacity && countGroupParticipants(draft, target.id) > Number(form.capacity)) throw new Error('새로 참석한 멤버가 있어요. 정원을 다시 확인해 주세요.'); if (target.date !== (form.date || '') && target.journey?.days.some(day => day.places.some(place => place.bookingFixed))) throw new Error('예약 고정된 방문이 있어 날짜를 바꿀 수 없어요. 예약과 고정 상태를 먼저 확인해 주세요.'); if (target.journey) target.journey = setPlanDates(target.journey, form.date || ''); if (form.cover && !isSafeTogetherImageUrl(form.cover)) throw new Error('대표 사진을 다시 선택해 주세요.'); if (target.meetingPoint !== (form.meetingPoint || '')) delete target.venuePlaceId; if (target.revision !== activity.revision) throw new Error('다른 사람이 먼저 수정했어요. 최신 내용을 다시 확인해 주세요.'); const oldPublic = [target.title, target.date, target.endDate, target.description, target.startTime || '', target.endTime || ''].join('\u0000'); Object.assign(target, { cover: form.cover || undefined, startTime: form.startTime || undefined, endTime: form.endTime || undefined, capacity: form.capacity ? Number(form.capacity) : undefined, title: form.title.trim(), date: form.date || '', endDate: target.journey && form.date ? target.journey.days.at(-1)!.date : form.endDate || '', meetingPoint: form.meetingPoint || '', description: form.description || '', editorIds: selectedIds.filter(id => group!.memberIds.includes(id)), revision: target.revision + 1 }); if (oldPublic !== [target.title, target.date, target.endDate, target.description, target.startTime || '', target.endTime || ''].join('\u0000')) { const parent = draft.groups.find(item => item.id === target.groupId)!; parent.promotionActivityIds = parent.promotionActivityIds?.filter(id => id !== target.id); parent.promotionActivitySnapshots = parent.promotionActivitySnapshots?.filter(item => item.id !== target.id); }
       return target;
     };

@@ -14,27 +14,26 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
-/** The native bearer is never written to preferences, logs, UI state, URLs or the bundled seed. */
+/** Native bearer credentials only leave memory as device-bound, authenticated ciphertext. */
 final class NativeAccount {
     static final class Session {
-        final String origin, id, name, email;
+        final String origin, id, name, email, provider;
         private final String token;
-        private Session(String origin, JSONObject login) throws JSONException, IOException {
+        Session(String origin, JSONObject login) throws JSONException, IOException {
             this.origin = origin;
             token = login.getString("token");
             JSONObject user = login.getJSONObject("user");
             id = user.getString("id");
             name = user.getString("displayName");
-            email = user.getString("email");
+            provider = user.getString("provider");
+            email = user.isNull("email") ? "" : user.getString("email");
             if (!token.matches("[a-zA-Z0-9_-]{43}") || !id.equals(UUID.fromString(id).toString())
-                    || name.trim().isEmpty() || email.isEmpty() || !"EMAIL".equals(user.getString("provider")))
+                    || name.trim().isEmpty() || !provider.matches("EMAIL|KAKAO|NAVER|GOOGLE|APPLE")
+                    || "EMAIL".equals(provider) && email.isEmpty())
                 throw new IOException("Invalid account response");
         }
         HttpURLConnection connect(String path) throws IOException {
-            HttpURLConnection http = open(origin, path);
-            http.setRequestProperty("Authorization", "Bearer " + token);
-            http.setRequestProperty("X-Moimin-Actor",id);
-            return http;
+            return authorized(origin, path, id, token);
         }
         Object request(String path,JSONObject body) throws Exception {
             if (this != current) throw new Failure(401);
@@ -77,6 +76,7 @@ final class NativeAccount {
     }
 
     static volatile Session current;
+    private static long sessionRevision;
     private static final String LOCAL_QA_PACKAGE = "kr.moimin.android.localqa";
     private static final String LOCAL_ACCOUNT_PACKAGE = "kr.moimin.android.localaccount";
     private static final String ACCOUNT_PACKAGE = "kr.moimin.android.account";
@@ -84,6 +84,82 @@ final class NativeAccount {
     static boolean accountOnly(Context app) {
         String installedPackage = app.getPackageName();
         return LOCAL_ACCOUNT_PACKAGE.equals(installedPackage) || ACCOUNT_PACKAGE.equals(installedPackage);
+    }
+
+    static synchronized boolean activate(Context app, Session session) {
+        sessionRevision++;
+        boolean persisted = true;
+        try { NativeSessionStore.save(app, session.origin, session.id, session.token); }
+        catch (Exception unavailable) {
+            NativeSessionStore.clear(app);
+            persisted = false;
+        }
+        current = session;
+        return persisted;
+    }
+
+    static synchronized void discardSaved(Context app) {
+        if (current != null) return;
+        sessionRevision++;
+        NativeSessionStore.clear(app);
+    }
+
+    static synchronized void forgetOnDevice(Context app, Session session) {
+        if (current != session) return;
+        sessionRevision++;
+        NativeSessionStore.clear(app);
+    }
+
+    static synchronized void invalidate(Context app, Session session) {
+        if (current != session) return;
+        forgetOnDevice(app, session);
+        current = null;
+    }
+
+    static Session restore(Context app, String origin) throws IOException, JSONException {
+        final NativeSessionStore.Credential saved;
+        final long revision;
+        synchronized (NativeAccount.class) {
+            if (current != null) return current;
+            revision = sessionRevision;
+            try {
+                saved = NativeSessionStore.read(app, origin);
+                if (saved == null) return null;
+                if (!saved.token.matches("[a-zA-Z0-9_-]{43}") || !saved.id.equals(UUID.fromString(saved.id).toString()))
+                    throw new IOException("Invalid saved login");
+            } catch (Exception invalid) {
+                NativeSessionStore.clear(app);
+                return null;
+            }
+        }
+
+        Session validated = validateSaved(origin, saved);
+        synchronized (NativeAccount.class) {
+            if (sessionRevision != revision || current != null) return current;
+            if (validated == null) NativeSessionStore.clear(app);
+            current = validated;
+            return current;
+        }
+    }
+
+    private static Session validateSaved(String origin, NativeSessionStore.Credential saved) throws IOException, JSONException {
+        HttpURLConnection http = authorized(origin, "/api/account/social/session", saved.id, saved.token);
+        http.setDoOutput(false);
+        http.setRequestMethod("GET");
+        http.setConnectTimeout(3500);
+        http.setReadTimeout(4500);
+        try {
+            JSONObject result = new JSONObject(responseText(http, 16384));
+            String state = result.getString("state");
+            if ("GUEST".equals(state)) return null;
+            if (!"SIGNED_IN".equals(state)) throw new IOException("Unknown session state");
+            JSONObject user = result.getJSONObject("user");
+            if (!saved.id.equals(user.getString("id"))) return null;
+            return new Session(origin, new JSONObject().put("token", saved.token).put("user", user));
+        } catch (Failure error) {
+            if (error.status == 401) return null;
+            throw error;
+        } finally { http.disconnect(); }
     }
 
     static String origin(Context app) {
@@ -107,6 +183,50 @@ final class NativeAccount {
     static Session login(String origin, String email, String password) throws Exception {
         JSONObject body = new JSONObject().put("email",email).put("password",password);
         return new Session(origin, post(open(origin,"/api/account/email/sign-in"),body));
+    }
+    static JSONArray oauthMethods(String origin) throws IOException, JSONException {
+        return new JSONArray(publicGet(origin, "/api/account/social/methods"));
+    }
+    static JSONObject oauthPolicies(String origin) throws IOException, JSONException {
+        return new JSONObject(publicGet(origin, "/api/account/policies"));
+    }
+    static JSONObject beginOAuth(String origin, String provider) throws IOException, JSONException {
+        if (!provider.matches("KAKAO|NAVER|GOOGLE|APPLE")) throw new IOException("Invalid provider");
+        String path = "/api/account/oauth/" + provider.toLowerCase(java.util.Locale.ROOT) + "/start";
+        return post(open(origin, path), new JSONObject().put("returnTo", "/#profile").put("intent", "login"));
+    }
+    static JSONObject oauthStatus(String origin, String challenge) throws IOException, JSONException {
+        return post(open(origin, "/api/account/oauth/native-status"), new JSONObject().put("challenge", challenge));
+    }
+    static Session oauthSignup(String origin, String challenge, String provider, JSONObject consent) throws IOException, JSONException {
+        JSONObject body = new JSONObject().put("challenge", challenge).put("expectedProvider", provider).put("consent", consent);
+        return new Session(origin, post(open(origin, "/api/account/oauth/native-signup"), body));
+    }
+    private static String publicGet(String origin, String path) throws IOException {
+        HttpURLConnection http = open(origin, path);
+        http.setDoOutput(false);
+        http.setRequestMethod("GET");
+        try { return responseText(http, 131072); }
+        finally { http.disconnect(); }
+    }
+    static String requestPasswordReset(String origin, String email, String previousChallenge) throws IOException, JSONException {
+        JSONObject body = new JSONObject().put("email",email);
+        if (!previousChallenge.isEmpty()) body.put("challenge",previousChallenge);
+        JSONObject result = post(open(origin,"/api/account/email/password-reset"),body);
+        String challenge = result.getString("challenge");
+        if (!result.optBoolean("ok") || !challenge.matches("[a-zA-Z0-9_-]{43}")) throw new IOException("Invalid recovery response");
+        return challenge;
+    }
+    static void resetPassword(String origin, String email, String challenge, String code, String password) throws IOException, JSONException {
+        JSONObject body = new JSONObject().put("email",email).put("challenge",challenge).put("code",code).put("password",password);
+        if (!post(open(origin,"/api/account/email/password-reset/confirm"),body).optBoolean("ok"))
+            throw new IOException("Recovery not acknowledged");
+    }
+    private static HttpURLConnection authorized(String origin, String path, String id, String token) throws IOException {
+        HttpURLConnection http = open(origin, path);
+        http.setRequestProperty("Authorization", "Bearer " + token);
+        http.setRequestProperty("X-Moimin-Actor", id);
+        return http;
     }
     private static HttpURLConnection open(String origin, String path) throws IOException {
         HttpURLConnection http = (HttpURLConnection)new URL(origin+path).openConnection();

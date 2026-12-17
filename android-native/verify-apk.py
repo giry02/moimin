@@ -8,13 +8,13 @@ from urllib.parse import urlsplit
 import zipfile
 
 variants = {
-    'default': ('kr.moimin.android.nativeapp', 6, '1.1.5'),
-    'local-qa': ('kr.moimin.android.localqa', 6, '1.1.5'),
-    'local-account': ('kr.moimin.android.localaccount', 6, '1.1.5'),
-    'account': ('kr.moimin.android.account', 6, '1.1.5'),
+    'default': ('kr.moimin.android.nativeapp', 7, '1.1.6'),
+    'local-qa': ('kr.moimin.android.localqa', 7, '1.1.6'),
+    'local-account': ('kr.moimin.android.localaccount', 7, '1.1.6'),
+    'account': ('kr.moimin.android.account', 7, '1.1.6'),
 }
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('apk', type=Path, nargs='?', default=Path(__file__).parent / 'build' / '스팟인모임-네이티브-1.1.5.apk')
+parser.add_argument('apk', type=Path, nargs='?', default=Path(__file__).parent / 'build' / '스팟인모임-네이티브-1.1.6.apk')
 parser.add_argument('--variant', choices=variants, default='default')
 parser.add_argument('--aapt2', type=Path, help='also check the Android manifest using build-tools/aapt2')
 args = parser.parse_args()

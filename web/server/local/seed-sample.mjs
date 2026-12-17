@@ -163,7 +163,7 @@ export async function seedSample(api, directory, { password, now = new Date() } 
     const insertComment = db.prepare('INSERT INTO comments VALUES(?,?,?,?,?,?)');
     const insertMention = db.prepare('INSERT OR IGNORE INTO mention_refs VALUES(?,?)');
     const insertMark = db.prepare('INSERT OR IGNORE INTO marks VALUES(?,?,?)');
-    const insertSnapshot = db.prepare('INSERT INTO sample_catalog VALUES(?,?)');
+    const insertSnapshot = db.prepare('INSERT OR IGNORE INTO sample_catalog VALUES(?,?)');
     const output = { groups: 0, publicGroups: 0, accounts: accounts.size, memberships: 0, applications: 0,
       appointments: 0, messages: 0, posts: 0, notices: 0, comments: 0, albumPhotos: 0, images: 0, places: catalog.places.length };
     const importedPhotos = new Map();

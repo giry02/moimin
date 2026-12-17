@@ -5,6 +5,9 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createAuth } from './auth.mjs';
 import { check, createGroups } from './groups.mjs';
+import { seedPublicPlaces } from './catalog.mjs';
+import { createAccountAi } from './ai.mjs';
+import { createLocalNotifications } from './notifications.mjs';
 import { createDayRouteHandler } from '../../../supabase/functions/moimin-day-route/index.ts';
 import { createPlaceDirectionsHandler } from '../../../supabase/functions/moimin-place-directions/index.ts';
 
@@ -24,7 +27,7 @@ async function bodyOf(req, max) {
   return body;
 }
 const commands=new Set(['moimin_group_command','moimin_workspace_command']);
-const changes=new Set(['publish','unpublish','join','withdraw','leave','block','unblock','approve','decline','transfer','account-deleted']);
+const changes=new Set(['edit-group','publish','unpublish','join','withdraw','leave','block','unblock','approve','decline','transfer','accept-invite','account-deleted','create-standalone','close-temporary','restore-temporary','expire-temporary']);
 const localOrigin=/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/;
 export function createLocalApi(options={}) {
   const directory=resolve(options.directory || process.env.MOIMIN_DATA_DIR || '.local/moimin');
@@ -36,6 +39,7 @@ export function createLocalApi(options={}) {
   const auth=createAuth(db,{...options.auth,origin,onDelete:uid=>groups.onDelete(uid)});
   const mediaDirectory = resolve(options.mediaDirectory || process.env.MOIMIN_MEDIA_DIR || resolve(directory, 'objects'));
   const groups=createGroups(db,mediaDirectory);
+  const notifications=createLocalNotifications(db,{onError:options.onError,...options.notifications});
   db.exec(`CREATE TABLE IF NOT EXISTS route_daily(
     uid TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     day INTEGER NOT NULL, requests INTEGER NOT NULL
@@ -43,7 +47,9 @@ export function createLocalApi(options={}) {
   CREATE TABLE IF NOT EXISTS sample_catalog(
     section TEXT PRIMARY KEY, payload TEXT NOT NULL
   ) STRICT`);
+  seedPublicPlaces(db, options.publicCatalogFile ?? process.env.MOIMIN_PUBLIC_CATALOG_FILE);
   const publicPlaces = db.prepare("SELECT payload FROM sample_catalog WHERE section='places' AND length(payload)<=2000000");
+  const ai = createAccountAi(db, auth, groups, { origin, readPlaces: () => JSON.parse(publicPlaces.get()?.payload ?? '[]'), ...options.ai });
   // Atomically share the daily budget across modes, sessions and process restarts.
   const takeDaily=db.prepare(`INSERT INTO route_daily(uid,day,requests) VALUES(?,?,1)
     ON CONFLICT(uid) DO UPDATE SET day=excluded.day,
@@ -70,16 +76,21 @@ export function createLocalApi(options={}) {
       if(s.groupId && s.groupId!==groupId) continue;
       if(s.activityId && !changes.has(kind) && kind!=='avatar' && change.activityId!==s.activityId) continue;
       // Removed members must invalidate private data. Never disclose private chat or group IDs to unrelated accounts.
-      if(!allowed && !s.groupId && !s.activityId && !['publish','unpublish','account-deleted','approve','decline','block'].includes(kind)) continue;
+      if(!allowed && !s.groupId && !s.activityId && !['publish','unpublish','account-deleted','approve','decline','block','close-temporary'].includes(kind)) continue;
       if(!allowed && !groups.wasRelevant(groupId,s.uid) && s.groupId!==groupId && !['publish','unpublish','account-deleted'].includes(kind)) continue;
       if(!s.res.write('data: '+JSON.stringify(allowed ? change : {kind:'refresh'})+'\n\n')) { s.res.end(); streams.delete(s); }
     }
   }
+  function refreshExpiredRooms() {
+    for (const change of groups.closeDueTemporary()) broadcast(change);
+  }
   const heartbeat=setInterval(()=>{
     const now=Date.now();
     for(const [key,value] of counters) if(value.until<=now) counters.delete(key);
+    try { refreshExpiredRooms(); } catch (error) { options.onError?.(error); }
     broadcast();
     groups.collect();
+    notifications.kick();
   },25000);
   heartbeat.unref();
   async function serve(req,res) {
@@ -89,6 +100,7 @@ export function createLocalApi(options={}) {
     res.setHeader('Content-Type','application/json; charset=utf-8');
     const url=new URL(req.url,'http://localhost');
     const path=url.pathname;
+    if (/^\/api\/account\/oauth\/(?:kakao|naver|google|apple)\/callback$/.test(path)) return auth.oauthCallback(req,res,url);
     if (options.serveWeb && path!=='/api' && !path.startsWith('/api/')) {
       await options.serveWeb(req,res,url,db); return;
     }
@@ -100,6 +112,7 @@ export function createLocalApi(options={}) {
       check(!req.headers.origin || req.headers.origin===expected,403);
       if (post) check(req.headers.origin===expected && req.headers['x-requested-with']==='Spotlog',403);
     }
+    refreshExpiredRooms();
     const user=auth.actor(req);
     const uid=user?.id || '';
     const peer=req.socket.remoteAddress || 'local';
@@ -107,6 +120,10 @@ export function createLocalApi(options={}) {
     if(actor!==undefined) check(actor===uid,401,'ACCOUNT_CHANGED');
     if(path.startsWith('/api/account/')) {
       await auth.handle(req,res,path,post?await bodyOf(req,16384):undefined);
+      if (res.localsAccountSessionsRevokedUserId) {
+        notifications.revokeAccount(res.localsAccountSessionsRevokedUserId);
+        broadcast();
+      }
       if(post && res.statusCode===200 && uid && !auth.actor(req)) {
         groups.collect(); broadcast();
         for(const {gid} of res.localsDeletedGroups || []) broadcast({groupId:gid,kind:'account-deleted'});
@@ -120,6 +137,11 @@ export function createLocalApi(options={}) {
     if(path==='/api/catalog/places' && !post) {
       consume('public-places:'+peer,60);
       res.end(publicPlaces.get()?.payload ?? '[]');
+      return;
+    }
+    if (path === '/api/push/config' && !post) {
+      consume('push-config:' + peer, 60);
+      res.end(JSON.stringify(notifications.config()));
       return;
     }
     check(uid || path==='/api/rpc/moimin_group_feed',401,'ACCOUNT_CHANGED');
@@ -136,6 +158,12 @@ export function createLocalApi(options={}) {
       streams.add(s); res.once('close',()=>streams.delete(s)); return;
     }
     check(post,405);
+    if (path === '/api/planning-ai' || path === '/api/chat-ai') {
+      check(ai && (path !== '/api/chat-ai' || ai.chatEnabled), 503, 'AI_NOT_CONFIGURED');
+      consume('ai:' + uid, 6); consume('ai-ip:' + peer, 24);
+      check(await ai.handle(req, res), 404);
+      return;
+    }
     if(path==='/api/routes/day'||path==='/api/routes/directions'||path==='/api/place-directions') {
       consume('route:'+uid,8); consume('route-ip:'+peer,24);
       const body=await bodyOf(req,8192);
@@ -160,12 +188,28 @@ export function createLocalApi(options={}) {
     const name=path.slice(9), write=commands.has(name);
     consume((write?'write:':'read:')+(uid || peer),write?90:150);
     if(name==='moimin_history') consume('history:'+uid,30);
-    const data=await bodyOf(req,write?3100000:4096);
+    const handlesNotification = notifications.handles(name);
+    const data=await bodyOf(req,write?3100000:handlesNotification?65536:4096);
     check((auth.actor(req)?.id||'')===uid,401,'ACCOUNT_CHANGED');
+    if (handlesNotification) {
+      res.end(JSON.stringify(notifications.request(name, data, uid)));
+      if (name === 'moimin_alert_mark_read') {
+        for (const stream of streams) {
+          if (stream.uid === uid && auth.actor(stream.req)?.id === uid) {
+            if (!stream.res.write('data: {"kind":"alert-read"}\n\n')) {
+              stream.res.end();
+              streams.delete(stream);
+            }
+          }
+        }
+      }
+      return;
+    }
     if(write) {
       const change=groups.command(user,data);
       res.end('{"ok":true}');
       if (change.kind !== 'mark-read') broadcast(change);
+      if (change.kind === 'send' || change.kind === 'post') notifications.kick();
     } else res.end(JSON.stringify(groups.read(name,data,uid)));
   }
   const server=createServer({requestTimeout:15000,headersTimeout:10000},(req,res)=>{
@@ -179,7 +223,7 @@ export function createLocalApi(options={}) {
       res.end(JSON.stringify({code:status===500?'REQUEST_FAILED':err.code}));
     });
   });
-  server.on('close',()=>{clearInterval(heartbeat);db.close();});
+  server.on('close',()=>{clearInterval(heartbeat);notifications.close();db.close();});
   function close() {
     for(const s of streams) s.res.end();
     return new Promise(done=>server.close(done));

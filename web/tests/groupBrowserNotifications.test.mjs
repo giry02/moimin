@@ -146,7 +146,7 @@ test('the notification-only worker ignores push payload text and never intercept
   assert.equal(worker.listeners.has('fetch'), false);
   await worker.dispatch('push', { get data() { throw new Error('Payload must not be read'); } });
   assert.equal(worker.shown[0].title, '스팟인모임');
-  assert.equal(worker.shown[0].options.body, '새 대화가 있어요. 대화함에서 확인해 주세요.');
+  assert.equal(worker.shown[0].options.body, '새 대화나 공지가 있어요. 대화함에서 확인해 주세요.');
 });
 
 test('a remote push opens the signed-in chat inbox and leaves a demo tab alone', async () => {

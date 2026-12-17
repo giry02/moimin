@@ -17,7 +17,7 @@ const mode = selectAccountAdapterMode({ endpoint, development: Boolean(import.me
   supabaseRequested, reportSample: reportDataMode });
 // Explicit server settings never fall back to review after an error. Only the
 // existing, explicitly requested report/places/tours sample stays isolated.
-export const defaultAccountAdapter = isLocalBackend() ? createLocalAccountAdapter()
+export const defaultAccountAdapter = isLocalBackend() ? createLocalAccountAdapter({ clearNotificationSubscription: clearMoiminPushBeforeSignOut })
   : mode === 'SERVICE' ? createSocialAccountAdapter(endpoint)
   : mode === 'SUPABASE' ? createSupabaseAccountAdapter(getSpotlogSupabase(), true, {
     projectOrigin: import.meta.env?.VITE_MOIMIN_AUTH_ENROLLMENT === '1'

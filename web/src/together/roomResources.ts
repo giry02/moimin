@@ -18,8 +18,14 @@ export function selectRoomResources(state: TogetherState, userId: string, groupI
   ].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const seenPhotos = new Set<string>();
   const uniquePhotos = photos.filter(item => { if (seenPhotos.has(item.url)) return false; seenPhotos.add(item.url); return true; });
+  const notices = state.notices.filter(scope);
+  if (group.sourceKind === 'SERVER') {
+    const known = new Set(notices.map(notice => notice.id));
+    notices.push(...posts.filter(post => post.category === 'NOTICE' && !known.has(post.id))
+      .map(({ id, groupId, activityId, title, body, createdAt }) => ({ id, groupId, activityId, title, body, createdAt })));
+  }
   return { group, activity, roomId: activityId ? roomIdForActivity(activityId) : roomIdForGroup(groupId),
-    media, posts, photos: uniquePhotos, notices: newest(state.notices.filter(scope)), polls: newest(state.polls.filter(scope)),
+    media, posts, photos: uniquePhotos, notices: newest(notices), polls: newest(state.polls.filter(scope)),
     tasks: state.tasks.filter(scope), games: newest((state.games || []).filter(scope)), challenges: (state.challenges || []).filter(scope),
     activities: activity ? [activity] : state.activities.filter(item => item.groupId === groupId), memberIds, participantIds };
 }

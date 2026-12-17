@@ -3,18 +3,24 @@ import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { draftPolicies, signupConsentPayload } from '../../src/accountPolicies.ts';
 import { validatePolicies, validEmail, validSignupPassword } from '../../src/socialAccountService.ts';
+import { createOAuthFlows } from './oauth-flows.mjs';
 
 const derive = promisify(scrypt);
 const scryptOptions = { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
 const sessionLife = 7 * 24 * 3600;
 const cookieName = 'moimin_sid';
 const challengeName = 'moimin_registration';
+const resetCookieName = 'moimin_password_reset';
+const resetLifeSeconds = 600;
+const resetChallengePattern = /^[a-zA-Z0-9_-]{43}$/;
 const hash = value => createHash('sha256').update(value).digest('hex');
 const native = req => req.headers['x-moimin-client'] === 'android' && !req.headers.origin;
 const failure = (status, code) => Object.assign(new Error(code), { status, code });
 const normalizeEmail = email => typeof email === 'string' ? email.trim().toLowerCase() : '';
+const validAccountEmail = email => validEmail(email) && !email.endsWith('@identity.moimin.invalid');
 const validName = name => typeof name === 'string' && name.trim().length > 0 && name.trim().length <= 40 && !/[\u0000-\u001f\u007f]/u.test(name);
-const publicUser = row => ({ id: row.id, displayName: row.display_name, email: row.email, provider: 'EMAIL' });
+const publicUser = row => ({ id: row.id, displayName: row.display_name,
+  email: row.provider ? row.contact_email : row.email, provider: row.provider || 'EMAIL' });
 
 function credential(req) {
   if (req.headers.authorization !== undefined) {
@@ -29,11 +35,11 @@ function configuredMailer() {
   if (!url || !token) return;
   const target = new URL(url);
   if (target.protocol !== 'https:' || target.username || target.password) throw new Error('invalid-mail-endpoint');
-  return async ({ email, code }) => {
+  return async ({ email, code, purpose = 'signup' }) => {
     const response = await fetch(target, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8000),
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-      body: JSON.stringify({ email, code, purpose: 'signup', expiresInSeconds: 600 }),
+      body: JSON.stringify({ email, code, purpose, expiresInSeconds: 600 }),
     });
     await response.body?.cancel();
     if (!response.ok) throw new Error('email-delivery-failed');
@@ -54,16 +60,31 @@ export function createAuth(db, options = {}) {
       expires_at INTEGER NOT NULL
     ) STRICT;
     CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
-    CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);`);
+    CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
+    CREATE TABLE IF NOT EXISTS oauth_identities(
+      provider TEXT NOT NULL CHECK(provider IN ('KAKAO','NAVER','GOOGLE','APPLE')),
+      subject TEXT NOT NULL, user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+      contact_email TEXT, PRIMARY KEY(provider,subject)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS oauth_recent_auth(
+      digest TEXT PRIMARY KEY REFERENCES sessions(digest) ON DELETE CASCADE,
+      expires_at INTEGER NOT NULL
+    ) STRICT;`);
   const now = options.now || Date.now;
   const policyPath = process.env.MOIMIN_POLICIES_FILE;
   const policy = validatePolicies(options.policies ?? (policyPath ? JSON.parse(readFileSync(policyPath, 'utf8')) : draftPolicies));
   const sendCode = options.sendCode ?? configuredMailer();
   const accepting = policy.status === 'PUBLISHED' && typeof sendCode === 'function';
   const pending = new Map();
+  const passwordResets = new Map();
   const limits = new Map();
-  const getByEmail = db.prepare('SELECT * FROM users WHERE email=?');
-  const find = db.prepare('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.digest=? AND s.expires_at>?');
+  const getByEmail = db.prepare('SELECT u.* FROM users u LEFT JOIN oauth_identities o ON u.id=o.user_id WHERE u.email=? AND o.user_id IS NULL');
+  const identity = db.prepare('SELECT u.*, o.provider, o.contact_email FROM oauth_identities o JOIN users u ON u.id=o.user_id WHERE o.provider=? AND o.subject=?');
+  const addIdentity = db.prepare('INSERT INTO oauth_identities VALUES(?,?,?,?)');
+  const recentOAuth = db.prepare('SELECT 1 FROM oauth_recent_auth WHERE digest=? AND expires_at>?');
+  const updatePassword = db.prepare('UPDATE users SET password_hash=?,salt=? WHERE id=? AND password_hash=?');
+  const revokeSessions = db.prepare('DELETE FROM sessions WHERE user_id=?');
+  const find = db.prepare('SELECT u.*, o.provider, o.contact_email FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN oauth_identities o ON u.id=o.user_id WHERE s.digest=? AND s.expires_at>?');
   const addUser = db.prepare('INSERT INTO users(id, display_name, email, password_hash, salt, consent, created_at) VALUES(?,?,?,?,?,?,?)');
   const cleanup = db.prepare('DELETE FROM sessions WHERE expires_at <= ?');
   const getSession = req => {
@@ -96,7 +117,7 @@ export function createAuth(db, options = {}) {
   };
   async function prepare(input) {
     const email = normalizeEmail(input.email);
-    if (!validEmail(email) || typeof input.password !== 'string' || !validSignupPassword(input.password) || !validName(input.displayName)) throw failure(400, 'invalid-input');
+    if (!validAccountEmail(email) || typeof input.password !== 'string' || !validSignupPassword(input.password) || !validName(input.displayName)) throw failure(400, 'invalid-input');
     const salt = randomBytes(16);
     return { email, displayName: input.displayName.trim(), salt, key: await passwordKey(input.password, salt) };
   }
@@ -114,16 +135,36 @@ export function createAuth(db, options = {}) {
   function setCookie(req, res, token = '', name = cookieName, lifetime = sessionLife) {
     if (native(req)) return;
     const secure = options.secure ?? (req.socket.encrypted || options.origin?.startsWith('https:'));
-    res.setHeader('Set-Cookie', name + '=' + token + '; Path=/api; HttpOnly; SameSite=Strict; Max-Age=' + (token ? lifetime : 0) + (secure ? '; Secure' : ''));
+    res.appendHeader('Set-Cookie', name + '=' + token + '; Path=/api; HttpOnly; SameSite=Strict; Max-Age=' + (token ? lifetime : 0) + (secure ? '; Secure' : ''));
   }
   function signIn(req, res, user) {
     const previous = credential(req);
     if (previous) db.prepare('DELETE FROM sessions WHERE digest=?').run(hash(previous));
     const token = randomBytes(32).toString('base64url');
-    db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(hash(token), user.id, now() + sessionLife * 1000);
+    const digest = hash(token);
+    db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(digest, user.id, now() + sessionLife * 1000);
+    if (user.provider !== 'EMAIL') db.prepare('INSERT INTO oauth_recent_auth VALUES(?,?)').run(digest, now() + 300000);
     setCookie(req, res, token);
     return native(req) ? { token, user } : user;
   }
+  const oauth = createOAuthFlows({
+    origin: options.origin, now, settings: options.oauth, setCookie, signIn, nativeRequest: native,
+    acceptsSignup: () => policy.status === 'PUBLISHED',
+    findIdentity: profile => {
+      const row = identity.get(profile.provider, profile.subject);
+      return row && publicUser(row);
+    },
+    insertIdentity: (profile, consent) => {
+      const user = { id: randomUUID(), displayName: profile.displayName, email: profile.email, provider: profile.provider };
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        addUser.run(user.id, user.displayName, user.id + '@identity.moimin.invalid', randomBytes(64), randomBytes(16), JSON.stringify(consent), now());
+        addIdentity.run(user.provider, profile.subject, user.id, user.email);
+        db.exec('COMMIT');
+      } catch (error) { db.exec('ROLLBACK'); throw error; }
+      return user;
+    },
+  });
   async function send(data, consent, challenge) {
     if (pending.size >= 1000) throw failure(429, 'busy');
     const code = String(randomInt(1000000)).padStart(6, '0');
@@ -135,22 +176,88 @@ export function createAuth(db, options = {}) {
       throw failure(503, 'mail-error');
     }
   }
+  const resetChallenge = (req, body) => native(req)
+    ? body.challenge
+    : /(?:^|;\s*)moimin_password_reset=([a-zA-Z0-9_-]{43})(?=;|$)/.exec(req.headers.cookie || '')?.[1];
+  const challengeDigest = token => typeof token === 'string' && resetChallengePattern.test(token) ? hash(token) : '';
+  const resetCodeDigest = (challenge, code) => hash(challenge + ':' + code);
+  const invalidResetCode = () => failure(400, 'reset-code-invalid');
+  function clearPasswordResets(userId) {
+    for (const [key, reset] of passwordResets) if (reset.userId === userId) passwordResets.delete(key);
+  }
+  let activeResetDeliveries = 0;
+  function beginPasswordReset(req, res, body, email, address) {
+    consume('reset-send-ip:' + address, 12, 600000);
+    consume('reset-send:' + hash(email), 3, 600000);
+    const challenge = randomBytes(32).toString('base64url');
+    const key = challengeDigest(challenge);
+    const code = String(randomInt(1000000)).padStart(6, '0');
+    const row = getByEmail.get(email);
+    const previous = challengeDigest(resetChallenge(req, body));
+    if (passwordResets.get(previous)?.email === email) passwordResets.delete(previous);
+    if (row && passwordResets.size < 1000 && activeResetDeliveries < 8) {
+      const record = { userId: row.id, email, digest: resetCodeDigest(key, code), attempts: 5, until: now() + resetLifeSeconds * 1000 };
+      passwordResets.set(key, record);
+      activeResetDeliveries++;
+      // Queuing delivery keeps the response independent of account existence and mail-provider latency.
+      void Promise.resolve().then(() => sendCode({ email, code, purpose: 'password-reset' })).catch(() => {
+        if (passwordResets.get(key) === record) passwordResets.delete(key);
+      }).finally(() => { activeResetDeliveries--; });
+    }
+    setCookie(req, res, challenge, resetCookieName, resetLifeSeconds);
+    return native(req) ? { ok: true, challenge } : { ok: true };
+  }
+  async function completePasswordReset(req, res, body, email) {
+    if (typeof body.password !== 'string' || !validSignupPassword(body.password)) throw failure(400, 'invalid-input');
+    const key = challengeDigest(resetChallenge(req, body));
+    const record = passwordResets.get(key);
+    if (!record || record.email !== email || record.until <= now() || record.attempts < 1 || record.confirming) throw invalidResetCode();
+    consume('reset-check:' + hash(email), 12, 600000);
+    record.attempts--;
+    if (typeof body.code !== 'string' || !/^\d{6}$/.test(body.code)
+        || !timingSafeEqual(Buffer.from(record.digest, 'hex'), Buffer.from(resetCodeDigest(key, body.code), 'hex'))) throw invalidResetCode();
+    const user = getByEmail.get(email);
+    if (user?.id !== record.userId) throw invalidResetCode();
+    record.confirming = true;
+    try {
+      const salt = randomBytes(16);
+      const passwordHash = await passwordKey(body.password, salt);
+      if (passwordResets.get(key) !== record || record.until <= now()) throw invalidResetCode();
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        if (updatePassword.run(passwordHash, salt, user.id, user.password_hash).changes !== 1) throw invalidResetCode();
+        revokeSessions.run(user.id);
+        db.exec('COMMIT');
+      } catch (error) { db.exec('ROLLBACK'); throw error; }
+      clearPasswordResets(user.id);
+      res.localsAccountSessionsRevokedUserId = user.id;
+      setCookie(req, res, '', resetCookieName);
+      return { ok: true };
+    } finally { record.confirming = false; }
+  }
   let nextCleanup = 0;
   function expire() {
     if (nextCleanup > now()) return;
     nextCleanup = now() + 30000;
     cleanup.run(now());
-    for (const map of [limits, pending]) for (const [key, item] of map) if (item.until <= now()) map.delete(key);
+    oauth.expire();
+    for (const map of [limits, pending, passwordResets]) for (const [key, item] of map) if (item.until <= now()) map.delete(key);
   }
   async function dispatch(req, res, path, body) {
     expire();
     if (req.method === 'GET') {
       if (path === '/api/account/social/session') {
+        const resumed = !native(req) && oauth.session(req, res);
+        if (resumed) return resumed;
         const user = actor(req);
         return user ? { state: 'SIGNED_IN', user } : { state: 'GUEST' };
       }
       if (path === '/api/account/policies') return policy;
-      if (path === '/api/account/signup-methods') return accepting ? ['EMAIL'] : [];
+      if (path === '/api/account/signup-methods') return [
+        ...(accepting ? ['EMAIL'] : []), ...(policy.status === 'PUBLISHED' ? oauth.methods : []),
+      ];
+      if (path === '/api/account/social/methods') return oauth.methods;
+      if (path === '/api/account/email/password-reset/status') return { available: typeof sendCode === 'function' };
       throw failure(404, 'not-found');
     }
     if (req.method !== 'POST') throw failure(405, 'method');
@@ -160,13 +267,33 @@ export function createAuth(db, options = {}) {
     const email = normalizeEmail(body.email);
     const address = req.socket.remoteAddress || 'local';
     consume('ip:' + address, 60, 60000);
+    const provider = oauth.startPath.exec(path)?.[1].toUpperCase();
+    if (provider) {
+      consume('oauth-start:' + address, 8, 600000);
+      return oauth.start(req, res, provider, body);
+    }
+    if (path === '/api/account/oauth/native-status') {
+      if (!native(req)) throw failure(403, 'oauth-native-only');
+      return oauth.session(req, res, body.challenge) ?? { state: 'PENDING_AUTH' };
+    }
+    if (path === '/api/account/social/signup' || path === '/api/account/oauth/native-signup') {
+      const android = path.endsWith('native-signup');
+      if (android !== native(req) || policy.status !== 'PUBLISHED') throw failure(403, 'oauth-enrollment-invalid');
+      const consent = android ? body.consent : body;
+      const expected = signupConsentPayload(policy, { terms: true, collection: true, age: true, marketing: consent?.marketing?.accepted === true });
+      if (!isDeepStrictEqual(consent, expected)) throw failure(412, 'invalid-consent');
+      return oauth.enroll(req, res, body, expected);
+    }
     if (path === '/api/account/email/sign-in') {
       consume('login:' + hash(email), 10, 60000);
       const row = getByEmail.get(email);
-      if (!await verify(row, body.password) || getByEmail.get(email)?.id !== row.id) throw failure(401, 'invalid-login');
+      if (!await verify(row, body.password)) throw failure(401, 'invalid-login');
+      const current = getByEmail.get(email);
+      if (current?.id !== row.id || !timingSafeEqual(current.password_hash, row.password_hash)) throw failure(401, 'invalid-login');
       return signIn(req, res, publicUser(row));
     }
     if (path === '/api/account/sign-out') {
+      oauth.cancel(req, res);
       const token = credential(req);
       if (token) db.prepare('DELETE FROM sessions WHERE digest=?').run(hash(token));
       setCookie(req, res);
@@ -177,7 +304,10 @@ export function createAuth(db, options = {}) {
       if (!row) throw failure(401, 'session');
       if (body.confirmed !== true || (body.expectedUserId !== undefined && body.expectedUserId !== row.id)) throw failure(400, 'confirmation');
       consume('delete:' + row.id, 5, 60000);
-      if (!await verify(row, body.password)) throw failure(403, 'reauthentication');
+      const reauthenticated = row.provider
+        ? Boolean(recentOAuth.get(hash(credential(req)), now()))
+        : await verify(row, body.password);
+      if (!reauthenticated) throw failure(403, 'reauthentication');
       if (!options.onDelete) throw failure(503, 'cleanup-not-configured');
       db.exec('BEGIN IMMEDIATE');
       let cleanupResult;
@@ -189,9 +319,15 @@ export function createAuth(db, options = {}) {
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); throw error; }
       pending.delete(row.email);
+      clearPasswordResets(row.id);
       res.localsDeletedGroups = cleanupResult;
       setCookie(req, res);
       return { ok: true };
+    }
+    if (path === '/api/account/email/password-reset' || path === '/api/account/email/password-reset/confirm') {
+      if (typeof sendCode !== 'function') throw failure(503, 'mail-not-configured');
+      if (!validAccountEmail(email)) throw failure(400, 'invalid-input');
+      return path.endsWith('/confirm') ? completePasswordReset(req, res, body, email) : beginPasswordReset(req, res, body, email, address);
     }
     if (!accepting) throw failure(503, 'enrollment-disabled');
     if (path === '/api/account/email/signup') {
@@ -236,5 +372,5 @@ export function createAuth(db, options = {}) {
       res.end(JSON.stringify({ code: status < 500 && /^[a-z-]+$/.test(error.code) ? error.code : 'request-failed' }));
     }
   }
-  return { actor, handle, provision, prepareProvision };
+  return { actor, handle, provision, prepareProvision, oauthCallback: oauth.callback };
 }

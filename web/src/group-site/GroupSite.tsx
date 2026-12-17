@@ -15,7 +15,7 @@ import { applyActivityPlaceAction, getActivityPlacesContext } from '../together/
 import { publicActivityTimeKey } from '../together/discovery';
 import type { TogetherActivity } from '../together/model';
 import ConversationInbox from '../together/ConversationInboxView';
-import { resolveConversationNotification, selectConversationNotifications } from '../together/conversationNotifications';
+import { resolveConversationNotification, selectConversationNotifications, type ConversationNotification } from '../together/conversationNotifications';
 import { PublicGroupHome } from '../together/GroupDiscovery';
 import { createConversationInboxView } from '../together/conversationInboxState';
 import type { GroupDiscoveryFilters } from '../together/groupDiscoveryModel';
@@ -34,6 +34,7 @@ import SavedPlaceAppointmentPicker from './SavedPlaceAppointmentPicker';
 import { selectHomeAppointments } from './homeAppointmentModel';
 import { disableGroupBrowserNotifications, enableGroupBrowserNotifications, readGroupBrowserNotificationStatus, refreshGroupBrowserNotificationStatus, showGroupBrowserNotification, subscribeGroupBrowserNotificationClicks } from './groupBrowserNotifications';
 import { moiminWebPushConfigured, moiminWebPushSupported, syncMoiminPushMutedRooms } from './moiminWebPush';
+import { loadLocalAlertFeed, loadLocalAlertReads, saveLocalAlertReads } from './localNotificationReads';
 
 const TogetherApp = lazy(() => import('../together/TogetherApp'));
 const PlaceAssistant = lazy(() => import('../PlaceAssistantSheet'));
@@ -150,7 +151,10 @@ export default function GroupSite() {
     let ended = false;
     const refresh = () => {
       window.clearTimeout(initial);
-      if (!ended && document.visibilityState === 'visible') void cloudGroups.refresh(groupId, activityId);
+      if (!ended && document.visibilityState === 'visible') {
+        void cloudGroups.refresh(groupId, activityId);
+        window.dispatchEvent(new Event('moimin-alert-feed-updated'));
+      }
     };
     const onMessage = (event: MessageEvent<string>) => {
       if (ended) return;
@@ -165,6 +169,10 @@ export default function GroupSite() {
         window.dispatchEvent(new Event('moimin-session-changed'));
         return;
       }
+      if (change.kind === 'alert-read') {
+        window.dispatchEvent(new Event('moimin-alert-reads-updated'));
+        return;
+      }
       // Collapse bursts into a single delta. Mixed changes need one fresh window.
       if (pending) {
         if (pending.kind !== change.kind || pending.groupId !== change.groupId || pending.activityId !== change.activityId) pending = {};
@@ -174,7 +182,12 @@ export default function GroupSite() {
       debounce = window.setTimeout(() => {
         const next = pending;
         pending = undefined;
-        if (!ended && next) void cloudGroups.invalidate(next);
+        if (!ended && next) {
+          void cloudGroups.invalidate(next);
+          if (!next.kind || ['send','post','delete-message','delete-post','approve','decline','block','leave','refresh','account-deleted'].includes(next.kind)) {
+            window.dispatchEvent(new Event('moimin-alert-feed-updated'));
+          }
+        }
       }, 180);
     };
     const connect = () => {
@@ -223,18 +236,28 @@ export default function GroupSite() {
   const [menu, setMenu] = useState(false);
   const [share, setShare] = useState<{ id: string; name: string } | null>(null);
   const [temporary, setTemporary] = useState<{ input: TemporaryRoomInput; venueId?: string } | null>(null);
+  const oneOffRequest = useRef<{ fingerprint: string; groupId: string; activityId: string; payload: Record<string, unknown> } | null>(null);
   const [detail, setDetail] = useState<Place | null>(null);
   const [usingSavedPlace, setUsingSavedPlace] = useState<Place | null>(null);
   const [bookmarks, setBookmarks] = useState(() => readBookmarks(regionOwner));
   const [inbox, setInbox] = useState(() => createConversationInboxView(uid));
   const [alertRead, setAlertRead] = useState(() => ({ actor: uid, ids: readAlertIds(uid) }));
+  const pendingAlertReads = useRef({ actor: uid, ids: new Set<string>(), sending:false });
+  const alertOpenRequest = useRef<AbortController | null>(null);
+  const [serverAlertFeed, setServerAlertFeed] = useState<{ actor: string; items: ConversationNotification[] }>({ actor: uid, items:[] });
   const [alertTarget, setAlertTarget] = useState<{ nonce: string; actorId: string; route: string; id: string } | null>(null);
   const [browserSettings, setBrowserSettings] = useState(() => readGroupBrowserNotificationStatus(uid));
   const [browserBusy, setBrowserBusy] = useState(false);
   const browserRequest = useRef<AbortController | null>(null);
   const seenAlerts = useRef<{ actor: string; since: number; ids: Set<string> } | null>(null);
   const [toast, setToast] = useState('');
-  const notificationItems = useMemo(() => selectConversationNotifications(state, uid), [state, uid]);
+  const notificationItems = useMemo(() => {
+    const local = selectConversationNotifications(state,uid);
+    if (!isLocalBackend() || serverAlertFeed.actor !== uid) return local;
+    const sharedGroups = new Set(state.groups.filter(group => group.sourceKind === 'SERVER').map(group => group.id));
+    return [...serverAlertFeed.items, ...local.filter(item => !sharedGroups.has(item.groupId))]
+      .sort((a,b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id)).slice(0,100);
+  }, [state, uid, serverAlertFeed]);
   const currentReadIds = alertRead.actor === uid ? alertRead.ids : emptyAlertReadIds;
   const unreadAlerts = notificationItems.filter(item => !currentReadIds.has(item.id)).length;
 
@@ -251,10 +274,14 @@ export default function GroupSite() {
     setBookmarks(readBookmarks(regionOwner));
     setInbox(createConversationInboxView(uid));
     setAlertRead({ actor: uid, ids: readAlertIds(uid) });
+    pendingAlertReads.current = { actor: uid, ids: new Set(), sending:false };
+    alertOpenRequest.current?.abort(); alertOpenRequest.current = null;
+    setServerAlertFeed({ actor:uid, items:[] });
     setAlertTarget(null);
     setBrowserSettings(readGroupBrowserNotificationStatus(uid));
     browserRequest.current?.abort(); browserRequest.current = null;
     setBrowserBusy(false);
+    oneOffRequest.current = null;
     setRegionOpen(false); setTemporary(null); setDetail(null); setUsingSavedPlace(null); setShare(null); setToast('');
   }, [regionOwner, uid]);
   useEffect(() => {
@@ -279,6 +306,47 @@ export default function GroupSite() {
     window.addEventListener('focus', syncPermission);
     return () => { active = false; window.removeEventListener('storage', syncStorage); window.removeEventListener('focus', syncPermission); };
   }, [regionOwner, uid]);
+  const viewingAlerts = route === 'chat-alerts';
+  useEffect(() => {
+    if (!uid || !isLocalBackend()) return;
+    const request = new AbortController();
+    let refreshing = false;
+    let loadingFeed = false;
+    let reloadFeed = false;
+    const refreshFeed = async () => {
+      if (loadingFeed) { reloadFeed = true; return; }
+      loadingFeed = true;
+      try {
+        const items = await loadLocalAlertFeed(uid,request.signal);
+        if (!request.signal.aborted && items) setServerAlertFeed({ actor:uid,items });
+      } finally {
+        loadingFeed = false;
+        if (reloadFeed && !request.signal.aborted) { reloadFeed = false; void refreshFeed(); }
+      }
+    };
+    const refresh = async () => {
+      if (refreshing) return;
+      refreshing = true;
+      try {
+        await flushAlertReads(uid);
+        const ids = await loadLocalAlertReads(uid, request.signal);
+        if (!request.signal.aborted && ids) storeAlertReads(uid, ids);
+      } finally { refreshing = false; }
+    };
+    const refreshAll = () => { void refresh(); void refreshFeed(); };
+    refreshAll();
+    window.addEventListener('focus', refreshAll);
+    window.addEventListener('online', refreshAll);
+    window.addEventListener('moimin-alert-reads-updated', refresh);
+    window.addEventListener('moimin-alert-feed-updated', refreshFeed);
+    return () => {
+      request.abort();
+      window.removeEventListener('focus', refreshAll);
+      window.removeEventListener('online', refreshAll);
+      window.removeEventListener('moimin-alert-reads-updated', refresh);
+      window.removeEventListener('moimin-alert-feed-updated', refreshFeed);
+    };
+  }, [uid, viewingAlerts]);
   useEffect(() => {
     const current = seenAlerts.current;
     if (!current || current.actor !== uid) {
@@ -288,12 +356,12 @@ export default function GroupSite() {
     const newlyReceived = notificationItems.some(item => !current.ids.has(item.id) && Date.parse(item.createdAt) >= current.since
       && !currentReadIds.has(item.id) && !state.mutedRooms.includes(item.roomId));
     current.ids = new Set(notificationItems.map(item => item.id));
-    if (uid && newlyReceived && document.visibilityState === 'hidden') {
+    if (uid && newlyReceived && !browserSettings.remotePushConnected && document.visibilityState === 'hidden') {
       const controller = new AbortController();
       void showGroupBrowserNotification(uid, { signal: controller.signal });
       return () => controller.abort();
     }
-  }, [uid, notificationItems, currentReadIds, state.mutedRooms]);
+  }, [uid, notificationItems, currentReadIds, state.mutedRooms, browserSettings.remotePushConnected]);
   useEffect(() => subscribeGroupBrowserNotificationClicks(destination => navigate(destination)), [route, repository, uid]);
   useEffect(() => {
     if (!uid || !browserSettings.remotePushConnected) return;
@@ -353,18 +421,51 @@ export default function GroupSite() {
     if (window.history.state?.groupSite) window.history.back();
     else navigate(siteRoute.test(fallback) ? fallback : 'together', undefined, true);
   }
+  function storeAlertReads(actor: string, ids: string[]) {
+    const local = readAlertIds(actor);
+    const next = new Set([...new Set([...local, ...ids])].slice(-300));
+    try { storage()?.setItem(alertReadKey(actor), JSON.stringify([...next])); } catch { /* Current view still reflects the selection. */ }
+    setAlertRead(previous => ({ actor, ids: new Set([...new Set([
+      ...(previous.actor === actor ? previous.ids : []), ...next,
+    ])].slice(-300)) }));
+  }
+  async function flushAlertReads(actor: string) {
+    const pending = pendingAlertReads.current;
+    if (pending.actor !== actor || pending.sending || !pending.ids.size) return;
+    pending.sending = true;
+    try {
+      while (pending === pendingAlertReads.current && pending.ids.size) {
+        const batch = [...pending.ids].slice(0,100);
+        if (!await saveLocalAlertReads(actor,batch)) break;
+        batch.forEach(id => pending.ids.delete(id));
+      }
+    } finally { pending.sending = false; }
+  }
   function markAlertsRead(ids: string[]) {
     if (!uid || !ids.length) return;
-    const next = new Set([...readAlertIds(uid), ...currentReadIds, ...ids].slice(-300));
-    try { storage()?.setItem(alertReadKey(uid), JSON.stringify([...next])); } catch { /* Current view still reflects the selection. */ }
-    setAlertRead({ actor: uid, ids: next });
+    storeAlertReads(uid, ids);
+    if (!isLocalBackend() || pendingAlertReads.current.actor !== uid) return;
+    for (const id of ids) pendingAlertReads.current.ids.add(id);
+    void flushAlertReads(uid);
   }
-  function openAlert(id: string) {
-    const notification = resolveConversationNotification(repository.getSnapshot(), uid, id);
-    if (!notification) { setToast('현재 볼 수 있는 알림인지 다시 확인해 주세요.'); return; }
-    markAlertsRead([id]);
-    setAlertTarget({ nonce: crypto.randomUUID(), actorId: uid, route: notification.route, id });
-    navigate(notification.route);
+  async function openAlert(id: string) {
+    const request = new AbortController();
+    alertOpenRequest.current?.abort();
+    alertOpenRequest.current = request;
+    try {
+      let notification = resolveConversationNotification(repository.getSnapshot(),uid,id);
+      if (isLocalBackend() && cloudGroups && serverAlertFeed.items.some(item => item.id === id)) {
+        notification = (await loadLocalAlertFeed(uid,request.signal))?.find(item => item.id === id) ?? null;
+        if (notification && !request.signal.aborted && !await cloudGroups.refresh(notification.groupId,notification.activityId)) notification = null;
+      }
+      if (request.signal.aborted || readRoute() !== 'chat-alerts') return;
+      if (!notification) { setToast('현재 볼 수 있는 알림인지 다시 확인해 주세요.'); return; }
+      markAlertsRead([id]);
+      setAlertTarget({ nonce: crypto.randomUUID(), actorId: uid, route: notification.route, id });
+      navigate(notification.route);
+    } finally {
+      if (alertOpenRequest.current === request) alertOpenRequest.current = null;
+    }
   }
   async function changeBrowserNotifications(upgrade = false) {
     if (!uid || browserRequest.current) return;
@@ -406,10 +507,11 @@ export default function GroupSite() {
   }
   async function applySavedPlace(place: Place, activity: TogetherActivity) {
     if (!places.some(item => item.id === place.id && !item.personal)) throw new Error('현재 공개된 장소를 다시 선택해 주세요.');
-    const usePlace = (draft: typeof state) => applyActivityPlaceAction(draft, uid, {
-      groupId: activity.groupId, activityId: activity.id, expectedRevision: activity.revision, type: 'SET_VENUE', placeId: place.id,
-    }, places);
-    if (cloudGroups?.isSharedActivity(activity.id)) {
+    const action = { groupId: activity.groupId, activityId: activity.id, expectedRevision: activity.revision, type: 'SET_VENUE' as const, placeId: place.id };
+    const usePlace = (draft: typeof state) => applyActivityPlaceAction(draft, uid, action, places);
+    if (isLocalBackend() && cloudGroups?.isSharedActivity(activity.id)) {
+      await cloudGroups.workspace(activity.groupId, 'activity-place', action);
+    } else if (cloudGroups?.isSharedActivity(activity.id)) {
       if (!await cloudGroups.refresh(activity.groupId, activity.id)) throw new Error('약속을 다시 불러온 뒤 장소를 선택해 주세요.');
       const draft = structuredClone(repository.getSnapshot());
       usePlace(draft);
@@ -500,9 +602,29 @@ export default function GroupSite() {
     {share && <BottomSheet title="모임 소개 공유" onClose={() => setShare(null)}><ShareLinkActions title={share.name} url={new URL(`#group-${share.id}`, window.location.href.split(/[?#]/)[0]).href}/></BottomSheet>}
     {temporary && viewer && <BottomSheet title="일회성 모임 만들기" onClose={() => setTemporary(null)}>
       {temporary.venueId && <div className="saved-place-venue"><MapPin size={19} aria-hidden="true"/><div><small>만나는 장소</small><strong>{places.find(place => place.id === temporary.venueId)?.name || '장소를 다시 선택해 주세요'}</strong></div></div>}
-      <TemporaryRoomForm draft={temporary.input} onChange={input => setTemporary({ ...temporary, input })} onCreate={input => {
+      <TemporaryRoomForm draft={temporary.input} onChange={input => setTemporary({ ...temporary, input })} onCreate={async input => {
         const venue = temporary.venueId ? places.find(place => place.id === temporary.venueId && !place.personal) : undefined;
         if (temporary.venueId && !venue) throw new Error('현재 공개된 장소를 다시 선택해 주세요.');
+        if (isLocalBackend() && cloudGroups) {
+          const fingerprint = JSON.stringify([uid, input, venue?.id]);
+          if (oneOffRequest.current?.fingerprint !== fingerprint) {
+            const draft = structuredClone(repository.getSnapshot());
+            const { groupId, activityId } = createTemporaryRoom(draft, uid, input);
+            const appointment = draft.activities.find(item => item.id === activityId)!;
+            oneOffRequest.current = { fingerprint, groupId, activityId, payload: {
+              temporary: input, region: input.region, appointment: { id: activityId, title: appointment.title,
+                date: appointment.date, endDate: appointment.endDate, startTime: appointment.startTime,
+                meetingPoint: venue?.name || '', venuePlaceId: venue?.id, kind: appointment.kind, description: appointment.description },
+            } };
+          }
+          const request = oneOffRequest.current;
+          await cloudGroups.workspace(request.groupId, 'create-standalone', request.payload);
+          if (!await cloudGroups.refresh(request.groupId, request.activityId)) throw new Error('만든 일회성 모임을 불러오지 못했어요. 다시 시도해 주세요.');
+          if (oneOffRequest.current === request) {
+            oneOffRequest.current = null; setTemporary(null); navigate(`activity-${request.activityId}`);
+          }
+          return true;
+        }
         let activityId = '';
         const saved = repository.update(draft => {
           const created = createTemporaryRoom(draft, uid, input);

@@ -1,5 +1,5 @@
-import { createSocialAccountAdapter, type AccountProvider, type SocialAccountAdapter } from './socialAccountService.ts';
-import { requestJson, ServiceError } from './serviceRequest.ts';
+import { createSocialAccountAdapter, isLoginProvider, validEmail, validSignupPassword, type AccountProvider, type SocialAccountAdapter } from './socialAccountService.ts';
+import { isRecord, requestJson, ServiceError } from './serviceRequest.ts';
 
 const accountPath = '/api/account';
 const changedKey = 'moimin.local-session.changed';
@@ -35,10 +35,19 @@ function notifyOtherTabs() {
   try { window.localStorage.setItem(changedKey, crypto.randomUUID()); } catch { /* Focus will also recheck. */ }
 }
 
-export function createLocalAccountAdapter(): SocialAccountAdapter {
+export function createLocalAccountAdapter(options: { clearNotificationSubscription?(): Promise<void> } = {}): SocialAccountAdapter {
   const adapter = createSocialAccountAdapter(accountPath);
+  let sessionCheck: ReturnType<SocialAccountAdapter['session']> | undefined;
   return {
-    ...adapter, localEmailOnly: true,
+    ...adapter, selfHosted: true,
+    async session(signal) {
+      signal.throwIfAborted();
+      // A remounted account view must not cancel the browser's OAuth cookie exchange.
+      sessionCheck ??= adapter.session(new AbortController().signal).finally(() => { sessionCheck = undefined; });
+      const session = await sessionCheck;
+      signal.throwIfAborted();
+      return session;
+    },
     subscribeSession(listener) {
       const onStorage = (event: StorageEvent) => { if (event.key === changedKey) listener(); };
       window.addEventListener('storage', onStorage);
@@ -48,9 +57,18 @@ export function createLocalAccountAdapter(): SocialAccountAdapter {
         window.removeEventListener('moimin-session-changed', listener);
       };
     },
+    async loginMethods(signal) {
+      const methods = await requestJson(accountPath + '/social/methods', { signal });
+      return new Set<AccountProvider>(['EMAIL', ...(Array.isArray(methods) ? methods.filter(isLoginProvider) : [])]);
+    },
     async signupMethods(signal) {
       const methods = await requestJson(accountPath + '/signup-methods', { signal });
-      return new Set<AccountProvider>(Array.isArray(methods) && methods.includes('EMAIL') ? ['EMAIL'] : []);
+      return new Set<AccountProvider>(Array.isArray(methods) ? methods.filter((method): method is AccountProvider => method === 'EMAIL' || isLoginProvider(method)) : []);
+    },
+    async completeSignup(bundle, choices, signal, provider) {
+      const user = await adapter.completeSignup(bundle, choices, signal, provider);
+      notifyOtherTabs();
+      return user;
     },
     async signInEmail(email, password, signal) {
       const user = await adapter.signInEmail(email, password, signal);
@@ -62,12 +80,26 @@ export function createLocalAccountAdapter(): SocialAccountAdapter {
       notifyOtherTabs();
       return user;
     },
+    async passwordResetAvailable(signal) {
+      const result = await requestJson(accountPath + '/email/password-reset/status', { signal });
+      return isRecord(result) && result.available === true;
+    },
+    async completePasswordReset(email, code, password, signal) {
+      if (!validEmail(email) || !/^\d{6}$/.test(code) || !validSignupPassword(password)) throw new ServiceError(400, 'invalid-reset-input');
+      await requestJson(accountPath + '/email/password-reset/confirm', { signal, method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'Spotlog' },
+        body: JSON.stringify({ email: email.trim(), code, password }) });
+      notifyOtherTabs();
+      window.dispatchEvent(new Event('moimin-session-changed'));
+    },
     async signOut(signal) {
+      await options.clearNotificationSubscription?.();
+      signal.throwIfAborted();
       await adapter.signOut(signal);
       notifyOtherTabs();
     },
     async removeAccount(signal, password, expectedUserId) {
-      if (!password || !expectedUserId) throw new ServiceError(400, 'reauthentication-required');
+      if (!expectedUserId) throw new ServiceError(400, 'reauthentication-required');
       await requestJson(accountPath + '/delete', { signal, method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'Spotlog' },
         body: JSON.stringify({ expectedUserId, password, confirmed: true }) });

@@ -1,0 +1,317 @@
+import assert from 'node:assert/strict';
+import { generateKeyPairSync, randomUUID, verify } from 'node:crypto';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import { createAuth } from '../server/local/auth.mjs';
+import { createGroups } from '../server/local/groups.mjs';
+import { createLocalNotifications } from '../server/local/notifications.mjs';
+import { createLocalApi } from '../server/local/server.mjs';
+import { createEmptyState } from '../src/together/model.ts';
+import { selectConversationNotifications } from '../src/together/conversationNotifications.ts';
+import { selectRoomResources } from '../src/together/roomResources.ts';
+
+const gid = 'after-work-reading';
+const aid = 'december-reading';
+const group = { revision: 0, name: '동네 책방', kind: 'HOBBY', region: '부산', introduction: '한 달에 한 번 만나 읽어요.', cover: '', publicActivities: [],
+  discovery: { topics: ['BOOK'], district: '', style: 'NEIGHBORHOOD', recruitment: 'OPEN', welcome: '', joinGuide: '', joinMode: 'APPROVAL' } };
+const room = 'group:' + gid;
+const noticeRoom = 'activity:' + aid;
+const alertId = (uid, type, channel, id) => 'group-notification:v1:' + JSON.stringify([uid,type,channel,id]);
+
+async function setup(t, options = {}) {
+  const root = realpathSync(tmpdir());
+  const directory = mkdtempSync(join(root,'moimin-notify-'));
+  const db = new DatabaseSync(join(directory,'data.sqlite'));
+  db.exec('PRAGMA foreign_keys=ON');
+  const auth = createAuth(db);
+  const groups = createGroups(db,join(directory,'photos'));
+  const errors = [];
+  const notifications = createLocalNotifications(db, { onError: error => errors.push(error.message), ...options });
+  t.after(() => {
+    notifications.close();
+    db.close();
+    assert.equal(dirname(realpathSync(directory)), root);
+    assert.match(basename(directory), /^moimin-notify-[a-zA-Z0-9]{6}$/);
+    rmSync(directory,{recursive:true});
+    assert.deepEqual(errors,[]);
+  });
+  const add = (displayName) => auth.provision({ email: displayName + '@example.test', password: 'sample-' + randomUUID(), displayName });
+  const [owner, member, pending] = await Promise.all(['owner','member','pending'].map(add));
+  const action = (actor, p_action, p_data = {}) => groups.command(actor, { p_group_id: gid, p_action, p_data });
+  action(owner,'publish',group);
+  action(member,'join',{ revision:1,joinMode:'APPROVAL' });
+  action(pending,'join',{ revision:1,joinMode:'APPROVAL' });
+  action(owner,'approve',{ userId:member.id });
+  action(owner,'create-appointment',{ id:aid,title:'12월 책 모임',date:new Date(Date.now()+86400000).toISOString().slice(0,10),meetingPoint:'서면' });
+  return { db, notifications, owner, member, pending, action };
+}
+
+test('local push validates providers, scopes devices, mutes per room and never sends private payloads', async t => {
+  const { privateKey } = generateKeyPairSync('ec',{ namedCurve:'prime256v1' });
+  const sent = [];
+  let now = Date.now() + 2000;
+  let status = 201;
+  const { db, notifications, owner, member, pending, action } = await setup(t, {
+    vapidJwk: privateKey.export({ format:'jwk' }), subject: 'mailto:notify@example.test', now: () => now,
+    fetcher: async (url, init) => {
+      sent.push({ endpoint:url.href, method:init.method, redirect:init.redirect, body:init.body, headers:init.headers });
+      return new Response(null,{status});
+    },
+  });
+  assert.match(notifications.config().publicKey,/^[\w-]{87}$/);
+  const register = (user, token, muted = []) => notifications.request('moimin_push_register',
+    { p_endpoint:'https://fcm.googleapis.com/fcm/send/' + token, p_muted_rooms:muted },user.id);
+  assert.throws(() => notifications.request('moimin_push_register',{ p_endpoint:'https://internal.example/wpush/1' }, member.id), { status:400 });
+  assert.throws(() => notifications.request('moimin_push_register',{ p_endpoint:'https://fcm.googleapis.com@other.example/fcm/send/xyz' }, member.id), { status:400 });
+  assert.throws(() => register(member,'bad-mute',['wrong:'+gid]), { status:400 });
+  register(owner,'not-the-sender');
+  register(pending,'pending-user');
+  const memberDevice = register(member,'member-inbox',[room]);
+  assert.equal(register(member,'member-inbox',[room]),memberDevice);
+  const otherMemberDevice = register(member,'member-mobile',[room]);
+  assert.throws(() => register(pending,'member-inbox'), { status:403 });
+  assert.throws(() => notifications.request('moimin_push_sync_muted',{ p_subscription_id:memberDevice,p_room_ids:[] },pending.id), { status:404 });
+  notifications.request('moimin_push_remove',{ p_subscription_id:memberDevice },pending.id);
+  action(owner,'send',{ id:randomUUID(),body:'모임 전체 대화는 음소거'});
+  await notifications.kick();
+  assert.equal(sent.length,0);
+  action(owner,'post',{ id:'notice-1',activityId:aid,title:'모이는 시간',body:'비공개 공지',category:'NOTICE'});
+  action(owner,'send',{ id:randomUUID(),activityId:aid,body:'비공개 내용'});
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM moimin_push_jobs').get().n,2,'a burst coalesces per device and exact room');
+  await notifications.kick();
+  assert.deepEqual(sent.map(row=>new URL(row.endpoint).pathname).sort(),['/fcm/send/member-inbox','/fcm/send/member-mobile']);
+  for(const row of sent){
+    assert.equal(row.method,'POST');
+    assert.equal(row.redirect,'error');
+    assert.equal(row.body,'');
+    assert.match(row.headers.Authorization,/^vapid t=/);
+    assert.ok(!JSON.stringify(row).includes('비공개'));
+  }
+  status=503;
+  action(owner,'send',{ id:randomUUID(),activityId:aid,body:'retry' });
+  await notifications.kick();
+  assert.equal(db.prepare('SELECT max(attempts) n FROM moimin_push_jobs').get().n,1);
+  const attempts=sent.length;
+  await notifications.kick();
+  assert.equal(sent.length,attempts);
+  now+=20_000;
+  status=410;
+  await notifications.kick();
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM moimin_push_devices WHERE uid=?').get(member.id).n,0);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM moimin_push_jobs').get().n,0);
+  register(member,'after-expiry');
+  action(owner,'send',{ id:randomUUID(),activityId:aid,body:'삭제한 계정에는 보내지 않아요.' });
+  notifications.revokeAccount(member.id);
+  await notifications.kick();
+  assert.equal(sent.length,attempts+2);
+
+  const grant = register(member,'about-to-leave');
+  action(owner,'send',{ id:randomUUID(),activityId:aid,body:'멤버 확인 뒤 보내요.' });
+  action(member,'leave');
+  const beforeLeave=sent.length;
+  await notifications.kick();
+  assert.equal(sent.length,beforeLeave);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM moimin_push_jobs WHERE device=?').get(grant).n,0);
+});
+
+test('alert reads survive a service restart, are owned by the recipient, and hide revoked rooms', async t => {
+  const { db, notifications, owner, member, pending, action } = await setup(t);
+  const msg=randomUUID();
+  action(owner,'send',{ id:msg,activityId:aid,body:'약속방에서 확인해요.' });
+  action(owner,'post',{ id:'notice-2',title:'새 공지',body:'모임 전체 공지예요.',category:'NOTICE' });
+  const replySource=randomUUID(), reply=randomUUID(), mention=randomUUID();
+  action(member,'send',{ id:replySource,activityId:aid,body:'일정 확인해 주세요.' });
+  action(owner,'send',{ id:reply,activityId:aid,body:'네, 확인했어요.',replyTo:replySource });
+  action(owner,'send',{ id:mention,activityId:aid,body:'@member 시간 변경',replyTo:replySource,mentions:[
+    { groupId:gid,roomId:noticeRoom,userId:member.id,start:0,end:7,text:'@member' },
+  ] });
+  const revived=notifications.request('moimin_alert_feed',{},member.id);
+  assert.deepEqual(revived.map(item=>item.type),['MENTION','REPLY','NOTICE']);
+  assert.equal(revived[0].messageId,mention);
+  assert.equal(revived[0].route,'activitychat-'+aid);
+  assert.equal(revived[2].noticeId,'notice-2');
+  assert.deepEqual(notifications.request('moimin_alert_feed',{},pending.id),[]);
+  const meeting=alertId(member.id,'message',noticeRoom,msg);
+  const notice=alertId(member.id,'notice',room,'notice-2');
+  assert.throws(() => notifications.request('moimin_alert_mark_read',{ p_alert_ids:[meeting] },pending.id),{status:400});
+  notifications.request('moimin_alert_mark_read',{ p_alert_ids:[alertId(member.id,'message',room,msg),alertId(member.id,'notice',noticeRoom,'notice-2')] },member.id);
+  assert.deepEqual(notifications.request('moimin_alert_reads',{},member.id),[]);
+  notifications.request('moimin_alert_mark_read',{ p_alert_ids:[meeting,notice] },member.id);
+  const restarted=createLocalNotifications(db);
+  t.after(()=>restarted.close());
+  assert.deepEqual(restarted.request('moimin_alert_reads',{},member.id).sort(),[meeting,notice].sort());
+  assert.deepEqual(restarted.request('moimin_alert_reads',{},owner.id),[]);
+  assert.deepEqual(restarted.request('moimin_alert_reads',{},pending.id),[]);
+  action(member,'leave');
+  assert.deepEqual(restarted.request('moimin_alert_reads',{},member.id),[]);
+  assert.deepEqual(restarted.request('moimin_alert_feed',{},member.id),[]);
+});
+
+test('a scoped server notice appears for a recipient and opens the exact room resource', () => {
+  const state=createEmptyState('member','멤버');
+  state.members.push({ id:'owner',name:'운영자' });
+  state.groups.push({ id:gid,name:'동네 책방',ownerId:'owner',memberIds:['owner','member'],sourceKind:'SERVER' });
+  state.posts.push({ id:'post-2',groupId:gid,authorId:'owner',title:'모임 안내',body:'정해진 시간에 만나요.',category:'NOTICE',createdAt:new Date(Date.now()-1000).toISOString(),likes:[],comments:[] });
+  const [notice]=selectConversationNotifications(state,'member');
+  assert.equal(notice.type,'NOTICE');
+  assert.equal(notice.noticeId,'post-2');
+  assert.equal(notice.roomId,room);
+  assert.equal(selectRoomResources(state,'member',gid).notices[0].title,'모임 안내');
+  assert.deepEqual(selectConversationNotifications(state,'owner'),[]);
+});
+
+
+test('local notification RPCs require matching sessions and signal only the reader’s other sessions', async t => {
+  const root=realpathSync(tmpdir());
+  const directory=mkdtempSync(join(root,'moimin-notify-'));
+  const api=createLocalApi({ directory, notifications:{ vapidJwk:'',subject:'' } });
+  await new Promise(resolve=>api.server.listen(0,'127.0.0.1',resolve));
+  const origin='http://127.0.0.1:'+api.server.address().port;
+  t.after(async()=>{
+    await api.close();
+    assert.equal(dirname(realpathSync(directory)),root);
+    assert.match(basename(directory),/^moimin-notify-[a-zA-Z0-9]{6}$/);
+    rmSync(directory,{recursive:true});
+  });
+  const send=(path,data,cookie,actor)=>{
+    const headers={ Origin:origin,'Content-Type':'application/json','X-Requested-With':'Spotlog' };
+    if(cookie) headers.Cookie=cookie;
+    if(actor) headers['X-Moimin-Actor']=actor;
+    return fetch(origin+'/api/'+path,{ method:'POST',headers,body:JSON.stringify(data) });
+  };
+  async function login(user) {
+    const response=await send('account/email/sign-in',{ email:user.email,password:user.password });
+    assert.equal(response.status,200);
+    return { ...user, cookie:response.headers.get('set-cookie').split(';')[0] };
+  }
+  async function user(name) {
+    const password='sample-'+randomUUID();
+    return { ...await api.auth.provision({ email:name+'@example.test', password, displayName:name }),password };
+  }
+  const [owner,member]=await Promise.all(['owner','member'].map(user));
+  const sender=await login(owner), reader=await login(member), otherDevice=await login(member);
+  assert.deepEqual(await (await fetch(origin+'/api/push/config')).json(),{publicKey:''});
+  const disabled=await send('rpc/moimin_push_register',{ p_endpoint:'https://fcm.googleapis.com/fcm/send/fixture',p_muted_rooms:[] },reader.cookie,reader.id);
+  assert.equal(disabled.status,503);
+  const command=(actor,p_action,p_data)=>api.groups.command(actor,{ p_group_id:gid,p_action,p_data });
+  command(owner,'publish',group);
+  command(member,'join',{ revision:1,joinMode:'APPROVAL' });
+  command(owner,'approve',{ userId:member.id });
+  const message=randomUUID();
+  command(owner,'send',{ id:message,body:'모임에서 만나기로 했어요.' });
+  const marker=alertId(member.id,'message',room,message);
+  const mark={ p_alert_ids:[marker] };
+  assert.equal((await send('rpc/moimin_alert_mark_read',mark)).status,401);
+  assert.equal((await send('rpc/moimin_alert_mark_read',mark,sender.cookie,reader.id)).status,401);
+  const streams=await Promise.all([otherDevice,sender].map(actor=>fetch(origin+'/api/events?actorId='+actor.id,{
+    headers:{Cookie:actor.cookie},signal:AbortSignal.timeout(5000),
+  })));
+  for(const stream of streams) assert.equal(stream.status,200);
+  const [sameAccount,otherAccount]=streams.map(stream=>stream.body.getReader());
+  await Promise.all([sameAccount.read(),otherAccount.read()]);
+  try {
+    const marked=await send('rpc/moimin_alert_mark_read',mark,reader.cookie,reader.id);
+    assert.equal(marked.status,200);
+    assert.match(new TextDecoder().decode((await sameAccount.read()).value),/"kind":"alert-read"/);
+    const denied=await Promise.race([otherAccount.read().then(()=>false),new Promise(resolve=>setTimeout(()=>resolve(true),30))]);
+    assert.equal(denied,true);
+    const listed=await send('rpc/moimin_alert_reads',{},otherDevice.cookie,reader.id);
+    assert.deepEqual(await listed.json(),[marker]);
+  } finally {
+    await Promise.all([sameAccount.cancel(),otherAccount.cancel()]);
+  }
+});
+
+
+test('FCM sends per-install generic data, ACL checks the opaque exact-room target, and revokes registration', async t => {
+  const { publicKey,privateKey } = generateKeyPairSync('rsa',{ modulusLength:2048 });
+  const project='moimin-notification-fixture';
+  const email='moimin-sender@moimin-notification-fixture.iam.gserviceaccount.com';
+  const serviceAccount={ type:'service_account', project_id:project, client_email:email,
+    private_key_id:'ab123456cd123456',
+    private_key:privateKey.export({ format:'pem',type:'pkcs8' }),
+    token_uri:'https://ignored.example/token',
+  };
+  const calls=[];
+  const responses=[];
+  const { db,notifications,owner,member,pending,action } = await setup(t,{
+    now:()=>Date.now()+1000,
+    fcm:{ serviceAccount,fetcher:async (url,request)=>{
+      assert.equal(request.redirect,'error');
+      if (url==='https://oauth2.googleapis.com/token') {
+        const [header,claims,sig]=request.body.get('assertion').split('.');
+        assert.equal(verify('RSA-SHA256',Buffer.from(header+'.'+claims),publicKey,Buffer.from(sig,'base64url')),true);
+        assert.deepEqual(JSON.parse(Buffer.from(header,'base64url')),{alg:'RS256',typ:'JWT',kid:serviceAccount.private_key_id});
+        const jwt=JSON.parse(Buffer.from(claims,'base64url'));
+        assert.equal(jwt.iss,email);
+        assert.equal(jwt.aud,url);
+        assert.equal(jwt.scope,'https://www.googleapis.com/auth/firebase.messaging');
+        assert.equal(jwt.exp-jwt.iat,3600);
+        calls.push('authorize');
+        return Response.json({access_token:'fixture-fcm-credential',expires_in:3600});
+      }
+      assert.equal(url,'https://fcm.googleapis.com/v1/projects/'+project+'/messages:send');
+      assert.equal(request.headers.Authorization,'Bearer fixture-fcm-credential');
+      const body=JSON.parse(request.body);
+      calls.push('send');
+      responses.push(body.message);
+      if (responses.length>2) return Response.json({error:{details:[
+        {'@type':'type.googleapis.com/google.firebase.fcm.v1.FcmError',errorCode:'UNREGISTERED'},
+      ]}},{status:404});
+      return Response.json({name:'projects/fixture/messages/1'});
+    }},
+  });
+  const install=randomUUID();
+  const registration=(token,id=install,p=project)=>({p_installation_id:id,p_project:p,p_token:token});
+  const token='fcm-fake:android-notification-token';
+  assert.throws(()=>notifications.request('moimin_android_push_register',registration(token,install,'other-project'),member.id),{status:400});
+  assert.throws(()=>notifications.request('moimin_android_push_register',registration('https://untrusted.example/token'),member.id),{status:400});
+  assert.deepEqual(notifications.request('moimin_android_push_status',registration(token),member.id),{available:true,enabled:false});
+  assert.deepEqual(notifications.request('moimin_android_push_register',registration(token),member.id),{ok:true});
+  assert.deepEqual(notifications.request('moimin_android_push_status',registration(token),member.id),{available:true,enabled:true});
+  assert.throws(()=>notifications.request('moimin_android_push_register',registration(token,randomUUID()),pending.id),{status:403});
+  const first=randomUUID();
+  action(owner,'send',{id:first,activityId:aid,body:'실제 비공개 대화 내용'});
+  await notifications.kick();
+  assert.deepEqual(calls,['authorize','send']);
+  const popup=responses[0];
+  assert.equal(popup.token,token);
+  assert.equal(popup.notification,undefined);
+  assert.deepEqual(Object.keys(popup.data).sort(),['target','type']);
+  assert.equal(popup.data.type,'MOIMIN_INBOX');
+  assert.notEqual(popup.data.target,first);
+  assert.ok(!JSON.stringify(popup).includes('실제 비공개 대화'));
+  const open={p_installation_id:install,p_target:popup.data.target};
+  assert.deepEqual(notifications.request('moimin_android_push_open',open,member.id),{
+    groupId:gid,activityId:aid,entryId:first,notice:false,
+  });
+  assert.throws(()=>notifications.request('moimin_android_push_open',open,owner.id),{status:404});
+  assert.throws(()=>notifications.request('moimin_android_push_open',{...open,p_installation_id:randomUUID()},member.id),{status:404});
+  const notice={id:'private-fcm-notice',activityId:aid,title:'독서실',body:'비공개 공지예요.',category:'NOTICE'};
+  action(owner,'post',notice);
+  await notifications.kick();
+  assert.deepEqual(calls,['authorize','send','send']);
+  assert.deepEqual(notifications.request('moimin_android_push_open',{...open,p_target:responses[1].data.target},member.id),{
+    groupId:gid,activityId:aid,entryId:notice.id,notice:true,title:notice.title,body:notice.body,
+  });
+  const discarded=randomUUID();
+  action(owner,'send',{id:discarded,activityId:aid,body:'휴지통 이동 후에는 전달 금지'});
+  db.prepare("UPDATE clubs SET profile=json_set(profile,'$.temporaryRoom.disposition','TRASH') WHERE id=?").run(gid);
+  assert.throws(()=>notifications.request('moimin_android_push_open',open,member.id),{status:404});
+  assert.deepEqual(notifications.request('moimin_alert_feed',{},member.id),[]);
+  await notifications.kick();
+  assert.equal(responses.length,2);
+  db.prepare("UPDATE clubs SET profile=json_remove(profile,'$.temporaryRoom') WHERE id=?").run(gid);
+  action(owner,'send',{id:randomUUID(),body:'만료된 등록'});
+  await notifications.kick();
+  assert.equal(db.prepare("SELECT count(*) n FROM moimin_push_devices WHERE provider='ANDROID'").get().n,0);
+  assert.throws(()=>notifications.request('moimin_android_push_open',open,member.id),{status:404});
+  notifications.request('moimin_android_push_register',registration(token),member.id);
+  notifications.request('moimin_android_push_register',registration(token+'-rotated'),member.id);
+  assert.equal(db.prepare("SELECT count(*) n FROM moimin_push_devices WHERE provider='ANDROID'").get().n,1);
+  notifications.request('moimin_android_push_remove',{p_installation_id:install},member.id);
+  assert.equal(db.prepare("SELECT count(*) n FROM moimin_push_devices WHERE provider='ANDROID'").get().n,0);
+});

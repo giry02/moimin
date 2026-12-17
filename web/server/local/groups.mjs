@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync, unlinkSync, readdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -7,6 +7,13 @@ import { isSafeTogetherImageUrl, isTogetherPhotoAttachments } from '../../src/to
 import { isChatMemberMentions } from '../../src/together/chatMentions.ts';
 import { isChatStickerId } from '../../src/together/chatExpressionContract.ts';
 import { ALLOWED_MESSAGE_REACTIONS } from '../../src/together/chatActions.ts';
+import { activityPlaceById, applyActivityPlaceAction } from '../../src/together/activityPlaces.ts';
+import { applyActivityRepeatPreview, selectActivityParticipation, setActivityWaitlist } from '../../src/together/activityParticipation.ts';
+import { createWorkspaceTools, workspaceToolActions } from './workspace-tools.mjs';
+import { setGroupParticipation } from '../../src/together/model.ts';
+import { isGroupJoinFields, normalizeGroupJoinFields, validateGroupJoinDraft } from '../../src/together/groupJoining.ts';
+import { createTemporaryRoom, closeTemporaryRoom, restoreTemporaryRoom, expireTemporaryRooms } from '../../src/together/temporaryRooms.ts';
+import { createSettlements } from './settlements.mjs';
 
 export function check(ok, status = 400, code = '22023') {
   if (!ok) throw Object.assign(new Error(code), { status, code });
@@ -50,10 +57,20 @@ export function createGroups(db, objects) {
       PRIMARY KEY(gid,uid)
     ) STRICT;
     CREATE INDEX IF NOT EXISTS member_clubs ON people(uid,status,gid);
+    CREATE TABLE IF NOT EXISTS join_profiles(
+      gid TEXT NOT NULL, uid TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(gid,uid),
+      FOREIGN KEY(gid,uid) REFERENCES people(gid,uid) ON DELETE CASCADE
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS appointments(
       id TEXT PRIMARY KEY, gid TEXT NOT NULL REFERENCES clubs ON DELETE CASCADE, payload TEXT NOT NULL
     ) STRICT;
     CREATE INDEX IF NOT EXISTS appointment_club ON appointments(gid);
+    CREATE TABLE IF NOT EXISTS group_invites(
+      gid TEXT NOT NULL REFERENCES clubs ON DELETE CASCADE, aid TEXT NOT NULL,
+      digest TEXT NOT NULL UNIQUE, issuer TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      expires INTEGER NOT NULL, accepted_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+      consumed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(gid,aid)
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS entries(
       seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, gid TEXT NOT NULL REFERENCES clubs ON DELETE CASCADE,
       aid TEXT NOT NULL, kind TEXT NOT NULL, author TEXT REFERENCES users ON DELETE SET NULL, payload TEXT NOT NULL
@@ -104,6 +121,7 @@ export function createGroups(db, objects) {
   const one = (sql,...args) => db.prepare(sql).get(...args);
   const all = (sql,...args) => db.prepare(sql).all(...args);
   const run = (sql,...args) => db.prepare(sql).run(...args);
+  const workspaceTools = createWorkspaceTools(db, {check,allowed,current,id,uuid,text,encode,validate,active,member:(gid,uid)=>member(gid,uid),setVenueCoordinates,catalogPlaces});
   function collect() {
     for (const {id:key} of all('SELECT id FROM garbage LIMIT 200')) {
       if (!uuid(key)) continue;
@@ -115,7 +133,11 @@ export function createGroups(db, objects) {
     if (uuid(key) && !one('SELECT 1 FROM media WHERE id=?',key)) run('INSERT OR IGNORE INTO garbage VALUES(?)',key);
   }
   collect();
-  const member = (gid,uid) => !!uid && !!one("SELECT 1 FROM people WHERE gid=? AND uid=? AND status='APPROVED'",gid,uid);
+  const membershipForRead = db.prepare(`SELECT 1 FROM people p JOIN clubs c ON c.id=p.gid
+    WHERE p.gid=? AND p.uid=? AND p.status='APPROVED'
+      AND (c.owner=p.uid OR coalesce(json_extract(c.profile,'$.temporaryRoom.disposition'),'')<>'TRASH')`);
+  const member = (gid,uid) => !!uid && !!membershipForRead.get(gid,uid);
+  const settlements = createSettlements(db,{check,member,replacePhoto:cover});
   async function media(key, uid) {
     check(uuid(key),404);
     const item = one('SELECT m.*, c.published FROM media m JOIN clubs c ON m.gid=c.id WHERE m.id=?',key);
@@ -218,13 +240,13 @@ export function createGroups(db, objects) {
     run('INSERT INTO chat_reads VALUES(?,?,?,?) ON CONFLICT(gid,aid,uid)'
       + ' DO UPDATE SET seq=excluded.seq WHERE excluded.seq>chat_reads.seq',gid,aid,uid,message.seq);
   }
-  function groupFeed(uid,gid) {
+  function groupFeed(uid,gid,roomTools=false) {
     const rows=gid ? all('SELECT * FROM clubs WHERE id=?',gid)
       : all("SELECT * FROM clubs WHERE published=1 OR id IN (SELECT gid FROM people WHERE uid=? AND status='APPROVED') ORDER BY id IN (SELECT gid FROM people WHERE uid=? AND status='APPROVED') DESC, created DESC LIMIT 300",uid,uid);
     return rows.flatMap(g=>{
       const joined=member(g.id,uid), owner=g.owner===uid;
       if (!joined && !g.published || uid && one("SELECT 1 FROM people WHERE gid=? AND uid=? AND status='BLOCKED'",g.id,uid)) return [];
-      const profile=JSON.parse(g.profile);
+      const { interestPlaceIds, standaloneCreationDigest: _creation, ...profile }=JSON.parse(g.profile);
       const ownRoom=['HOBBY','GUIDE'].includes(profile.kind);
       const members=joined?all(`
         SELECT p.uid AS id,CASE WHEN ? THEN coalesce(nullif(p.nickname,''),u.display_name) ELSE u.display_name END AS name,
@@ -232,18 +254,19 @@ export function createGroups(db, objects) {
         FROM people p JOIN users u ON u.id=p.uid WHERE p.gid=? AND p.status='APPROVED'
       `,+ownRoom,g.id).map(row=>compact({...row,avatar:row.avatar || undefined})):[];
       const applications=uid?all(`
-        SELECT uid AS userId,nickname AS name,status,intro AS message,mode AS joinMode,created AS createdAt
-        FROM people
-        WHERE gid=? AND mode='APPROVAL' AND status IN ('PENDING','APPROVED','DECLINED') AND (uid=? OR ?=1)
-        ORDER BY (status='PENDING') DESC, created DESC, uid
+        SELECT p.uid AS userId,p.nickname AS name,p.status,p.intro AS message,p.mode AS joinMode,p.created AS createdAt,j.payload
+        FROM people p LEFT JOIN join_profiles j ON p.gid=j.gid AND p.uid=j.uid
+        WHERE p.gid=? AND p.mode='APPROVAL' AND p.status IN ('PENDING','APPROVED','DECLINED') AND (p.uid=? OR ?=1)
+        ORDER BY (p.status='PENDING') DESC, p.created DESC, p.uid
         LIMIT 300
       `,g.id,uid,+owner)
-        .map(a=>({...a,id:g.id+':'+a.userId,groupId:g.id})):[];
+        .map(({payload,...a})=>({...a,id:g.id+':'+a.userId,groupId:g.id,...(payload ? JSON.parse(payload) : {})})):[];
       return [{...profile,id:g.id,ownerId:g.owner,published:!!g.published,revision:g.revision,createdAt:g.created,
         members,applications,memberCount:one("SELECT count(*) n FROM people WHERE gid=? AND status='APPROVED'",g.id).n,
         blockedMemberIds:owner?all("SELECT uid FROM people WHERE gid=? AND status='BLOCKED'",g.id).map(x=>x.uid):[],
         messages:joined?page(g.id,'','messages',null,null,gid?30:1).items:[],
-        ...(joined ? {unread:unread(g.id,'',uid)} : {})}];
+        ...(joined ? {interestPlaceIds:interestPlaceIds ?? [], unread:unread(g.id,'',uid)} : {}),
+        ...(joined && gid && roomTools ? {roomTools:workspaceTools.feed(gid,'',uid,true)} : {})}];
     });
   }
   function membershipRequests(uid) {
@@ -261,24 +284,87 @@ export function createGroups(db, objects) {
       + " ORDER BY (p.status='PENDING') DESC, p.created DESC, c.id LIMIT 300",uid);
     return {received, sent:sent.map(row=>({...row,openable:!!row.openable}))};
   }
+  const inviteDigest = token => {
+    check(typeof token==='string' && /^[a-f0-9]{64}$/.test(token));
+    return createHash('sha256').update(token,'ascii').digest('hex');
+  };
+  function inviteInfo(gid, token, uid) {
+    const invite=one(`
+      SELECT i.*, c.profile FROM group_invites i JOIN clubs c ON c.id=i.gid
+      WHERE i.digest=? AND i.gid=? AND i.issuer=c.owner AND i.expires>?
+    `,inviteDigest(token),gid,Date.now());
+    check(invite && !JSON.parse(invite.profile).archived
+      && (!invite.consumed || invite.issuer===uid || invite.accepted_by===uid && member(gid,uid)),404,'P0002');
+    allowed(!one("SELECT 1 FROM people WHERE gid=? AND uid=? AND status='BLOCKED'",gid,uid));
+    const activity=invite.aid ? one('SELECT payload FROM appointments WHERE gid=? AND id=?',gid,invite.aid) : null;
+    const appointment=activity ? JSON.parse(activity.payload) : undefined;
+    check(!invite.aid || appointment && active(appointment),404,'P0002');
+    return { invite, appointment };
+  }
+  function manageInvite(g, actor, action, d) {
+    if (action==='accept-invite') {
+      const { invite }=inviteInfo(g.id,d.token,actor.id);
+      if (member(g.id,actor.id)) return invite.aid;
+      current(!invite.consumed);
+      const changed=run('UPDATE group_invites SET consumed=1,accepted_by=? WHERE gid=? AND aid=? AND consumed=0',
+        actor.id,g.id,invite.aid).changes;
+      current(changed);
+      run("INSERT OR REPLACE INTO people VALUES(?,?,'APPROVED',?,'','DIRECT',?)",g.id,actor.id,text(actor.displayName.slice(0,40).replace(/[\ud800-\udbff]$/u,''),40,true),now());
+      return invite.aid;
+    }
+    allowed(g.owner===actor.id && member(g.id,actor.id));
+    const digest=inviteDigest(d.token);
+    if (action==='revoke-invite') {
+      const previous=one('SELECT aid FROM group_invites WHERE gid=? AND digest=?',g.id,digest);
+      check(previous,404,'P0002');
+      run('DELETE FROM group_invites WHERE gid=? AND digest=?',g.id,digest);
+      return previous.aid;
+    }
+    const aid=d.activityId || '';
+    const profile=JSON.parse(g.profile);
+    check(!aid || id(aid));
+    allowed(!profile.archived && (profile.spaceType!=='ACTIVITY' || aid));
+    if (aid) {
+      const activity=one('SELECT payload FROM appointments WHERE gid=? AND id=?',g.id,aid);
+      check(activity && active(JSON.parse(activity.payload)),404,'P0002');
+    }
+    const previous=one('SELECT digest FROM group_invites WHERE gid=? AND aid=?',g.id,aid);
+    if (previous?.digest===digest) return aid;
+    check(!one('SELECT 1 FROM group_invites WHERE digest=?',digest),409,'40001');
+    run(`INSERT INTO group_invites(gid,aid,digest,issuer,expires) VALUES(?,?,?,?,?)
+      ON CONFLICT(gid,aid) DO UPDATE SET digest=excluded.digest,issuer=excluded.issuer,
+      expires=excluded.expires,consumed=0,accepted_by=NULL`,g.id,aid,digest,actor.id,Date.now()+7*86400000);
+    return aid;
+  }
   function read(name,args,uid) {
     const gid=args.p_group_id || '', aid=args.p_activity_id || '';
     check((!gid||id(gid)) && (!aid||id(aid)));
-    if(name==='moimin_group_feed') return groupFeed(uid,gid);
+    if(name==='moimin_group_feed') return groupFeed(uid,gid,args.p_room_tools===true);
     allowed(uid);
+    if(name==='moimin_group_invite') {
+      check(gid && !aid);
+      const { invite, appointment }=inviteInfo(gid,args.p_token,uid);
+      const {name}=JSON.parse(invite.profile);
+      return { groupId:gid,name,expiresAt:new Date(invite.expires).toISOString(),
+        owner:invite.issuer===uid,alreadyMember:member(gid,uid),used:Boolean(invite.consumed),
+        ...(appointment ? { activityId:appointment.id, activityTitle:appointment.title } : {}) };
+    }
+    if (name==='moimin_settlement_ledger') return settlements.read(gid,aid,uid);
     if(name==='moimin_membership_requests') {
       check(!gid && !aid);
       return membershipRequests(uid);
     }
     if(name==='moimin_workspace_feed') {
       const projection=aid ? 'a.payload' : "json_remove(a.payload,'$.journey')";
-      const activities=all('SELECT '+projection+" AS payload FROM appointments a JOIN people p ON p.gid=a.gid WHERE p.uid=? AND p.status='APPROVED' "+(aid?'AND a.id=? ':'')+(gid?'AND a.gid=? ':'')+'ORDER BY a.rowid DESC LIMIT 150',uid,...(aid?[aid]:[]),...(gid?[gid]:[])).map(a=>JSON.parse(a.payload));
+      const activities=all('SELECT '+projection+" AS payload FROM appointments a JOIN people p ON p.gid=a.gid JOIN clubs c ON c.id=a.gid WHERE p.uid=? AND p.status='APPROVED' AND (c.owner=p.uid OR coalesce(json_extract(c.profile,'$.temporaryRoom.disposition'),'')<>'TRASH') "+(aid?'AND a.id=? ':'')+(gid?'AND a.gid=? ':'')+'ORDER BY a.rowid DESC LIMIT 150',uid,...(aid?[aid]:[]),...(gid?[gid]:[])).map(a=>JSON.parse(a.payload));
       const group=gid || activities[0]?.groupId || '';
       const access=(gid || aid) && member(group,uid) && (!aid || activities.length);
       const previews=!gid && !aid ? activities.flatMap(a=>page(a.groupId,a.id,'messages',null,null,1).items) : [];
       const media=access?all("SELECT id,payload,author FROM entries WHERE gid=? AND kind='album' "+(aid?'AND aid=? ':'')+'ORDER BY seq DESC LIMIT 60',group,...(aid?[aid]:[]))
         .map(row=>({...JSON.parse(row.payload),authorId:row.author,comments:comments(row.id)})).reverse():[];
+      const {tasks,polls}=workspaceTools.feed(gid||aid ? group : '',aid,uid,access);
       return {activities:activities.map(a=>({...a,unread:unread(a.groupId,a.id,uid)})),
+        ...(tasks.length ? {tasks} : {}), ...(polls.length ? {polls} : {}),
         previews,media,posts:access?page(group,aid,'posts').items:[],messages:aid && access?page(group,aid,'messages').items:[]};
     }
     allowed(member(gid,uid));
@@ -293,38 +379,130 @@ export function createGroups(db, objects) {
     }
     check(false,404);
   }
-  function publish(gid, actor, g, d) {
+  function saveGroup(gid, actor, g, d, action) {
     if (g) allowed(g.owner===actor.id);
-    current(d.revision===(g?.revision ?? 0));
-    const profile=pick(d,['name','kind','region','introduction']);
-    text(profile.name,100,true); text(profile.region,100,true); text(profile.introduction,5000,true);
-    check(Array.isArray(d.publicActivities) && d.publicActivities.length<=30 && d.discovery && Array.isArray(d.discovery.topics));
+    if (action==='edit-group') check(g,404,'P0002');
+    const previous=g ? JSON.parse(g.profile) : {};
+    allowed(previous.spaceType!=='ACTIVITY');
+    const published=action==='publish' || action==='edit-group' && Boolean(g.published);
+    const metadata=['name','kind','region','introduction','discovery','joinFields'];
+    const profile={...pick(previous,['interestPlaceIds','sampleSourceId','joinFields']),
+      ...pick(d,['name','kind','region','introduction'])};
+    text(profile.name,100,true); text(profile.region,100,published); text(profile.introduction,5000,published);
+    check(d.discovery && Array.isArray(d.discovery.topics));
     profile.discovery=pick(d.discovery,['topics','subtopics','district','style','recruitment','welcome','joinGuide','neighborhood','joinMode']);
+    if (action==='create-group') profile.discovery.recruitment='PAUSED';
     check(['APPROVAL','DIRECT'].includes(profile.discovery.joinMode));
-    profile.publicActivities=d.publicActivities.map(a=>{
-      check(a && a.groupId===gid && id(a.id) && ['PLANNED','COMPLETED'].includes(a.status));
-      return pick(a,['id','groupId','title','date','endDate','description','status','kind','startTime','endTime']);
-    });
-    validate('groups',{...profile,id:gid,ownerId:actor.id,memberIds:[actor.id],managerIds:[],visibility:'PUBLIC',
-      promotionPublished:true,archived:false,cover:'',promotionActivitySnapshots:profile.publicActivities});
+    if (Object.hasOwn(d,'joinFields')) {
+      check(isGroupJoinFields(d.joinFields));
+      profile.joinFields=d.joinFields;
+    }
+    if (action==='publish') {
+      check(Array.isArray(d.publicActivities) && d.publicActivities.length<=30);
+      profile.publicActivities=d.publicActivities.map(a=>{
+        check(a && a.groupId===gid && id(a.id) && ['PLANNED','COMPLETED'].includes(a.status));
+        return pick(a,['id','groupId','title','date','endDate','description','status','kind','startTime','endTime']);
+      });
+    } else profile.publicActivities=previous.publicActivities ?? [];
+    validate('groups',{...profile,id:gid,ownerId:actor.id,memberIds:[actor.id],managerIds:[],visibility:published?'PUBLIC':'PRIVATE',
+      promotionPublished:published,archived:false,cover:'',promotionActivitySnapshots:profile.publicActivities});
+    if (g && action==='create-group') {
+      current(!g.published && g.revision===1 && d.revision===0 && !d.cover && !previous.cover
+        && JSON.stringify(pick(previous,metadata))===JSON.stringify(pick(profile,metadata)));
+      return;
+    }
+    current(d.revision===(g?.revision ?? 0));
     if(!g) {
-      run("INSERT INTO clubs VALUES(?,?,1,0,?,'{}')",gid,actor.id,now());
+      run("INSERT INTO clubs VALUES(?,?,0,0,?,'{}')",gid,actor.id,now());
       run("INSERT INTO people VALUES(?,?,'APPROVED',?,'','DIRECT',?)",gid,actor.id,text(d.nickname || actor.displayName,40,true),now());
     }
-    profile.cover=cover(gid,actor.id,'cover',d.cover);
-    run('UPDATE clubs SET profile=?,published=1,revision=revision+1 WHERE id=?',encode(profile,65000),gid);
+    profile.cover=Object.hasOwn(d,'cover') ? cover(gid,actor.id,'cover',d.cover) : previous.cover || '';
+    run('UPDATE clubs SET profile=?,published=?,revision=revision+1 WHERE id=?',encode(profile,65000),+published,gid);
     if (d.nickname) run('UPDATE people SET nickname=? WHERE gid=? AND uid=?',text(d.nickname,40,true),gid,actor.id);
   }
+  function createStandalone(gid, actor, existing, input) {
+    const data=input.appointment;
+    check(data && typeof data==='object' && id(data.id) && data.id!==gid);
+    const digest=createHash('sha256').update(JSON.stringify(input)).digest('hex');
+    if (existing) {
+      allowed(existing.owner===actor.id);
+      const profile=JSON.parse(existing.profile);
+      current(profile.spaceType==='ACTIVITY' && profile.standaloneCreationDigest===digest
+        && one('SELECT 1 FROM appointments WHERE gid=? AND id=?',gid,data.id));
+      return data.id;
+    }
+    let temporaryRoom;
+    if (input.temporary !== undefined) {
+      const state={ ...empty, groups:[], activities:[], members:[{id:actor.id}] };
+      try { createTemporaryRoom(state,actor.id,input.temporary); } catch { check(false); }
+      check(state.activities[0].title===data.title && state.activities[0].date===(data.date||'')
+        && (state.activities[0].startTime||'')===(data.startTime||'') && (data.kind||'MEETUP')==='MEETUP');
+      temporaryRoom=state.groups[0].temporaryRoom;
+    }
+    const profile={ name:text(data.title,180,true).trim(), region:text(input.region||'',100).trim(),
+      introduction:text(data.description||'',5000), kind:input.kind==='FAMILY'?'FAMILY':'FRIENDS', cover:'',
+      publicActivities:[], spaceType:'ACTIVITY', archived:false, standaloneCreationDigest:digest,
+      discovery:{topics:['SOCIAL'],district:'',style:'NEIGHBORHOOD',recruitment:'PAUSED',welcome:'',joinGuide:'',joinMode:'APPROVAL'},
+      ...(temporaryRoom && {temporaryRoom}) };
+    run('INSERT INTO clubs VALUES(?,?,0,1,?,?)',gid,actor.id,now(),encode(profile));
+    run("INSERT INTO people VALUES(?,?,'APPROVED',?,'','DIRECT',?)",gid,actor.id,text(actor.displayName,40,true),now());
+    appointment({id:gid,owner:actor.id,profile:encode(profile)},actor.id,'create-appointment',data);
+    return data.id;
+  }
+
+  function manageTemporary(g, uid, aid, action, data={}) {
+    const profile=JSON.parse(g.profile);
+    const rows=all('SELECT payload FROM appointments WHERE gid=? LIMIT 2',g.id);
+    check(profile.temporaryRoom && rows.length===1,404,'P0002');
+    const activity=JSON.parse(rows[0].payload);
+    check(!aid || activity.id===aid,404,'P0002');
+    const state=participationState(g,[activity]);
+    const item=state.groups[0];
+    Object.assign(item,{spaceType:profile.spaceType,temporaryRoom:profile.temporaryRoom,archived:Boolean(profile.archived)});
+    if (action==='expire-temporary') {
+      if (!expireTemporaryRooms(state)) return null;
+    } else {
+      allowed(g.owner===uid && member(g.id,uid));
+      current(activity.revision===data.revision);
+      try {
+        if (action==='restore-temporary') restoreTemporaryRoom(state,uid,g.id,activity.id,data.revision);
+        else closeTemporaryRoom(state,uid,g.id,activity.id,data.revision,data.disposition);
+      } catch { check(false); }
+    }
+    profile.archived=item.archived;
+    profile.temporaryRoom=item.temporaryRoom;
+    run('UPDATE clubs SET profile=?,revision=revision+1 WHERE id=?',encode(profile),g.id);
+    run('UPDATE appointments SET payload=? WHERE id=?',encode(activity),activity.id);
+    run('DELETE FROM group_invites WHERE gid=?',g.id);
+    return {groupId:g.id,activityId:activity.id,kind:action};
+  }
+
+  db.exec(`CREATE INDEX IF NOT EXISTS clubs_temporary_deadline
+    ON clubs(json_extract(profile,'$.temporaryRoom.expiresAt'), id)
+    WHERE json_type(profile,'$.temporaryRoom.expiresAt')='text'
+      AND json_extract(profile,'$.temporaryRoom.closedAt') IS NULL`);
+  const dueTemporary=db.prepare(`SELECT * FROM clubs WHERE json_type(profile,'$.temporaryRoom.expiresAt')='text'
+    AND json_extract(profile,'$.temporaryRoom.expiresAt')<=?
+    AND json_extract(profile,'$.temporaryRoom.closedAt') IS NULL
+    ORDER BY json_extract(profile,'$.temporaryRoom.expiresAt'), id LIMIT 100`);
+  function closeDueTemporary() {
+    const rows=dueTemporary.all(now());
+    if (!rows.length) return [];
+    return transaction(()=>rows.map(g=>manageTemporary(g,'','','expire-temporary')).filter(Boolean));
+  }
+
   function releaseSeats(gid,uid) {
+    workspaceTools.removeMember(gid,uid);
     for (const row of all('SELECT id,payload FROM appointments WHERE gid=?',gid)) {
       const data=JSON.parse(row.payload);
-      if (data.leadId!==uid && !data.editorIds.includes(uid) && !Object.hasOwn(data.participants,uid) && !data.arrivedIds.includes(uid)) continue;
+      if (data.leadId!==uid && !data.editorIds.includes(uid) && !Object.hasOwn(data.participants,uid) && !data.arrivedIds.includes(uid) && !data.waitlist?.includes(uid)) continue;
       if (data.leadId===uid) {
         data.leadId='former-member';
         if (data.journey) data.journey.author='모임';
       }
       data.editorIds=data.editorIds.filter(id=>id!==uid);
       data.arrivedIds=data.arrivedIds.filter(id=>id!==uid);
+      if (data.waitlist) data.waitlist=data.waitlist.filter(id=>id!==uid);
       delete data.participants[uid];
       data.revision++;
       run('UPDATE appointments SET payload=? WHERE id=?',encode(data),row.id);
@@ -334,12 +512,21 @@ export function createGroups(db, objects) {
     const gid=g.id,uid=actor.id;
     if(action==='leave' && member(gid,uid) && uid!==g.owner) releaseSeats(gid,uid);
     if(action==='join') {
-      const {discovery}=JSON.parse(g.profile);
+      const {discovery,joinFields}=JSON.parse(g.profile);
       const prev=one('SELECT status FROM people WHERE gid=? AND uid=?',gid,uid);
       allowed(g.published && discovery.recruitment==='OPEN' && (!prev || prev.status==='DECLINED'));
       current(d.revision===g.revision && d.joinMode===discovery.joinMode);
+      let joinProfile;
+      const fields=normalizeGroupJoinFields(joinFields);
+      if (d.joinProfile!==undefined) {
+        try { joinProfile=validateGroupJoinDraft(d.joinProfile,fields); }
+        catch { check(false); }
+      }
       run('INSERT OR REPLACE INTO people VALUES(?,?,?,?,?,?,?)',gid,uid,d.joinMode==='DIRECT'?'APPROVED':'PENDING',
-        text(d.nickname?.trim() || actor.displayName,40,true),text(d.message || '',500),d.joinMode,now());
+        text((joinProfile?.nickname ?? d.nickname)?.trim() || actor.displayName,40,true),
+        text((joinProfile?.introduction ?? d.message) || '',500),d.joinMode,now());
+      if (joinProfile) run('INSERT INTO join_profiles VALUES(?,?,?)',gid,uid,
+        encode({joinProfile,joinQuestions:fields.questions},4000));
     } else if(action==='withdraw'||action==='leave') {
       allowed(uid!==g.owner && run('DELETE FROM people WHERE gid=? AND uid=? AND status=?',gid,uid,action==='leave'?'APPROVED':'PENDING').changes);
     } else {
@@ -360,29 +547,129 @@ export function createGroups(db, objects) {
       }
     }
   }
+  function catalogPlaces() {
+    const saved=one("SELECT payload FROM sample_catalog WHERE section='places' AND length(payload)<=2000000");
+    return saved ? JSON.parse(saved.payload).filter(place => place && id(place.id) && !place.personal && typeof place.name==='string') : [];
+  }
+  function groupPlace(g, d) {
+    check(id(d.placeId) && typeof d.selected==='boolean');
+    const profile=JSON.parse(g.profile);
+    const places=profile.interestPlaceIds ?? [];
+    if (places.includes(d.placeId)===d.selected) return;
+    if (d.selected) {
+      check(places.length<100 && catalogPlaces().some(place=>place.id===d.placeId));
+      profile.interestPlaceIds=[...places,d.placeId];
+    } else profile.interestPlaceIds=places.filter(placeId=>placeId!==d.placeId);
+    run('UPDATE clubs SET profile=? WHERE id=?',encode(profile,65000),g.id);
+  }
+  function setVenueCoordinates(activity, venue) {
+    for (const field of ['lat','lng','address']) {
+      if (venue?.[field]===undefined) delete activity[field];
+      else activity[field]=venue[field];
+    }
+  }
+  function changeActivityPlace(g, actor, d) {
+    check(id(d.activityId) && Number.isSafeInteger(d.expectedRevision));
+    const row=one('SELECT payload FROM appointments WHERE id=? AND gid=?',d.activityId,g.id);
+    check(row,404,'P0002');
+    const activity=JSON.parse(row.payload);
+    current(d.expectedRevision===activity.revision);
+    allowed(active(activity));
+    const fields={
+      ADD_CANDIDATE:['placeId'],REMOVE_CANDIDATE:['placeId'],SET_VENUE:['placeId'],
+      ADD_STOP:['placeId','dayId'],REMOVE_STOP:['dayId','visitId'],MOVE_STOP:['dayId','visitId','direction'],
+    };
+    check(typeof d.type==='string' && Object.hasOwn(fields,d.type));
+    allowed(d.type==='ADD_CANDIDATE' || g.owner===actor.id || activity.leadId===actor.id || activity.editorIds.includes(actor.id));
+    if (fields[d.type].includes('placeId')) check(d.type==='SET_VENUE' && d.placeId===undefined || id(d.placeId));
+    if (fields[d.type].includes('dayId')) check(d.type==='ADD_STOP' && d.dayId===undefined || id(d.dayId) || typeof d.dayId==='string' && /^day:\d{1,3}$/.test(d.dayId));
+    if (fields[d.type].includes('visitId')) check(id(d.visitId));
+    if (d.type==='MOVE_STOP') check(d.direction===1 || d.direction===-1);
+    const {kind,region}=JSON.parse(g.profile);
+    const state={...empty, groups:[{id:g.id,ownerId:g.owner,kind,region,memberIds:[actor.id],managerIds:[],archived:false}],
+      members:[{id:actor.id,name:actor.displayName}], activities:[activity]};
+    const places=catalogPlaces();
+    try {
+      applyActivityPlaceAction(state,actor.id,{groupId:g.id,activityId:activity.id,expectedRevision:d.expectedRevision,
+        type:d.type,...pick(d,fields[d.type])},places);
+    } catch (error) {
+      if (error?.constructor!==Error) throw error;
+      check(false);
+    }
+    if (activity.revision===d.expectedRevision) return;
+    if (d.type==='SET_VENUE') {
+      setVenueCoordinates(activity,activity.venuePlaceId ? activityPlaceById(activity,places,activity.venuePlaceId) : undefined);
+    }
+    validate('activities',activity);
+    run('UPDATE appointments SET payload=? WHERE gid=? AND id=?',encode(activity),g.id,activity.id);
+  }
+  function participationState(g, activities) {
+    const approved=all("SELECT uid AS id FROM people WHERE gid=? AND status='APPROVED'",g.id);
+    return {...empty, groups:[{id:g.id,ownerId:g.owner,managerIds:[],memberIds:approved.map(row=>row.id),archived:false}],
+      members:approved, activities};
+  }
+  function repeatAppointments(g, uid, d) {
+    const { activityId, preview }=d;
+    check(id(activityId) && preview && typeof preview==='object' && id(preview.seriesId) && preview.seriesId.length<=125
+      && preview.actorId===uid && preview.groupId===g.id && preview.sourceActivityId===activityId);
+    const row=one('SELECT payload FROM appointments WHERE gid=? AND id=?',g.id,activityId);
+    check(row,404,'P0002');
+    const source=JSON.parse(row.payload);
+    allowed(active(source) && (g.owner===uid || source.leadId===uid || source.editorIds.includes(uid)));
+    const existing=all("SELECT payload FROM appointments WHERE gid=? AND json_extract(payload,'$.repeat.seriesId')=? LIMIT 9",g.id,preview.seriesId)
+      .map(item=>JSON.parse(item.payload));
+    const state=participationState(g,[source,...existing]);
+    try {
+      applyActivityRepeatPreview(state,uid,preview);
+    } catch (error) {
+      if (error?.constructor!==Error) throw error;
+      current(false);
+    }
+    for (const item of state.activities.slice(existing.length+1)) {
+      for (const field of ['lat','lng','address']) if (source[field]!==undefined) item[field]=source[field];
+      validate('activities',item);
+      current(!one('SELECT 1 FROM appointments WHERE id=?',item.id));
+      run('INSERT INTO appointments VALUES(?,?,?)',item.id,g.id,encode(item));
+    }
+  }
   function appointment(g, uid, action, d) {
     const create=action==='create-appointment', key=create?d.id:d.activityId;
     check(id(key));
     const existing=one('SELECT payload FROM appointments WHERE id=? AND gid=?',key,g.id);
     current(create?!existing:existing);
-    const item=create?{id:key,groupId:g.id,leadId:uid,revision:0,status:'PLANNED',participants:{[uid]:'JOINED'},editorIds:[],arrivedIds:[]}:JSON.parse(existing.payload);
-    if(action==='arrival'||action==='rsvp') {
+    const item=create?{id:key,groupId:g.id,leadId:uid,revision:0,status:'PLANNED',participants:JSON.parse(g.profile).spaceType==='ACTIVITY'?{}:{[uid]:'JOINED'},editorIds:[],arrivedIds:[]}:JSON.parse(existing.payload);
+    if(action==='arrival'||action==='rsvp'||action==='waitlist') {
       allowed(active(item));
+      const revision=item.revision;
       if(action==='arrival') {
         check(item.date===today());
         allowed(item.participants[uid]==='JOINED');
-        if(!item.arrivedIds.includes(uid)) item.arrivedIds.push(uid);
+        if (item.arrivedIds.includes(uid)) return;
+        item.arrivedIds.push(uid);
+        item.revision++;
       } else {
-        check(['JOINED','MAYBE','DECLINED'].includes(d.status));
-        item.participants[uid]=d.status;
-        current(!item.capacity || Object.values(item.participants).filter(v=>v==='JOINED').length<=item.capacity);
-        if(d.status!=='JOINED') item.arrivedIds=item.arrivedIds.filter(v=>v!==uid);
+        const state=participationState(g,[item]);
+        const view=selectActivityParticipation(state,uid,g.id,key);
+        current(view);
+        if (action==='waitlist') {
+          check(typeof d.join==='boolean');
+          current(!d.join || view.waitingPosition!==undefined || view.canJoinWaitlist);
+          setActivityWaitlist(state,uid,g.id,key,d.join);
+        } else {
+          check(['JOINED','MAYBE','DECLINED'].includes(d.status));
+          check(d.confirmWaitlist===undefined || d.confirmWaitlist===true && d.status==='JOINED');
+          current((d.status!=='JOINED' || view.canJoin) && (!d.confirmWaitlist || view.seatOffered));
+          setGroupParticipation(state,key,uid,d.status);
+          if(d.status!=='JOINED') item.arrivedIds=item.arrivedIds.filter(v=>v!==uid);
+        }
       }
+      if (item.revision===revision) return;
     } else {
       allowed(create || g.owner===uid || item.leadId===uid || item.editorIds.includes(uid));
       current(create || d.revision===item.revision);
       if(action==='appointment-status') item.status=d.status;
       else {
+        const oldVenue=item.venuePlaceId, oldMeetingPoint=item.meetingPoint;
         item.title=text(d.title,180,true);
         for(const field of ['meetingPoint','description','date','endDate']) item[field]=text(d[field]??'',field==='description'?5000:300);
         for(const date of [item.date,item.endDate]) if(date) check(/^\d{4}-\d\d-\d\d$/.test(date) && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0,10)===date);
@@ -398,16 +685,19 @@ export function createGroups(db, objects) {
           item.editorIds=[...new Set(d.editorIds)];
         }
         if(d.journey) { encode(d.journey,400000); item.journey=d.journey; }
+        if (item.venuePlaceId!==oldVenue || item.meetingPoint!==oldMeetingPoint) {
+          setVenueCoordinates(item,item.venuePlaceId ? activityPlaceById(item,catalogPlaces(),item.venuePlaceId) : undefined);
+        }
         if(Object.hasOwn(d,'cover')) item.cover=cover(g.id,uid,'appointment:'+key,d.cover)||undefined;
       }
+      item.revision++;
     }
-    item.revision++;
     validate('activities',item);
     if(create) run('INSERT INTO appointments VALUES(?,?,?)',key,g.id,encode(item));
     else {
       run('UPDATE appointments SET payload=? WHERE id=?',encode(item),key);
       const profile=JSON.parse(g.profile);
-      if (!['rsvp','arrival'].includes(action) && profile.publicActivities.some(a=>a.id===key)) {
+      if (['appointment-status','edit-appointment'].includes(action) && profile.publicActivities.some(a=>a.id===key)) {
         profile.publicActivities=profile.publicActivities.filter(a=>a.id!==key);
         run('UPDATE clubs SET profile=?,revision=revision+1 WHERE id=?',encode(profile),g.id);
       }
@@ -510,20 +800,38 @@ export function createGroups(db, objects) {
     const uid=actor.id;
     const g=one('SELECT * FROM clubs WHERE id=?',gid);
     let aid=d.activityId;
-    if(action==='publish') publish(gid,actor,g,d);
+    if (action==='create-standalone') aid=createStandalone(gid,actor,g,d);
+    else if (['publish','create-group','edit-group'].includes(action)) saveGroup(gid,actor,g,d,action);
     else {
       check(g,404,'P0002');
       if(['join','withdraw','leave','approve','decline','block','unblock','unpublish','transfer'].includes(action)) membership(g,actor,action,d);
+      else if (['create-invite','accept-invite','revoke-invite'].includes(action)) aid=manageInvite(g,actor,action,d);
+      else if (action==='close-temporary' || action==='restore-temporary') return manageTemporary(g,uid,aid,action,d);
       else {
         allowed(member(gid,uid));
-        if (action==='mark-read') {
+        const profile=JSON.parse(g.profile);
+        allowed(profile.spaceType!=='ACTIVITY' || (aid && action!=='create-appointment' && action!=='repeat-appointment'));
+        if (profile.archived && !['mark-read','settlement','post','like','comment','album-photo','album-comment','delete-message'].includes(action)) allowed(false);
+        if (workspaceToolActions.has(action)) {
+          workspaceTools.command(g,uid,action,d);
+        } else if (action==='settlement') {
+          check(!aid || id(aid));
+          settlements.change(gid,aid||'',uid,d.revision,d.change);
+        } else if (action==='mark-read') {
           markRead(gid,aid || '',uid,d.messageId);
+        } else if (action==='group-place') {
+          check(!aid);
+          groupPlace(g,d);
+        } else if (action==='activity-place') {
+          changeActivityPlace(g,actor,d);
         } else if (action==='avatar') {
           allowed(['HOBBY','GUIDE'].includes(JSON.parse(g.profile).kind));
           const ref='avatar:'+uid;
           check(typeof d.url==='string' && (d.url==='' || d.url.startsWith('data:image/') || d.url.startsWith('/api/media/')));
           cover(gid,uid,ref,d.url);
-        } else if(['create-appointment','edit-appointment','appointment-status','rsvp','arrival'].includes(action)) {
+        } else if (action==='repeat-appointment') {
+          repeatAppointments(g,uid,d);
+        } else if(['create-appointment','edit-appointment','appointment-status','rsvp','arrival','waitlist'].includes(action)) {
           appointment(g,uid,action,d);
           aid=aid||d.id;
         } else aid=writeEntry(g,uid,action,d)||aid;
@@ -543,6 +851,7 @@ export function createGroups(db, objects) {
       UNION SELECT e.gid FROM marks m JOIN entries e ON e.id=m.entry WHERE m.uid=?`,uid,uid,uid,uid,uid,uid);
     run('DELETE FROM clubs WHERE owner=?',uid);
     for (const {gid} of all('SELECT gid FROM people WHERE uid=?',uid)) releaseSeats(gid,uid);
+    workspaceTools.removeAuthor(uid);
     run("DELETE FROM entries WHERE author=? AND kind='album'",uid);
     for(const row of all('SELECT * FROM entries WHERE author=?',uid)) redact(row);
     run("UPDATE comments SET body='',uid=NULL WHERE uid=?",uid);
@@ -596,7 +905,7 @@ export function createGroups(db, objects) {
       throw err;
     } finally { staged=undefined; collect(); }
   }
-  return {read,member,media,collect,onDelete,
+  return {read,member,media,collect,onDelete,closeDueTemporary,
     importSample:load=>transaction(()=>load(storePhoto)),
     activityGroup:aid=>one('SELECT gid FROM appointments WHERE id=?',aid)?.gid,
     wasRelevant:(gid,uid)=>!!one('SELECT 1 FROM people WHERE gid=? AND uid=?',gid,uid),

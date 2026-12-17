@@ -44,13 +44,13 @@ interface Props {
   onPersonalRoute?: () => void;
   onVisitGuide?: () => void;
   onTool?: (tool: 'places' | 'dates' | 'departure' | 'plan') => void;
-  onVotePoll?: (pollId: string, optionId: string | null) => boolean;
-  onClosePoll?: (pollId: string) => boolean;
-  onConfirmPoll?: (pollId: string, optionId: string) => boolean;
+  onVotePoll?: (pollId: string, optionId: string | null) => boolean | Promise<boolean>;
+  onClosePoll?: (pollId: string) => boolean | Promise<boolean>;
+  onConfirmPoll?: (pollId: string, optionId: string) => boolean | Promise<boolean>;
   onEditPoll?: (pollId: string) => void;
   onApplyPollToActivity?: (pollId: string) => void;
   onParticipation?: (tool: 'poll' | 'games' | 'challenges', id?: string) => void;
-  onToggleTask?: (taskId: string) => boolean;
+  onToggleTask?: (taskId: string) => boolean | Promise<boolean>;
   onToggleMute?: () => void;
   onBack?: () => void;
   onOpenView?: (view: string) => void;

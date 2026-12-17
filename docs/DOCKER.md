@@ -13,7 +13,7 @@ docker compose logs --tail 100 moimin
 
 [스팟인모임 열기](http://127.0.0.1:8080/) · [서버 상태](http://127.0.0.1:8080/healthz)
 
-`/healthz`가 HTTP 204를 반환하면 웹 서버가 SQLite에 연결된 상태입니다. 포트를 바꾸려면 `MOIMIN_HTTP_PORT`를 설정하고 표시된 포트의 `127.0.0.1` 주소를 사용합니다. `localhost` 등 다른 주소로 접속하려면 `MOIMIN_ORIGIN`에 그 주소를 지정합니다.
+`/healthz`가 HTTP 204를 반환하면 웹 서버가 SQLite에 연결된 상태입니다. 새 볼륨은 등록된 공개 장소만 먼저 불러옵니다. 사용자·모임·대화 예시는 아래 별도 명령으로 넣습니다. 포트를 바꾸려면 `MOIMIN_HTTP_PORT`를 설정하고 표시된 포트의 `127.0.0.1` 주소를 사용합니다. `localhost` 등 다른 주소로 접속하려면 `MOIMIN_ORIGIN`에 그 주소를 지정합니다.
 
 ## 샘플 데이터 넣기
 
@@ -58,11 +58,38 @@ node web/server/local/migrate-media.mjs
 
 계정 전용 APK를 설치한 기기나 에뮬레이터를 ADB에 연결합니다. 기본 Docker 포트에서는 `adb reverse tcp:8793 tcp:8080`을 사용합니다. Windows 개발 서버의 API 포트가 8793이면 `adb reverse tcp:8793 tcp:8793`을 사용합니다. 같은 컴퓨터에 기기가 여럿 연결된 경우 `-s <기기 ID>`를 붙입니다.
 
-기존 모임, 약속, 대화, 후기, 사진과 공개 장소 목록을 읽는 API를 검수할 수 있습니다. 투표·할 일·초대 등 별도로 보관한 원본 예시는 해당 기능의 동기화 개발에 사용합니다.
+웹과 서버 연결용 APK에서 모임 및 약속 단위 정산, 투표, 준비물·할 일, 일회성 모임을 공유합니다. 내역·선택·담당·완료 상태는 SQLite에 보관하고 영수증 파일은 기존 비공개 사진 저장소에 보관합니다. 일회성 모임은 초대 링크로 입장하며, 종료하면 대화 작성을 막고 기록을 보관합니다. 만든 사람은 휴지통으로 이동하거나 보관함으로 복원할 수 있습니다.
+
+## 소셜 로그인과 Android 푸시
+
+- 카카오·네이버·구글은 `MOIMIN_OAUTH_<PROVIDER>_CLIENT_ID`와 `MOIMIN_OAUTH_<PROVIDER>_CLIENT_SECRET`을 설정합니다. 애플은 Services ID를 `MOIMIN_OAUTH_APPLE_CLIENT_ID`에 넣고 `MOIMIN_OAUTH_APPLE_TEAM_ID`, `MOIMIN_OAUTH_APPLE_KEY_ID`, `MOIMIN_OAUTH_APPLE_PRIVATE_KEY_FILE`을 지정합니다.
+- 제공사 콘솔의 콜백은 `https://<서비스 도메인>/api/account/oauth/<provider>/callback` 형식입니다. 마지막 경로는 `kakao`, `naver`, `google`, `apple` 중 하나입니다. 카카오와 구글은 ID 토큰을 발급할 수 있게 OpenID Connect를 활성화합니다. 신규 소셜 가입 화면에는 `MOIMIN_POLICIES_FILE`의 승인된 약관이 필요합니다.
+- Android 푸시는 Firebase Cloud Messaging HTTP v1을 사용합니다. Firebase Android 앱을 실제 APK의 패키지명으로 등록하고 Firebase 설정으로 APK를 빌드합니다. 같은 프로젝트의 서비스 계정 JSON을 컨테이너에서 읽을 수 있게 마운트하고 `MOIMIN_FCM_SERVICE_ACCOUNT_FILE`을 지정합니다. 서비스 계정과 대상 프로젝트가 다르면 `MOIMIN_FCM_PROJECT_ID`도 지정합니다. 앱에서 알림을 허용한 뒤 화면을 닫아 두고 다른 계정으로 태그 또는 답장을 보냅니다. 운영 키 보관 및 빌드 방법은 [Android 안내](../android-native/README.md#android-시스템-푸시-빌드)를 참고하세요.
+- 애플 키·Firebase 서비스 계정·약관 파일은 Compose 재정의 파일의 읽기 전용 마운트로 연결할 수 있습니다. 예시의 왼쪽 경로는 호스트에서 파일을 보관하는 실제 경로입니다. 환경 변수에는 오른쪽 컨테이너 경로를 지정합니다.
+
+```yaml
+services:
+  moimin:
+    volumes:
+      - "${MOIMIN_OAUTH_APPLE_HOST_FILE}:/run/secrets/moimin-apple.p8:ro"
+      - "${MOIMIN_FCM_HOST_FILE}:/run/secrets/moimin-fcm.json:ro"
+    environment:
+      MOIMIN_OAUTH_APPLE_PRIVATE_KEY_FILE: /run/secrets/moimin-apple.p8
+      MOIMIN_FCM_SERVICE_ACCOUNT_FILE: /run/secrets/moimin-fcm.json
+```
+
+## 서버 AI 연결
+
+서버에 OpenAI 호환 `MOIMIN_AI_MODEL_URL` (경로 끝 `/v1/chat/completions`), `MOIMIN_AI_MODEL`, 필요한 경우 `MOIMIN_AI_MODEL_KEY`를 설정합니다. 기동 시 공개 장소 목록을 사용합니다.
+
+- 장소 추천과 모임·일정 초안을 웹에서 연결하려면 빌드할 때 `VITE_PLANNING_AI_ENDPOINT=/api/planning-ai`를 지정합니다.
+- 대화 요약·검색과 후기 초안 도우미를 켜려면 `MOIMIN_CHAT_AI_ENABLED=1`과 `VITE_CHAT_AI_ENDPOINT=/api/chat-ai`를 함께 지정합니다. 요청한 사용자의 세션, 모임 가입 상태, 선택한 원문을 서버에서 검사합니다. 원문 요청을 보낼 모델의 운영 정책을 확인한 뒤 활성화합니다.
+- 모델 키는 런타임의 서버 환경에만 설정합니다. 모델 공급자가 정해지지 않은 환경에서는 브라우저·기기의 기본 도구를 사용할 수 있습니다.
 
 ## 팀에서 HTTPS로 연결
 
 - TLS를 처리하는 리버스 프록시에서 웹과 `/api`를 같은 도메인으로 연결합니다. 서버에 `MOIMIN_ORIGIN=https://<서비스 도메인>`을 지정합니다. 앱의 계정 서버 주소에도 같은 HTTPS 주소를 사용합니다.
 - `/api/events`는 서버 전송 이벤트 연결입니다. 프록시에서 이 경로의 응답 버퍼링과 캐시를 끄고 읽기 제한 시간을 25초보다 길게 지정합니다.
 - 실제 이메일 가입에는 승인된 약관 JSON, 인증번호 발송 서비스, 서버 전용 토큰이 필요합니다. 별도의 Compose 설정에서 약관 파일을 읽기 전용으로 마운트하고, 컨테이너 안의 경로를 `MOIMIN_POLICIES_FILE`에 지정합니다. 발송 서비스에는 `MOIMIN_MAIL_URL`과 `MOIMIN_MAIL_TOKEN`을 사용합니다. 카카오 자동차 길찾기 키는 `SPOTLOG_KAKAO_REST_API_KEY`에 설정합니다.
+- `MOIMIN_WEB_PUSH_VAPID_JWK`에 P-256 VAPID 비공개 키 JWK JSON, `MOIMIN_WEB_PUSH_SUBJECT`에 연락 가능한 `mailto:` 또는 HTTPS 주소를 설정하면 웹 푸시를 켤 수 있습니다. 브라우저에서 알림 권한을 허용해야 합니다. 키는 배포 서버에서 관리합니다.
 - `docker compose stop`으로 서비스를 멈춘 뒤 `moimin-data`와 `moimin-photos` 볼륨을 같은 시점으로 백업합니다. 컨테이너를 다시 만들어도 볼륨의 데이터는 유지됩니다. 운영에서는 SQLite 파일 하나에 서버 인스턴스 한 개를 연결합니다.

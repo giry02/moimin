@@ -1,0 +1,152 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { validateReturnTo } from '../../src/socialAccountService.ts';
+import { createOAuthProviders } from './oauth-providers.mjs';
+
+const life = 600000;
+const flowCookie = 'moimin_oauth';
+const resultCookie = 'moimin_oauth_result';
+const opaque = /^[a-zA-Z0-9_-]{43}$/;
+const codePattern = /^[!-~]{1,2048}$/;
+const newKey = () => randomBytes(32).toString('base64url');
+const digest = value => createHash('sha256').update(value).digest('hex');
+const failure = (status, code) => Object.assign(new Error(code), { status, code });
+const callbackPath = /^\/api\/account\/oauth\/(kakao|naver|google|apple)\/callback$/;
+const startPath = /^\/api\/account\/oauth\/(kakao|naver|google|apple)\/start$/;
+const browserCookie = (req, name) => (req.headers.cookie ?? '').split(';').map(item => item.trim())
+  .find(item => item.startsWith(name + '='))?.slice(name.length + 1);
+const lookupKey = value => typeof value === 'string' && opaque.test(value) ? digest(value) : undefined;
+
+async function appleForm(req) {
+  if (!/^application\/x-www-form-urlencoded(?:;|$)/i.test(req.headers['content-type'] || '')) throw failure(400, 'oauth-form-invalid');
+  const chunks = [];
+  let bytes = 0;
+  for await (const chunk of req) {
+    bytes += chunk.length;
+    if (bytes > 16384) throw failure(413, 'oauth-form-too-large');
+    chunks.push(chunk);
+  }
+  return new URLSearchParams(Buffer.concat(chunks, bytes).toString('utf8'));
+}
+
+export function createOAuthFlows({ origin, now, settings, setCookie, signIn, findIdentity, insertIdentity, acceptsSignup, nativeRequest }) {
+  const providers = createOAuthProviders({ ...settings, now });
+  const secure = /^https:\/\//.test(origin ?? '') || settings?.allowHttp === true;
+  const methods = secure ? providers.methods : [];
+  const flows = new Map();
+  const exchangeStates = new Map();
+  let activeCallbacks = 0;
+
+  function remove(flow) {
+    flows.delete(flow.binding);
+    exchangeStates.delete(flow.stateKey);
+  }
+  function expire() {
+    const time = now();
+    for (const flow of flows.values()) if (flow.until <= time) remove(flow);
+  }
+  function start(req, res, name, body) {
+    if (!methods.includes(name)) throw failure(503, 'oauth-provider-disabled');
+    if (body.intent !== 'login' && body.intent !== 'signup') throw failure(400, 'oauth-intent-invalid');
+    if (flows.size >= 1000) throw failure(429, 'busy');
+    let returnTo;
+    try { returnTo = validateReturnTo(body.returnTo); }
+    catch { throw failure(400, 'oauth-return-invalid'); }
+    // The installed web application always starts on its own origin and route.
+    if (new URL(returnTo, origin).origin !== origin) throw failure(400, 'oauth-return-invalid');
+    const native = nativeRequest(req);
+    const binding = newKey();
+    const state = newKey();
+    const flow = { provider: name, binding: digest(binding), stateKey: digest(state), native, returnTo,
+      nonce: newKey(), verifier: newKey(), redirectUri: origin + '/api/account/oauth/' + name.toLowerCase() + '/callback',
+      status: 'PENDING', until: now() + life };
+    exchangeStates.set(flow.stateKey, flow);
+    flows.set(flow.binding, flow);
+    if (!native) {
+      const previous = flows.get(lookupKey(browserCookie(req, flowCookie)));
+      if (previous && !previous.native) remove(previous);
+      setCookie(req, res, binding, flowCookie, life / 1000);
+      setCookie(req, res, '', resultCookie);
+    }
+    return { authorizeUrl: providers.authorize(name, { ...flow, state }), ...(native ? { challenge: binding } : {}) };
+  }
+  async function callback(req, res, url) {
+    const provider = callbackPath.exec(url.pathname)?.[1].toUpperCase();
+    const apple = provider === 'APPLE';
+    if (!methods.includes(provider) || req.method !== (apple ? 'POST' : 'GET')) throw failure(404, 'oauth-callback-unavailable');
+    expire();
+    const form = apple ? await appleForm(req) : url.searchParams;
+    const states = form.getAll('state');
+    const flow = states.length === 1 && exchangeStates.get(lookupKey(states[0]));
+    if (!flow || flow.provider !== provider || flow.until <= now()) throw failure(400, 'oauth-state-invalid');
+    // Consume callback state before exchanging any code; this also prevents overlapping requests.
+    exchangeStates.delete(flow.stateKey);
+    const codes = form.getAll('code');
+    if (!form.has('error') && codes.length === 1 && codePattern.test(codes[0]) && activeCallbacks < 12) {
+      activeCallbacks++;
+      try {
+        flow.profile = await providers.exchange(provider, { ...flow, state: states[0] }, codes[0]);
+        flow.status = 'READY';
+      } catch { flow.status = 'FAILED'; }
+      finally { activeCallbacks--; }
+    } else flow.status = 'FAILED';
+    if (flows.get(flow.binding) !== flow || flow.until <= now()) throw failure(400, 'oauth-state-expired');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    if (flow.native) {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+      res.end('<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>스팟인모임 계정</title><main><h1>스팟인모임 계정</h1><p>앱에서 로그인 결과를 확인해 주세요.</p><a href="moimin-auth://return">스팟인모임으로 돌아가기</a></main></html>');
+      return;
+    }
+    const receipt = newKey();
+    flow.receipt = digest(receipt);
+    setCookie(req, res, receipt, resultCookie, life / 1000);
+    res.writeHead(303, { Location: flow.returnTo });
+    res.end();
+  }
+  function findFlow(req, challenge) {
+    const native = nativeRequest(req);
+    const flow = flows.get(lookupKey(native ? challenge : browserCookie(req, flowCookie)));
+    if (!flow || flow.native !== native || flow.until <= now()) return;
+    if (!native && (!flow.receipt || flow.receipt !== lookupKey(browserCookie(req, resultCookie)))) return;
+    return flow;
+  }
+  function clear(req, res, flow) {
+    remove(flow);
+    if (!flow.native) {
+      setCookie(req, res, '', flowCookie);
+      setCookie(req, res, '', resultCookie);
+    }
+  }
+  function session(req, res, challenge) {
+    const flow = findFlow(req, challenge);
+    if (!flow || flow.status === 'PENDING') return;
+    if (flow.status === 'FAILED') {
+      clear(req, res, flow);
+      return { state: 'GUEST', authError: 'OAUTH_FAILED' };
+    }
+    const user = findIdentity(flow.profile);
+    if (!user) {
+      if (!acceptsSignup()) {
+        clear(req, res, flow);
+        return { state: 'GUEST', authError: 'OAUTH_SIGNUP_UNAVAILABLE' };
+      }
+      return { state: 'PENDING_SIGNUP', provider: flow.provider };
+    }
+    clear(req, res, flow);
+    return { state: 'SIGNED_IN', ...(flow.native ? signIn(req, res, user) : { user: signIn(req, res, user) }) };
+  }
+  function enroll(req, res, body, consent) {
+    const flow = findFlow(req, body.challenge);
+    if (!flow || flow.status !== 'READY' || !acceptsSignup()) throw failure(403, 'oauth-enrollment-invalid');
+    if (body.expectedProvider !== undefined && body.expectedProvider !== flow.provider) throw failure(400, 'oauth-provider-mismatch');
+    const user = findIdentity(flow.profile) ?? insertIdentity(flow.profile, consent);
+    clear(req, res, flow);
+    return signIn(req, res, user);
+  }
+  function cancel(req, res) {
+    const flow = flows.get(lookupKey(browserCookie(req, flowCookie)));
+    if (flow && !flow.native) clear(req, res, flow);
+  }
+  return { methods, startPath, start, callbackPath, callback, session, enroll, expire, cancel };
+}

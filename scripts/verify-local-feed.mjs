@@ -76,7 +76,8 @@ try {
   await a.waitForTimeout(500);
   assert.equal(await b.locator('[data-message]').count(),38);
   const delta = calls.map((x,i)=>x.slice(idleBefore[i]));
-  assert.deepEqual(delta,[['/api/rpc/moimin_group_command','/api/rpc/moimin_history'],['/api/rpc/moimin_history']]);
+  const roomRequests = delta.map(paths => paths.filter(path => path !== '/api/rpc/moimin_alert_feed'));
+  assert.deepEqual(roomRequests,[['/api/rpc/moimin_group_command','/api/rpc/moimin_history'],['/api/rpc/moimin_history']]);
   console.log('active SSE group delta',delta);
   await b.getByRole('button',{name:'대화 검색 열기'}).click();
   const search=b.getByRole('textbox',{name:'대화 검색어'});

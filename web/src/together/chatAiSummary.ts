@@ -55,7 +55,8 @@ export async function postScopedAiJson<T>(endpoint: string, request: ScopedAiReq
     let response: Response;
     try {
       response = await fetcher(path, { method: 'POST', credentials: 'same-origin', cache: 'no-store',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(request), signal: requestSignal });
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(path.startsWith('/') ? { 'X-Requested-With': 'Spotlog' } : {}) },
+        body: JSON.stringify(request), signal: requestSignal });
     } catch (cause) {
       if (requestSignal.aborted) throw new DOMException('Cancelled', 'AbortError');
       throw new Error('AI 서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.', { cause });

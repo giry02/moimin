@@ -19,6 +19,7 @@ import java.time.format.*;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 public final class MainActivity extends NativeUi {
@@ -26,6 +27,7 @@ public final class MainActivity extends NativeUi {
     String uid;
     private Community community;
     private SharedRooms shared;
+    private NativeOAuth oauth;
     private Planner planner;
     private NativeSettlement settlement;
     private String homeKind = "전체";
@@ -43,7 +45,7 @@ public final class MainActivity extends NativeUi {
     private String authOrigin = "";
     private boolean accountOnly, review;
     private String accountScope;
-    private boolean processingAccount;
+    private boolean processingAccount, restoringAccount, started;
     private static final String DEMO_ID = "spotlog-local-review-member";
     private AtomicFile store;
     private static final ZoneId KST=ZoneId.of("Asia/Seoul");
@@ -55,8 +57,68 @@ public final class MainActivity extends NativeUi {
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         accountOnly=NativeAccount.accountOnly(this);
         authOrigin=NativeAccount.origin(this);
+        if (!authOrigin.isEmpty()) oauth = new NativeOAuth(this, authOrigin, io, this::finishOAuthLogin);
+        if (!authOrigin.isEmpty() && NativeAccount.current == null && NativeSessionStore.hasCredential(this)) {
+            restoreAccount(saved);
+        } else initializeAccount(saved);
+    }
+
+    private void restoreAccount(Bundle saved) {
+        restoringAccount = true;
+        route = "login";
+        LinearLayout page = scroll(screen("로그인 확인", false));
+        gap(page, 16);
+        page.addView(txt("로그인 상태를 확인하고 있어요.", 15, INK, false));
+        io.execute(() -> {
+            try {
+                NativeAccount.restore(getApplicationContext(), authOrigin);
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) completeRestore(saved, false);
+                });
+            } catch (IOException | JSONException unavailable) {
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) restoreUnavailable(saved);
+                });
+            }
+        });
+    }
+
+    private void restoreUnavailable(Bundle saved) {
+        LinearLayout page = scroll(screen("로그인 확인", false));
+        gap(page, 16);
+        page.addView(txt("서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.", 15, INK, false));
+        gap(page, 16);
+        page.addView(btn("다시 시도", true, () -> restoreAccount(saved)), MATCH, WRAP);
+        page.addView(link("다른 계정으로 로그인", GRAY, () -> {
+            restoreAccountScreenWhileDiscarding(saved);
+        }), MATCH, WRAP);
+    }
+
+    private void restoreAccountScreenWhileDiscarding(Bundle saved) {
+        LinearLayout page = scroll(screen("로그인 확인", false));
+        gap(page, 16);
+        page.addView(txt("저장된 로그인 정보를 지우고 있어요.", 15, INK, false));
+        io.execute(() -> {
+            NativeAccount.discardSaved(getApplicationContext());
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) completeRestore(saved, true);
+            });
+        });
+    }
+
+    private void completeRestore(Bundle saved, boolean switchAccount) {
+        restoringAccount = false;
+        initializeAccount(saved);
+        if (switchAccount && community != null) go("login");
+        if (started) startAccountServices();
+    }
+
+    private void initializeAccount(Bundle saved) {
         account=NativeAccount.current;
-        if (account!=null && !account.origin.equals(authOrigin)) { NativeAccount.current=null; account=null; }
+        if (account!=null && !account.origin.equals(authOrigin)) {
+            NativeAccount.invalidate(getApplicationContext(), account);
+            account=null;
+        }
         review=!accountOnly && account==null && getSharedPreferences("review",MODE_PRIVATE).getBoolean("signed",false);
         accountScope=account==null ? (review ? "review" : "guest") : "account-"+account.id;
         prefs=getSharedPreferences(accountScope,MODE_PRIVATE);
@@ -90,8 +152,8 @@ public final class MainActivity extends NativeUi {
             route=saved==null?"home":saved.getString("route","home");
             if(saved!=null&&saved.getStringArrayList("history")!=null)history.addAll(saved.getStringArrayList("history"));
             if(route.equals("login"))route="home";
-        } else if (accountOnly) {
-            route="login";
+        } else {
+            route=accountOnly ? "login" : "home";
         }
         refresh();
         if (account != null) loadAccountPlaces(account);
@@ -166,10 +228,44 @@ public final class MainActivity extends NativeUi {
         if (account!=null && account!=NativeAccount.current) {
             toast("다시 로그인해 주세요.");
             recreate();
+        } else if (!restoringAccount && account == null && oauth != null) oauth.resumed();
+    }
+    @Override protected void onStart() {
+        super.onStart();
+        started = true;
+        startAccountServices();
+    }
+    private void startAccountServices() {
+        if (restoringAccount || community == null) return;
+        if (shared != null && !processingAccount) shared.start();
+        NativePush.resume(this);
+        NativePush.handleIntent(this, getIntent());
+    }
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (restoringAccount || community == null) return;
+        if (oauth != null && Intent.ACTION_VIEW.equals(intent.getAction())
+                && NativeOAuth.RETURN_URI.equals(intent.getDataString())) oauth.resumed();
+        NativePush.handleIntent(this, intent);
+    }
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (NativePush.permissionResult(this, requestCode)) return;
+    }
+    void openPushDestination(JSONObject source) {
+        if (shared != null && !processingAccount) shared.openPushDestination(source);
+    }
+    private void finishOAuthLogin(NativeAccount.Session session) {
+        accountChange("로그인 완료 중…", () -> establishAccount(session));
+    }
+    private void establishAccount(NativeAccount.Session session) {
+        if (!accountOnly) getSharedPreferences("review", MODE_PRIVATE).edit().putBoolean("signed", false).commit();
+        if (!NativeAccount.activate(getApplicationContext(), session)) {
+            runOnUiThread(() -> toast("이 기기에서 로그인 상태를 저장하지 못했어요."));
         }
     }
-    @Override protected void onStart(){super.onStart();if(shared!=null && !processingAccount)shared.start();}
-    @Override protected void onStop(){if(shared!=null)shared.stop();super.onStop();}
+    @Override protected void onStop(){started=false;if(shared!=null)shared.stop();super.onStop();}
     @Override protected void onDestroy(){if(shared!=null)shared.destroy();io.shutdown();super.onDestroy();}
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
         super.onActivityResult(requestCode,resultCode,data);
@@ -276,12 +372,13 @@ public final class MainActivity extends NativeUi {
                 String pass=password.getText().toString();password.setText("");
                 accountChange("로그인 중…",()->{
                     NativeAccount.Session session=NativeAccount.login(authOrigin,address,pass);
-                    if (!accountOnly) getSharedPreferences("review",MODE_PRIVATE).edit().putBoolean("signed",false).commit();
-                    NativeAccount.current=session;
+                    establishAccount(session);
                 });
             }),MATCH,WRAP);
-            gap(page,12);
-            page.addView(txt("공개 모임, 약속 대화와 게시판을 함께 사용해요. 로그인 상태는 앱 프로세스가 종료될 때까지 유지돼요.",13,GRAY,false));
+            page.addView(link("비밀번호 찾기", GRAY, () -> recoverPassword(email)), MATCH, WRAP);
+            if (oauth != null) oauth.render(page);
+            gap(page,8);
+            page.addView(txt("공개 모임, 약속 대화와 게시판을 함께 사용해요.",13,GRAY,false));
             gap(page,16);
         } else if (accountOnly) {
             page.addView(txt("계정 서버 설정을 읽지 못했어요. 관리자에게 앱 설치 파일을 확인해 달라고 요청해 주세요.", 14, GRAY, false));
@@ -296,12 +393,121 @@ public final class MainActivity extends NativeUi {
     }
 
     private EditText passwordInput(){
-        EditText password=input("비밀번호","",256);
-        password.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        password.setAutofillHints(View.AUTOFILL_HINT_PASSWORD);
-        password.setContentDescription("비밀번호");
+        return passwordInput("비밀번호", 256, View.AUTOFILL_HINT_PASSWORD);
+    }
+    private EditText passwordInput(String label, int maxLength, String autofillHint) {
+        EditText password = input(label, "", maxLength);
+        password.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        password.setAutofillHints(autofillHint);
+        password.setContentDescription(label);
         password.setSaveEnabled(false);
         return password;
+    }
+    private void recoverPassword(EditText loginEmail) {
+        if (processingAccount) return;
+        dismissKeys();
+        LinearLayout form = col();
+        pad(form, 20, 12);
+        EditText email = input("가입한 이메일", loginEmail.getText().toString().trim(), 254);
+        email.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        email.setAutofillHints(View.AUTOFILL_HINT_EMAIL_ADDRESS);
+        email.setContentDescription("가입한 이메일");
+        form.addView(email, MATCH, WRAP);
+        gap(form, 10);
+        TextView notice = txt("가입한 이메일로 인증번호를 받아요.", 14, GRAY, false);
+        notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        form.addView(notice, MATCH, WRAP);
+        AlertDialog dialog = recoveryDialog("비밀번호 찾기", form, "인증번호 받기", null);
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(view -> {
+            String address = email.getText().toString().trim();
+            if (!android.util.Patterns.EMAIL_ADDRESS.matcher(address).matches()) { email.setError("이메일 주소를 다시 확인해 주세요."); return; }
+            runRecovery(dialog, notice, false, () -> NativeAccount.requestPasswordReset(authOrigin, address, ""), challenge -> {
+                dialog.dismiss();
+                confirmRecovery(loginEmail, address, challenge);
+            });
+        });
+    }
+    private void confirmRecovery(EditText loginEmail, String email, String initialChallenge) {
+        LinearLayout form = col();
+        pad(form, 20, 12);
+        TextView notice = txt("가입한 이메일이면 인증번호를 보내요. 받은편지함과 스팸함을 확인해 주세요.", 14, GRAY, false);
+        notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        form.addView(notice, MATCH, WRAP);
+        gap(form, 12);
+        EditText code = input("이메일 인증번호 6자리", "", 6);
+        code.setContentDescription("이메일 인증번호 6자리");
+        code.setInputType(InputType.TYPE_CLASS_NUMBER);
+        code.setSaveEnabled(false);
+        EditText password = passwordInput("새 비밀번호", 128, "newPassword");
+        EditText confirmation = passwordInput("새 비밀번호 확인", 128, "newPassword");
+        form.addView(code, MATCH, WRAP);
+        gap(form, 8);
+        form.addView(password, MATCH, WRAP);
+        gap(form, 8);
+        form.addView(confirmation, MATCH, WRAP);
+        String[] challenge = { initialChallenge };
+        AlertDialog dialog = recoveryDialog("새 비밀번호", form, "비밀번호 변경", "인증번호 다시 받기");
+        dialog.getButton(DialogInterface.BUTTON_NEUTRAL).setOnClickListener(view ->
+            runRecovery(dialog, notice, false, () -> NativeAccount.requestPasswordReset(authOrigin, email, challenge[0]), result -> {
+                challenge[0] = result;
+                code.setText("");
+                notice.setText("가입한 이메일이면 새 인증번호를 보내요. 최신 번호를 입력해 주세요.");
+            }));
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(view -> {
+            String suppliedCode = code.getText().toString();
+            String pass = password.getText().toString();
+            if (!suppliedCode.matches("[0-9]{6}")) { code.setError("6자리 인증번호를 입력해 주세요."); return; }
+            if (pass.length() < 10) { password.setError("비밀번호는 10자 이상 입력해 주세요."); return; }
+            if (!pass.contentEquals(confirmation.getText())) { confirmation.setError("비밀번호가 서로 달라요."); return; }
+            String requestChallenge = challenge[0];
+            runRecovery(dialog, notice, true, () -> {
+                NativeAccount.resetPassword(authOrigin, email, requestChallenge, suppliedCode, pass);
+                return null;
+            }, result -> {
+                password.setText(""); confirmation.setText(""); code.setText(""); challenge[0] = "";
+                dialog.dismiss();
+                loginEmail.setText(email);
+                toast("비밀번호를 변경했어요. 새 비밀번호로 로그인해 주세요.");
+            });
+        });
+    }
+    private AlertDialog recoveryDialog(String title, LinearLayout form, String submit, String resend) {
+        ScrollView contents = new ScrollView(this);
+        contents.addView(form, MATCH, WRAP);
+        AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle(title).setView(contents)
+                .setPositiveButton(submit, null).setNegativeButton("취소", null);
+        if (resend != null) builder.setNeutralButton(resend, null);
+        return builder.show();
+    }
+    private <T> void runRecovery(AlertDialog dialog, TextView notice, boolean confirm, Callable<T> request, Consumer<T> completed) {
+        Button next = dialog.getButton(DialogInterface.BUTTON_POSITIVE);
+        Button resend = dialog.getButton(DialogInterface.BUTTON_NEUTRAL);
+        next.setEnabled(false);
+        if (resend != null) resend.setEnabled(false);
+        notice.setText("잠시만 기다려 주세요.");
+        io.execute(() -> {
+            try {
+                T result = request.call();
+                runOnUiThread(() -> {
+                    if (!dialog.isShowing() || isDestroyed() || isFinishing()) return;
+                    next.setEnabled(true);
+                    if (resend != null) resend.setEnabled(true);
+                    completed.accept(result);
+                });
+            } catch (Exception error) {
+                int status = error instanceof NativeAccount.Failure ? ((NativeAccount.Failure) error).status : 0;
+                String copy = confirm && status == 400 ? "인증번호가 맞지 않거나 만료됐어요. 다시 확인해 주세요."
+                        : status == 429 ? "요청이 많아요. 잠시 후 다시 시도해 주세요."
+                        : status == 503 ? "인증 메일 연결이 준비되면 비밀번호를 재설정할 수 있어요."
+                        : "서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.";
+                runOnUiThread(() -> {
+                    if (!dialog.isShowing() || isDestroyed() || isFinishing()) return;
+                    next.setEnabled(true);
+                    if (resend != null) resend.setEnabled(true);
+                    notice.setText(copy);
+                });
+            }
+        });
     }
     private interface AccountAction { void run() throws Exception; }
     private void accountChange(String title,AccountAction action){
@@ -317,9 +523,10 @@ public final class MainActivity extends NativeUi {
             }catch(Exception err){
                 int status=err instanceof NativeAccount.Failure?((NativeAccount.Failure)err).status:0;
                 boolean expired=status==401 && account!=null;
-                if (expired && account==NativeAccount.current) NativeAccount.current=null;
+                if (expired) NativeAccount.invalidate(getApplicationContext(), account);
                 String message=expired?"로그인이 만료됐어요. 다시 로그인해 주세요."
                         :status==401?"이메일과 비밀번호를 확인해 주세요."
+                        :status==403 && account!=null && !"EMAIL".equals(account.provider)?"같은 소셜 계정으로 다시 로그인한 뒤 탈퇴해 주세요."
                         :status==403?"현재 비밀번호를 확인해 주세요. 탈퇴하지 않았어요."
                         :status==409?"운영 중인 모임의 모임장을 먼저 넘기거나 모임을 종료해 주세요."
                         :status==429?"요청이 많아요. 잠시 후 다시 시도해 주세요."
@@ -340,15 +547,19 @@ public final class MainActivity extends NativeUi {
             page.addView(txt(account.email,14,GRAY,false));gap(page,20);
             page.addView(txt("계정 삭제 안내",17,INK,true));gap(page,9);
             page.addView(txt("탈퇴하면 서버 계정과 이 계정으로 기기에 저장한 활동이 삭제돼요. 운영 중인 모임이 있다면 모임장을 먼저 넘겨주세요. 삭제한 계정은 복구할 수 없어요.",14,GRAY,false));gap(page,14);
-            EditText password=passwordInput();page.addView(password,MATCH,WRAP);gap(page,10);
+            EditText password = "EMAIL".equals(account.provider) ? passwordInput() : null;
+            if (password != null) page.addView(password, MATCH, WRAP);
+            else page.addView(txt("소셜 계정은 로그인한 뒤 5분 안에 탈퇴를 확인할 수 있어요.", 14, GRAY, false), MATCH, WRAP);
+            gap(page,10);
             TextView delete=btn("회원 탈퇴",false,()->{
-                if(password.length()==0){password.setError("현재 비밀번호를 입력해 주세요.");return;}
-                new AlertDialog.Builder(this).setTitle("정말 탈퇴할까요?").setMessage(account.email+" 계정을 삭제해요.")
+                if(password!=null && password.length()==0){password.setError("현재 비밀번호를 입력해 주세요.");return;}
+                new AlertDialog.Builder(this).setTitle("정말 탈퇴할까요?").setMessage("현재 로그인한 계정을 삭제해요.")
                     .setNegativeButton("취소",null).setPositiveButton("탈퇴하기",(d,w)->{
-                        String pass=password.getText().toString();password.setText("");
+                        String pass=password==null?"":password.getText().toString();
+                        if(password!=null)password.setText("");
                         accountChange("탈퇴 처리 중…",()->{
                             account.close(true,pass);
-                            NativeAccount.current=null;
+                            NativeAccount.invalidate(getApplicationContext(), account);
                             clearLocalAccount();
                         });
                     }).show();
@@ -383,9 +594,10 @@ public final class MainActivity extends NativeUi {
     private void signOut(){
         if(account==null){ prefs.edit().putBoolean("signed",false).apply();recreate();return; }
         accountChange("로그아웃 중…",()->{
-            try { account.close(false,""); }
+            NativeAccount.forgetOnDevice(getApplicationContext(), account);
+            try { NativePush.signOut(this, account); account.close(false,""); }
             catch(Exception unavailable){ runOnUiThread(()->toast("기기에서 로그아웃했어요. 서버 세션 종료는 확인하지 못했어요.")); }
-            finally { if(NativeAccount.current==account)NativeAccount.current=null; }
+            finally { NativeAccount.invalidate(getApplicationContext(), account); }
         });
     }
 

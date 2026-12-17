@@ -5,7 +5,7 @@ import {
   calculateSettlement, deleteSettlementDeposit, deleteSettlementExpense, finalizeSettlement, reconcileSettlementMembers,
   reopenSettlement, saveSettlementDeposit, saveSettlementExpense, SETTLEMENT_POT_ID, setSettlementSettings,
   setSettlementTransferPaid, type SettlementDeposit, type SettlementExpense, type SettlementLedger,
-  type SettlementMember, type SettlementReceipt, type SettlementTransfer,
+  type SettlementMember, type SettlementReceipt, type SettlementTransfer, type SettlementChange,
 } from './settlementModel';
 import './settlement-panel.css';
 
@@ -16,7 +16,8 @@ type Props = {
   preferredPayerId?: string;
   canEdit: boolean;
   demoReceipt?: boolean | string;
-  onSave: (ledger: SettlementLedger) => boolean;
+  revision?: number;
+  onSave: (ledger: SettlementLedger, change?: SettlementChange, revision?: number) => boolean | Promise<boolean>;
 };
 
 type Tab = 'expenses' | 'deposits' | 'finish';
@@ -192,12 +193,15 @@ function TransferItem({ transfer, memberName, onPaid }: {
   </li>;
 }
 
-export default function SettlementPanel({ ledger, scopeTitle, roster, preferredPayerId, canEdit, demoReceipt, onSave }: Props) {
+export default function SettlementPanel({ ledger, scopeTitle, roster, preferredPayerId, canEdit, demoReceipt, revision, onSave }: Props) {
   const [tab, setTab] = useState<Tab>('expenses');
   const [pendingEditor, setEditor] = useState<Editor | null>(null);
   const [memberNameDraft, setMemberNameDraft] = useState('');
   const [deleteId, setDeleteId] = useState('');
   const panel = useRef<HTMLElement>(null);
+  const pendingSave = useRef(false);
+  const editedRevision = useRef(revision);
+  const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);
   const { view, rosterError } = useMemo(() => {
     try {
@@ -235,28 +239,35 @@ export default function SettlementPanel({ ledger, scopeTitle, roster, preferredP
   const memberName = (id: string) => id === SETTLEMENT_POT_ID ? '공동금' : view.members.find(member => member.id === id)?.name ?? '참여자';
   const editingNotice = () => setNotice({ text: '작성 중인 내역을 저장하거나 취소해 주세요.' });
   const changeEditor = (next: Editor | null) => {
+    if (pendingSave.current) return;
     if (next && editor) { editingNotice(); return; }
+    editedRevision.current = revision;
     setEditor(next); setDeleteId(''); setNotice(null);
   };
-  const commit = (update: () => SettlementLedger, message: string) => {
-    if (!canWrite) return false;
+  const commit = async (update: () => SettlementLedger, message: string, change?: SettlementChange) => {
+    if (!canWrite || pendingSave.current) return false;
+    pendingSave.current = true;
+    setSaving(true);
     try {
-      if (!onSave(update())) throw new Error('저장할 수 없어요. 다시 시도해 주세요.');
+      if (!await onSave(update(), change, editor ? editedRevision.current : revision)) throw new Error('저장할 수 없어요. 다시 시도해 주세요.');
       setEditor(null); setDeleteId(''); setNotice({ text: message });
       return true;
     } catch (error) {
       setNotice({ error: true, text: error instanceof Error ? error.message : '처리하지 못했어요. 다시 시도해 주세요.' });
       return false;
+    } finally {
+      pendingSave.current = false;
+      setSaving(false);
     }
   };
-  const addMember = (event: FormEvent) => {
+  const addMember = async (event: FormEvent) => {
     event.preventDefault();
     const name = memberNameDraft.trim();
     if (!name) return;
     if (members.some(member => member.name === name)) { setNotice({ error: true, text: '같은 이름이 있어요. 구분할 수 있는 이름을 써 주세요.' }); return; }
     const previous = view.members.find(member => !currentMember(member) && member.name === name);
     const added = { id: previous?.id ?? crypto.randomUUID(), name };
-    if (commit(() => reconcileSettlementMembers(view, [...members, added]), '참여자를 추가했어요.')) setMemberNameDraft('');
+    if (await commit(() => reconcileSettlementMembers(view, [...members, added]), '참여자를 추가했어요.')) setMemberNameDraft('');
   };
   const changeTab = (next: Tab) => {
     if (tab === next) return;
@@ -269,7 +280,7 @@ export default function SettlementPanel({ ledger, scopeTitle, roster, preferredP
   const contributionRows = summary.participants.filter(member => currentMember(member) || member.deposit || member.share || member.outOfPocket || member.net);
   const reachedDeposit = contributionRows.filter(member => currentMember(member) && (view.depositTarget ? !member.depositRemaining : member.deposit > 0)).length;
 
-  return <section ref={panel} className="settlement-panel" aria-label="비용 정산">
+  return <section ref={panel} className="settlement-panel" aria-label="비용 정산" aria-busy={saving}>
     <div className="settlement-panel__overview">
       <div className="settlement-panel__scope"><span>{scopeTitle}</span>{view.final && <span className="settlement-panel__chip">{view.final.transfers.every(transfer => transfer.paid) ? '정산 완료' : '정산 확정'}</span>}</div>
       <div className="settlement-panel__headline">
@@ -295,7 +306,7 @@ export default function SettlementPanel({ ledger, scopeTitle, roster, preferredP
       role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
 
     {editor?.kind === 'budget' && <SettingsEditor ledger={view} onCancel={() => changeEditor(null)}
-      onCommit={(budget, depositTarget) => commit(() => setSettlementSettings(view, { budget, depositTarget }), '예산과 예치금 기준을 저장했어요.')} />}
+      onCommit={(budget, depositTarget) => commit(() => setSettlementSettings(view, { budget, depositTarget }), '예산과 예치금 기준을 저장했어요.', { type: 'settings', budget, depositTarget })} />}
 
     {tab === 'expenses' && <>
       {!roster && <details className="settlement-panel__details" open={!members.length || undefined}>
@@ -318,7 +329,7 @@ export default function SettlementPanel({ ledger, scopeTitle, roster, preferredP
       </div>
       {editor?.kind === 'expense' && <ExpenseEditor key={expenseId ?? 'new'} members={view.members}
         current={expenseToEdit} preferredPayerId={preferredPayerId} demoReceipt={demoReceipt} onCancel={() => changeEditor(null)}
-        onCommit={expense => commit(() => saveSettlementExpense(view, expense), '지출을 저장했어요.')} />}
+        onCommit={expense => commit(() => saveSettlementExpense(view, expense), '지출을 저장했어요.', { type: 'expense', expense })} />}
       {view.expenses.length ? <ul className="settlement-panel__list">
         {[...view.expenses].sort((a, b) => b.date.localeCompare(a.date)).map(expense => <li key={expense.id}>
           <div className="settlement-panel__row">
@@ -334,7 +345,7 @@ export default function SettlementPanel({ ledger, scopeTitle, roster, preferredP
           {editable && <div className="settlement-panel__record-actions">
             {deleteId === expense.id ? <>
               <span>지출을 삭제할까요?</span><button type="button" onClick={() => setDeleteId('')}>취소</button>
-              <button type="button" className="settlement-panel__negative" onClick={() => commit(() => deleteSettlementExpense(view, expense.id), '지출을 삭제했어요.')}>삭제 확인</button>
+              <button type="button" className="settlement-panel__negative" onClick={() => commit(() => deleteSettlementExpense(view, expense.id), '지출을 삭제했어요.', { type: 'delete-expense', id: expense.id })}>삭제 확인</button>
             </> : <>
               <button type="button" aria-label={`${expense.title} 지출 수정`} onClick={() => changeEditor({ kind: 'expense', expenseId: expense.id })}>수정</button>
               <button type="button" aria-label={`${expense.title} 지출 삭제`} onClick={() => setDeleteId(expense.id)}>삭제</button>
@@ -351,7 +362,7 @@ export default function SettlementPanel({ ledger, scopeTitle, roster, preferredP
         : `입금한 사람 ${reachedDeposit}/${members.length}명`}</p>}
       {editor?.kind === 'deposit' && <DepositEditor key={editor.current?.id ?? editor.memberId} members={view.members} current={editor.current}
         initialMemberId={editor.memberId} remainingByMember={new Map(contributionRows.map(member => [member.id, member.depositRemaining]))} onCancel={() => changeEditor(null)}
-        onCommit={deposit => commit(() => saveSettlementDeposit(view, deposit), '예치금 입금내역을 저장했어요.')} />}
+        onCommit={deposit => commit(() => saveSettlementDeposit(view, deposit), '예치금 입금내역을 저장했어요.', { type: 'deposit', deposit })} />}
       {contributionRows.length > 0 ? <ul className="settlement-panel__list">
         {contributionRows.map(member => <li key={member.id}>
           <div className="settlement-panel__row">
@@ -372,7 +383,7 @@ export default function SettlementPanel({ ledger, scopeTitle, roster, preferredP
           {editable && <div className="settlement-panel__record-actions">
             {deleteId === deposit.id ? <>
               <span>입금내역을 삭제할까요?</span><button type="button" onClick={() => setDeleteId('')}>취소</button>
-              <button type="button" className="settlement-panel__negative" onClick={() => commit(() => deleteSettlementDeposit(view, deposit.id), '입금내역을 삭제했어요.')}>삭제 확인</button>
+              <button type="button" className="settlement-panel__negative" onClick={() => commit(() => deleteSettlementDeposit(view, deposit.id), '입금내역을 삭제했어요.', { type: 'delete-deposit', id: deposit.id })}>삭제 확인</button>
             </> : <>
               <button type="button" aria-label={`${memberName(deposit.memberId)} 입금내역 수정`} onClick={() => changeEditor({ kind: 'deposit', current: deposit })}>수정</button>
               <button type="button" aria-label={`${memberName(deposit.memberId)} 입금내역 삭제`} onClick={() => setDeleteId(deposit.id)}>삭제</button>
@@ -389,11 +400,11 @@ export default function SettlementPanel({ ledger, scopeTitle, roster, preferredP
       {view.final && !!pendingTransfers && <p className="settlement-panel__meta">실제 송금을 확인한 뒤 완료로 표시하세요.</p>}
       {shownTransfers.length > 0 ? <ul className="settlement-panel__list">{shownTransfers.map(transfer => <TransferItem key={transfer.id} transfer={transfer} memberName={memberName}
         onPaid={view.final && canWrite && (() => commit(() => setSettlementTransferPaid(view, transfer.id, !transfer.paid),
-          transfer.paid ? '완료 표시를 취소했어요.' : '처리 완료로 기록했어요.')) || undefined} />)}</ul>
+          transfer.paid ? '완료 표시를 취소했어요.' : '처리 완료로 기록했어요.', { type: 'transfer-paid', id: transfer.id, paid: !transfer.paid })) || undefined} />)}</ul>
         : <p className="settlement-panel__empty">{view.expenses.length || view.deposits.length ? '주고받을 돈이 없어요.' : '지출이나 예치금을 기록하면 정산을 미리 볼 수 있어요.'}</p>}
-      {canWrite && (view.final ? <button type="button" className="settlement-panel__wide" onClick={() => commit(() => reopenSettlement(view), '정산을 다시 열었어요.')}>정산 다시 열기</button>
+      {canWrite && (view.final ? <button type="button" className="settlement-panel__wide" onClick={() => commit(() => reopenSettlement(view), '정산을 다시 열었어요.', { type: 'reopen' })}>정산 다시 열기</button>
         : (view.expenses.length > 0 || view.deposits.length > 0) && <button type="button" className="settlement-panel__primary settlement-panel__wide"
-          onClick={() => commit(() => finalizeSettlement(view), '최종 정산을 확정했어요.')}>최종 정산 확정</button>)}
+          onClick={() => commit(() => finalizeSettlement(view), '최종 정산을 확정했어요.', { type: 'finalize' })}>최종 정산 확정</button>)}
       <div className="settlement-panel__section-title"><h3>사람별 정산</h3></div>
       {contributionRows.length > 0 ? <ul className="settlement-panel__list">
         {contributionRows.map(member => <li key={member.id} className="settlement-panel__row">

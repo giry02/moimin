@@ -8,16 +8,20 @@ COPY shared ./shared
 COPY supabase/functions ./supabase/functions
 COPY web ./web
 COPY android-native/export.mjs ./android-native/export.mjs
+ARG VITE_PLANNING_AI_ENDPOINT=
+ARG VITE_CHAT_AI_ENDPOINT=
 ENV SPOTLOG_GROUP_BASE=/ VITE_MOIMIN_BACKEND=local VITE_ACCOUNT_REVIEW_MODE=0
-RUN npm run build && node android-native/export.mjs /srv/moimin/sample-catalog
+RUN npm run build && node android-native/export.mjs /srv/moimin/sample-catalog \
+  && mkdir -p web/group-site/dist/media \
+  && cp -R /srv/moimin/sample-catalog/media/catalog web/group-site/dist/media/catalog
 
 FROM node:24-bookworm-slim
 WORKDIR /srv/moimin
 ENV NODE_ENV=production MOIMIN_BIND_HOST=0.0.0.0 MOIMIN_PORT=8080 MOIMIN_DATA_DIR=/var/lib/moimin \
-    MOIMIN_MEDIA_DIR=/var/lib/moimin-photos
+    MOIMIN_MEDIA_DIR=/var/lib/moimin-photos MOIMIN_PUBLIC_CATALOG_FILE=/srv/moimin/sample-catalog/seed.json
 COPY --from=build /srv/moimin/package.json ./
 COPY --from=build /srv/moimin/web/group-site/dist ./web/group-site/dist
-COPY --from=build /srv/moimin/web/server/local ./web/server/local
+COPY --from=build /srv/moimin/web/server ./web/server
 COPY --from=build /srv/moimin/web/src ./web/src
 COPY --from=build /srv/moimin/shared ./shared
 COPY --from=build /srv/moimin/supabase/functions ./supabase/functions

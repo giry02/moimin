@@ -6,18 +6,20 @@ import PollView from './PollView';
 import { challengeIsFinished } from './challenges';
 import type { Place } from '../data';
 
+type ActionResult = boolean | Promise<boolean>;
+
 interface Props {
   entity: ChatEntityProjection | null;
   state: TogetherState;
   userId: string;
   places?: Place[];
   onOpenPlace?: (place: Place) => void;
-  onVotePoll?: (pollId: string, optionId: string | null) => boolean;
-  onClosePoll?: (pollId: string) => boolean;
-  onConfirmPoll?: (pollId: string, optionId: string) => boolean;
+  onVotePoll?: (pollId: string, optionId: string | null) => ActionResult;
+  onClosePoll?: (pollId: string) => ActionResult;
+  onConfirmPoll?: (pollId: string, optionId: string) => ActionResult;
   onEditPoll?: (pollId: string) => void;
   onApplyPollToActivity?: (pollId: string) => void;
-  onToggleTask?: (taskId: string) => boolean;
+  onToggleTask?: (taskId: string) => ActionResult;
   onOpenEntity?: (type: 'GAME' | 'CHALLENGE', id: string) => void;
   onNavigate: (route: string) => void;
 }
@@ -25,9 +27,12 @@ interface Props {
 /** Live references only: the room selector checks visibility before anything is rendered. */
 export default function ChatEntityCard({ entity, state, userId, places, onOpenPlace, onVotePoll, onClosePoll, onConfirmPoll, onEditPoll, onApplyPollToActivity, onToggleTask, onOpenEntity, onNavigate }: Props) {
   const [error, setError] = useState('');
-  const apply = (action: () => boolean) => {
-    try { setError(action() ? '' : '반영하지 못했어요. 현재 상태를 확인한 뒤 다시 시도해 주세요.'); }
+  const [busy, setBusy] = useState(false);
+  const apply = async (action: () => ActionResult) => {
+    setBusy(true);
+    try { setError(await action() ? '' : '반영하지 못했어요. 현재 상태를 확인한 뒤 다시 시도해 주세요.'); }
     catch { setError('반영하지 못했어요. 현재 상태를 확인한 뒤 다시 시도해 주세요.'); }
+    finally { setBusy(false); }
   };
   if (!entity) return <div className="tg-chat-entity tg-chat-entity-unavailable" role="note"><strong>이 항목을 확인할 수 없어요</strong><div>삭제되었거나 이 방에서 볼 수 없는 항목이에요.</div></div>;
 
@@ -42,7 +47,7 @@ export default function ChatEntityCard({ entity, state, userId, places, onOpenPl
       <div className="tg-chat-entity-heading"><CheckSquare size={17}/><span>준비할 일</span><small>{task.completed ? '완료' : '준비 중'}</small></div>
       <strong className="tg-chat-entity-title">{task.title}</strong>
       <dl className="tg-chat-entity-info"><div><dt>담당</dt><dd>{task.assigneeId ? memberName(state, task.assigneeId, task.groupId, task.activityId) : '미정'}</dd></div>{task.dueDate && <div><dt>기한</dt><dd>{task.dueDate}</dd></div>}</dl>
-      <button type="button" className="tg-chat-task-toggle" aria-pressed={task.completed} disabled={!entity.canInteract || !onToggleTask} onClick={() => onToggleTask && apply(() => onToggleTask(task.id))}><span className={task.completed ? 'is-complete' : ''} aria-hidden="true">{task.completed && <Check size={15}/>}</span>{task.completed ? '완료했어요' : '완료로 표시'}</button>
+      <button type="button" className="tg-chat-task-toggle" aria-pressed={task.completed} disabled={busy || !entity.canInteract || !onToggleTask} onClick={() => onToggleTask && void apply(() => onToggleTask(task.id))}><span className={task.completed ? 'is-complete' : ''} aria-hidden="true">{task.completed && <Check size={15}/>}</span>{task.completed ? '완료했어요' : '완료로 표시'}</button>
       {!entity.canInteract && !task.completed && <div className="tg-chat-entity-footnote">현재는 완료 상태를 바꿀 수 없어요.</div>}
     </>;
   } else if (entity.type === 'ACTIVITY') {

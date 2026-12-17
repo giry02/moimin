@@ -63,7 +63,10 @@ export function selectConversationNotifications(state: TogetherState, actorId: s
   if (!safeId(actorId) || !Number.isFinite(at) || !state.members.some(member => member.id === actorId)) return [];
   const count = Number.isFinite(limit) ? Math.min(MAX_CONVERSATION_NOTIFICATIONS, Math.max(0, Math.floor(limit))) : MAX_CONVERSATION_NOTIFICATIONS;
   if (!count) return [];
-  const groups = uniqueById(state.groups), activities = uniqueById(state.activities), messages = uniqueById(state.messages), notices = uniqueById(state.notices);
+  const groups = uniqueById(state.groups), activities = uniqueById(state.activities), messages = uniqueById(state.messages);
+  const nativeNoticeIds = new Set(state.notices.map(notice => notice.id));
+  const serverNotices = state.posts.filter(post => post.category === 'NOTICE' && groups.get(post.groupId)?.sourceKind === 'SERVER' && !nativeNoticeIds.has(post.id));
+  const notices = uniqueById([...state.notices, ...serverNotices]);
   const roomRows = selectConversationInbox(state, actorId, at).filter(room => groups.has(room.groupId)
     && (room.type === 'GROUP' || activities.get(room.roomId.slice('activity:'.length))?.groupId === room.groupId));
   const roomCounts = new Map<string, number>();
@@ -104,7 +107,7 @@ export function selectConversationNotifications(state: TogetherState, actorId: s
   }
 
   for (const notice of notices.values()) {
-    if (sourceTime(notice.createdAt, at) === null || !groups.has(notice.groupId)) continue;
+    if (sourceTime(notice.createdAt, at) === null || !groups.has(notice.groupId) || ('authorId' in notice && notice.authorId === actorId)) continue;
     const activity = notice.activityId ? activities.get(notice.activityId) : undefined;
     if (notice.activityId && (!activity || activity.groupId !== notice.groupId)) continue;
     const roomId = activity ? roomIdForActivity(activity.id) : roomIdForGroup(notice.groupId), room = rooms.get(roomId);

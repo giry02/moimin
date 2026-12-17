@@ -70,11 +70,12 @@ export interface TogetherNotice { id: string; groupId: string; activityId?: stri
 export interface TogetherTask { id: string; groupId: string; activityId?: string; title: string; assigneeId?: string; dueDate?: string; completed: boolean; sourceMessageIds?: string[] }
 export interface TogetherPoll {
   id: string; groupId: string; activityId?: string; question: string;
-  options: { id: string; label: string; voterIds: string[]; date?: string; time?: string; placeId?: string }[];
+  options: { id: string; label: string; voterIds: string[]; voteCount?: number; date?: string; time?: string; placeId?: string }[];
+  participantCount?: number;
   closed: boolean; confirmedOptionId?: string;
   /** Missing on legacy records means ordinary, single-choice voting. */
   kind?: 'TEXT' | 'DATE'; multiple?: boolean; closesAt?: string;
-  /** A display preference; local vote records still contain account IDs. */
+  /** Shared anonymous polls expose only totals and the current member's own vote. */
   anonymous?: boolean; creatorId?: string; createdAt?: string; revision?: number;
 }
 export interface TogetherComment { id: string; authorId: string; body: string; createdAt: string; parentId?: string }

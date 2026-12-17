@@ -37,6 +37,15 @@ export interface SettlementTransfer {
   paid: boolean;
 }
 
+export type SettlementChange =
+  | { type: 'settings'; budget: number; depositTarget: number }
+  | { type: 'expense'; expense: SettlementExpense }
+  | { type: 'delete-expense'; id: string }
+  | { type: 'deposit'; deposit: SettlementDeposit }
+  | { type: 'delete-deposit'; id: string }
+  | { type: 'transfer-paid'; id: string; paid: boolean }
+  | { type: 'finalize' | 'reopen' };
+
 export interface SettlementBatch {
   closedAt: string;
   transfers: SettlementTransfer[];
@@ -84,7 +93,8 @@ const validDate = (value: unknown): value is string => {
 export function isSettlementReceipt(value: unknown): value is SettlementReceipt {
   return record(value) && nonempty(value.name, 120)
     && typeof value.url === 'string' && value.url.length <= MAX_SETTLEMENT_RECEIPT_LENGTH && value.url === value.url.trim()
-    && /^data:image\/(?:jpeg|webp);base64,[a-zA-Z0-9+/]+={0,2}$/.test(value.url);
+    && (/^data:image\/(?:jpeg|webp);base64,[a-zA-Z0-9+/]+={0,2}$/.test(value.url)
+      || /^\/api\/media\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value.url));
 }
 
 function isMember(value: unknown): value is SettlementMember {

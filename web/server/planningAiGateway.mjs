@@ -329,12 +329,12 @@ function modelEndpoint(value) {
 /** HTTP handler for POST /api/planning-ai. Returns false so the host can handle other routes. */
 export function createPlanningAiHandler({
   catalog, modelUrl, model = 'spotlog-local', apiKey, allowedOrigin, timeoutMs = 40_000, maxConcurrent = 1, fetchImpl = fetch,
-  enableLocalChatSummary = false,
+  enableLocalChatSummary = false, verifyScopedInput, prepareGroupCandidates,
 }) {
   const index = catalogIndex(catalog);
   const endpoint = modelEndpoint(modelUrl);
   const origin = allowedOrigin ? new URL(allowedOrigin).origin : undefined;
-  if (enableLocalChatSummary && (!origin || !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(origin).hostname))) {
+  if (enableLocalChatSummary && !verifyScopedInput && (!origin || !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(origin).hostname))) {
     throw new TypeError('Local chat summaries require a loopback development origin');
   }
   let activeRequests = 0;
@@ -392,7 +392,12 @@ export function createPlanningAiHandler({
         try { input = body?.feature === 'CHAT_SEARCH' ? normalizeChatSearchRequest(body)
           : body?.feature === 'REVIEW_DRAFT' ? normalizeReviewDraftRequest(body) : normalizeChatSummaryRequest(body); }
         catch (error) { throw new PlanningError(error.status || 400, error.message || 'INVALID_CHAT_REQUEST'); }
+        if (verifyScopedInput) verifyScopedInput(input, request);
       } else input = normalizeRequest(body);
+      if (input.groups && prepareGroupCandidates) {
+        input.groups = prepareGroupCandidates(input.groups, request);
+        if (!input.groups.length) throw new PlanningError(422, 'NO_CURRENT_PUBLIC_GROUPS');
+      }
       const groupsMatchingConditions = input.groups?.filter(candidate => matchesGroupSearchConditions(candidate, input));
       const candidates = input.groups
         ? (groupsMatchingConditions?.length ? groupsMatchingConditions : input.groups)
@@ -416,11 +421,13 @@ export function createPlanningAiHandler({
           if (extra) empty.forEach((day, i) => { day.placeIds = extra.days[i].placeIds; });
         }
       }
+      if (chat && verifyScopedInput) verifyScopedInput(input, request);
       if (chat) reply(response, 200, { schemaVersion: 1, requestId: input.requestId, scope: input.scope, output: result });
       else reply(response, 200, { schemaVersion: 1, requestId: input.requestId, feature: input.feature, source: 'LLM',
         status: result ? 'READY' : 'INSUFFICIENT_DATA', ...(result && { result }) });
     } catch (error) {
-      reply(response, error instanceof PlanningError ? error.status : 500, { error: error instanceof PlanningError ? error.code : 'INTERNAL_ERROR' });
+      const known = error instanceof PlanningError || error?.status === 401 || error?.status === 403 || error?.status === 409;
+      reply(response, known ? error.status : 500, { error: known ? error.code : 'INTERNAL_ERROR' });
     } finally {
       response.off('close', cancel);
       if (started) activeRequests--;

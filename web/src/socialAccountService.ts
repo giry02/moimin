@@ -7,10 +7,11 @@ export type AccountProvider = 'EMAIL' | LoginProvider;
 export type AccountIntent = 'login' | 'signup';
 export interface SocialAccountUser { id: string; displayName: string; email: string | null; provider: AccountProvider }
 export interface EmailSignup { email: string; password: string; displayName: string }
-export type SocialSession = { state: 'GUEST' } | { state: 'PENDING_SIGNUP'; provider: AccountProvider } | { state: 'SIGNED_IN'; user: SocialAccountUser };
+export type SocialSession = { state: 'GUEST'; authError?: 'OAUTH_FAILED' | 'OAUTH_SIGNUP_UNAVAILABLE' } | { state: 'PENDING_SIGNUP'; provider: AccountProvider } | { state: 'SIGNED_IN'; user: SocialAccountUser };
 export interface SocialAccountAdapter {
   configured: boolean;
-  localEmailOnly?: boolean;
+  selfHosted?: boolean;
+  loginMethods?(signal: AbortSignal): Promise<ReadonlySet<AccountProvider>>;
   /** Explicit local QA identity only; real API adapters never supply credentials. */
   reviewAccount?: { email: string; password: string };
   /** Signals a change only; consumers re-verify the server session before use. */
@@ -27,6 +28,8 @@ export interface SocialAccountAdapter {
   verifyEmail(email: string, code: string, signal: AbortSignal): Promise<SocialAccountUser>;
   resendVerification(email: string, signal: AbortSignal): Promise<void>;
   resetPassword(email: string, signal: AbortSignal): Promise<void>;
+  passwordResetAvailable?(signal: AbortSignal): Promise<boolean>;
+  completePasswordReset?(email: string, code: string, password: string, signal: AbortSignal): Promise<void>;
   signOut(signal: AbortSignal): Promise<void>;
   removeAccount(signal: AbortSignal, password?: string, expectedUserId?: string): Promise<void>;
 }
@@ -44,7 +47,8 @@ function emailInput(email: string, password?: string): string {
 }
 export function validateSocialSession(value: unknown): SocialSession {
   if (!isRecord(value)) throw new ServiceError(502, 'invalid-session');
-  if (value.state === 'GUEST') return { state: 'GUEST' };
+  if (value.state === 'GUEST') return value.authError === 'OAUTH_FAILED' || value.authError === 'OAUTH_SIGNUP_UNAVAILABLE'
+    ? { state: 'GUEST', authError: value.authError } : { state: 'GUEST' };
   if (value.state === 'PENDING_SIGNUP' && isLoginProvider(value.provider)) return { state: 'PENDING_SIGNUP', provider: value.provider };
   if (value.state === 'SIGNED_IN') return { state: 'SIGNED_IN', user: validateSocialUser(value.user) };
   throw new ServiceError(502, 'invalid-session');

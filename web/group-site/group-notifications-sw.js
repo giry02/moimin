@@ -8,7 +8,7 @@ self.addEventListener('activate', event => event.waitUntil(self.clients.claim())
 // Web Push carries no private content. The destination is selected here, inside this app's scope.
 self.addEventListener('push', event => {
   event.waitUntil(self.registration.showNotification(title, {
-    body: '새 대화가 있어요. 대화함에서 확인해 주세요.',
+    body: '새 대화나 공지가 있어요. 대화함에서 확인해 주세요.',
     tag, data: { type: 'GROUP_CHATS', schemaVersion: 1 },
   }));
 });

@@ -520,7 +520,7 @@ public final class MeetingMap extends Activity implements LocationListener {
             try (OutputStream out = http.getOutputStream()) { out.write(requestBody); }
             int status = http.getResponseCode();
             if (status == 401) {
-                if (account == NativeAccount.current) NativeAccount.current = null;
+                NativeAccount.invalidate(getApplicationContext(), account);
                 throw new RouteFailure("로그인이 만료됐어요. 다시 로그인해 주세요.");
             }
             if (status == 404) throw new RouteFailure(modeName + " 경로가 없어요. 다른 이동 수단을 선택해 주세요.");

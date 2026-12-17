@@ -47,7 +47,7 @@ async function ask(endpoint: string, feature: Feature, fields: Record<string, un
     if (requestSignal.aborted) throw new DOMException('Cancelled', 'AbortError');
     const response = await fetch(path, {
       method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal: requestSignal,
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-Requested-With': 'Spotlog' },
       body: JSON.stringify({ schemaVersion: 1, requestId, feature, ...fields }),
     }).catch(error => {
       if (requestSignal.aborted) throw error;

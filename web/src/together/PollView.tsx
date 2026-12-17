@@ -37,7 +37,8 @@ export default function PollView({ state, userId, poll, compact = false, onVote,
   const members = new Set(group!.memberIds.filter(id => !group!.blockedMemberIds?.includes(id) && state.members.some(item => item.id === id)));
   const voters = new Set(poll.options.flatMap(option => option.voterIds.filter(id => members.has(id))));
   const voted = poll.options.some(option => option.voterIds.includes(userId));
-  const responsesExist = poll.options.some(option => option.voterIds.length);
+  const participantCount = poll.participantCount ?? voters.size;
+  const responsesExist = poll.options.some(option => (option.voteCount ?? option.voterIds.length) > 0);
   const detailPlace = detailOptionId ? resolveScopedPollPlace(state, userId, poll, detailOptionId, places) : undefined;
   let application: PollActivityApplicationPreview | undefined, applicationNote = '';
   if (poll.confirmedOptionId && onApplyToActivity) {
@@ -60,12 +61,12 @@ export default function PollView({ state, userId, poll, compact = false, onVote,
     {poll.closesAt && <p className="room-poll-note">마감 {new Date(poll.closesAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })} · 한국 시각</p>}
     <div className="room-poll-answers" role="group" aria-label={poll.question}>{poll.options.map(option => {
       const selected = option.voterIds.includes(userId), confirmed = option.id === poll.confirmedOptionId;
-      const count = new Set(option.voterIds.filter(id => members.has(id))).size;
+      const count = option.voteCount ?? new Set(option.voterIds.filter(id => members.has(id))).size;
       const Icon = confirmed ? Check : poll.multiple ? selected ? CheckSquare : Square : selected ? Check : Circle;
       const place = resolveScopedPollPlace(state, userId, poll, option.id, places);
       return <div className="room-poll-answer" key={option.id}><button type="button" aria-pressed={selected} aria-label={`${option.label} · ${count}표${selected ? ' · 내 선택' : ''}${confirmed ? ' · 확정' : ''}`} disabled={busy || !voting} className={`room-poll-vote${selected ? ' is-selected' : ''}${confirmed ? ' is-confirmed' : ''}`} onClick={() => void run(() => onVote(option.id))}><Icon size={18}/><span>{option.label}{confirmed && <small>확정한 후보</small>}</span><strong>{count}</strong></button>{place ? <button type="button" className="room-poll-place-open" title="장소 상세" aria-label={`${place.name} · ${place.address || place.area} 장소 상세`} onClick={() => onOpenPlace ? onOpenPlace(place) : setDetailOptionId(option.id)}><MapPin size={18} aria-hidden="true"/></button> : option.placeId && <small className="room-poll-note">이 장소의 현재 정보를 찾을 수 없어요.</small>}</div>;
     })}</div>
-    <div className="room-poll-foot"><span>{voters.size}명 참여</span>{voting && voted && <button type="button" disabled={busy} onClick={() => void run(() => onVote(null))}>내 투표 취소</button>}</div>
+    <div className="room-poll-foot"><span>{participantCount}명 참여</span>{voting && voted && <button type="button" disabled={busy} onClick={() => void run(() => onVote(null))}>내 투표 취소</button>}</div>
     {managing && !poll.confirmedOptionId && <div className="room-poll-manage">
       {!closed && onEdit && !responsesExist && <button type="button" disabled={busy} onClick={onEdit}>투표 수정</button>}
       {!closed && onClosePoll && (confirmingClose ? <div className="room-poll-close-check"><span>투표를 마감할까요?</span><button type="button" disabled={busy} onClick={() => void run(onClosePoll)}>마감하기</button><button type="button" disabled={busy} onClick={() => setConfirmingClose(false)}>계속 받기</button></div> : <button type="button" disabled={busy} onClick={() => setConfirmingClose(true)}>투표 마감</button>)}
