@@ -132,6 +132,7 @@ abstract class NativeUi extends Activity {
     }
     Drawable iconDraw(String key,int color,int size){
         int id=getResources().getIdentifier(key.equals("launcher")?key:"ic_"+key,"drawable",getPackageName());
+        if(id==0) id=android.R.drawable.ic_menu_help;
         Drawable d=getDrawable(id).mutate();if(color!=0)d.setTint(color);d.setBounds(0,0,dp(size),dp(size));return d;
     }
     ImageView icon(String key,int size,int color){

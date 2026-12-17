@@ -1255,7 +1255,7 @@ final class SharedRooms {
         JSONObject temporary=club.optJSONObject("temporaryRoom");
         if (temporary != null && user.id.equals(club.optString("ownerId"))) {
             boolean archived=club.optBoolean("archived"),trashed="TRASH".equals(temporary.optString("disposition"));
-            if (!archived && upcoming(event)) a.option(page,"share","약속 초대","초대 링크를 보낼 수 있어요.",()->inviteOneOff(club,event));
+            if (!archived && upcoming(event)) a.option(page,"share2","약속 초대","초대 링크를 보낼 수 있어요.",()->inviteOneOff(club,event));
             if (!trashed) a.option(page,"clock","종료·기록 관리",archived ? "보관된 기록" : "보관 또는 휴지통 이동",()->endOneOff(club,event));
         }
     }
