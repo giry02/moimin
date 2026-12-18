@@ -46,6 +46,10 @@ final class SharedRooms {
     private String gid="", aid="", route="";
     private Runnable refresh;
     private boolean busy, writing;
+    private LinearLayout writeProgress, editorFields;
+    private AlertDialog activeEditor;
+    private TextView pendingButton;
+    private CharSequence pendingButtonLabel;
     private int homeKind, mineKind, mineSort, inboxKind;
     private boolean pastSchedule, pastCalendar, unreadAlertsOnly;
     private boolean homeExpanded;
@@ -74,7 +78,7 @@ final class SharedRooms {
         HttpURLConnection old=stream;
         if(old!=null) old.disconnect();
     }
-    void destroy(){stop();screen++;requests.shutdownNow();images.shutdownNow();events.shutdownNow();avatarPhotos.evictAll();ui.removeCallbacksAndMessages(null);}
+    void destroy(){stop();screen++;clearWriteFeedback();requests.shutdownNow();images.shutdownNow();events.shutdownNow();avatarPhotos.evictAll();ui.removeCallbacksAndMessages(null);}
     private boolean live(int epoch){return visible && epoch==streamEpoch && user==NativeAccount.current;}
     private void changed(){
         if(scheduled)return;scheduled=true;
@@ -173,17 +177,44 @@ final class SharedRooms {
             }catch(Exception ex){ui.post(()->{if(screen==frame && !a.isDestroyed())failure.accept(ex);});}
         });
     }
+    private void beginWriting(String label){
+        writing=true;
+        writeProgress=NativeUi.loadingRow(a,label);
+        if(activeEditor!=null&&activeEditor.isShowing()){
+            pendingButton=activeEditor.getButton(AlertDialog.BUTTON_POSITIVE);
+            if(pendingButton!=null){
+                pendingButtonLabel=pendingButton.getText();
+                pendingButton.setEnabled(false);pendingButton.setText("처리 중…");
+            }
+            editorFields.addView(writeProgress,MATCH,WRAP);
+        }else if(a.header!=null&&a.header.getParent() instanceof LinearLayout){
+            LinearLayout root=(LinearLayout)a.header.getParent();
+            root.addView(writeProgress,Math.min(root.indexOfChild(a.header)+2,root.getChildCount()),new LinearLayout.LayoutParams(MATCH,WRAP));
+        }
+    }
+    private void clearWriteFeedback(){
+        if(writeProgress!=null&&writeProgress.getParent() instanceof ViewGroup)
+            ((ViewGroup)writeProgress.getParent()).removeView(writeProgress);
+        if(pendingButton!=null){pendingButton.setText(pendingButtonLabel);pendingButton.setEnabled(true);}
+        writeProgress=null;pendingButton=null;pendingButtonLabel=null;
+    }
+    private void finishWriting(){writing=false;clearWriteFeedback();}
+    private <T> void requestWithFeedback(String label,Work<T> task,Consumer<T> success,Consumer<Exception> failure){
+        if(writing)return;
+        beginWriting(label);
+        run(task,data->{finishWriting();success.accept(data);},ex->{finishWriting();failure.accept(ex);});
+    }
     private void write(String path,JSONObject body,Runnable done){
         write(path,body,done,()->{});
     }
     private void write(String path,JSONObject body,Runnable done,Runnable failed){
         if(writing){failed.run();return;}
-        writing=true;
+        beginWriting("처리 중…");
         run(()->(JSONObject)user.request(path,body), result->{
-            writing=false;
+            finishWriting();
             if(!result.optBoolean("ok")){a.toast("저장 결과를 확인할 수 없어요.");failed.run();return;}
             done.run();
-        }, e->{writing=false;failed.run();error(e);});
+        }, e->{finishWriting();failed.run();error(e);});
     }
     private void command(String group,String action,JSONObject data,Runnable done){
         write(RPC+"group_command",object("p_group_id",group,"p_action",action,"p_data",data),done);
@@ -217,8 +248,14 @@ final class SharedRooms {
     private void note(LinearLayout page,String value){
         TextView t=a.txt(value,14,GRAY,false);a.pad(t,0,12);page.addView(t,MATCH,WRAP);
     }
-    private void retry(LinearLayout page,Exception e){
-        error(e);page.removeAllViews();
+    private void loading(LinearLayout page,String message){
+        page.addView(NativeUi.loadingRow(a,message),MATCH,WRAP);
+    }
+    private void retry(LinearLayout page,Exception e,boolean[] loaded){
+        error(e);
+        int status=e instanceof NativeAccount.Failure?((NativeAccount.Failure)e).status:0;
+        if(loaded[0]&&status!=401&&status!=403&&status!=404)return;
+        loaded[0]=false;page.removeAllViews();
         note(page,"화면을 불러오지 못했어요.");
         page.addView(a.btn("다시 불러오기",false,a::refresh),MATCH,WRAP);
     }
@@ -233,6 +270,7 @@ final class SharedRooms {
     }
     boolean present(String[] parts){
         screen++;scheduled=false;ui.removeCallbacks(invalidate);refresh=null;busy=writing=false;
+        clearWriteFeedback();activeEditor=null;editorFields=null;
         route=parts[0];gid=parts.length>1?parts[1]:"";aid=parts.length>2?parts[2]:"";
         if(route.equals("shared-chat")||route.equals("shared-board")){
             new Timeline(route.equals("shared-chat")).open();return true;
@@ -272,7 +310,8 @@ final class SharedRooms {
             if(route.equals("shared-oneoffs")) a.header.addView(a.action("plus","일회성 모임 만들기",this::createOneOff));
             if(!route.equals("shared-calendar")&&!route.equals("shared-oneoffs"))a.header.addView(a.action("menu","메뉴",a::openMenu));
         }
-        note(page,"불러오는 중…");
+        loading(page,gid.isEmpty()?"모임과 약속을 불러오는 중…":"모임 정보를 불러오는 중…");
+        final boolean[] loaded={false};
         final String group=gid, screenRoute=route;
         refresh=()->{
             if(busy){changed();return;}
@@ -282,7 +321,7 @@ final class SharedRooms {
                 boolean needEvents=screenRoute.equals("home")||screenRoute.equals("mine")||screenRoute.equals("shared-calendar")||screenRoute.equals("shared-oneoffs")||(!group.isEmpty() && joined(list.optJSONObject(0)));
                 return object("groups",list,"workspace",needEvents?workspace(group,""):object());
             },data->{
-                busy=false;page.removeAllViews();
+                busy=false;loaded[0]=true;page.removeAllViews();
                 JSONObject feed=MainActivity.obj(data,"workspace");
                 List<JSONObject> clubs=MainActivity.rows(data.optJSONArray("groups"));
                 List<JSONObject> appointments=MainActivity.rows(feed.optJSONArray("activities"));
@@ -299,7 +338,7 @@ final class SharedRooms {
                     if(screenRoute.equals("shared-schedule")&&joined(club))renderSchedule(page,club,appointments);
                     else detail(page,club,appointments,feed);
                 }
-            },ex->{busy=false;retry(page,ex);});
+            },ex->{busy=false;retry(page,ex,loaded);});
         };
         refresh.run();return true;
     }
@@ -870,7 +909,7 @@ final class SharedRooms {
             }).setNegativeButton("닫기",null).show();
         });
         watch(query,()->{limit[0]=30;render.run();});
-        note(page,"불러오는 중…");
+        loading(page,"공개 모임을 불러오는 중…");
         render.run();
         refresh=()->{
             if(busy){changed();return;}
@@ -878,7 +917,7 @@ final class SharedRooms {
                 busy=false;loaded[0]=true;clubs.clear();
                 for(JSONObject club:MainActivity.rows(rows))if(club.optBoolean("published"))clubs.add(club);
                 render.run();
-            },ex->{busy=false;retry(page,ex);});
+            },ex->{busy=false;retry(page,ex,loaded);});
         };
         refresh.run();
     }
@@ -898,8 +937,11 @@ final class SharedRooms {
         form.addView(prompt,a.fill());a.gap(form,8);
         TextView find=a.btn("찾기",true,()->{});find.setContentDescription("AI로 찾기");a.withIcon(find,"search",WHITE,16);
         form.addView(find,WRAP,WRAP);page.addView(form,MATCH,WRAP);a.gap(page,10);
-        TextView status=a.txt("공개 모임을 불러오고 있어요.",13,GRAY,false);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        page.addView(status,MATCH,WRAP);a.gap(page,8);
+        LinearLayout loadingStatus=a.col();
+        loading(loadingStatus,"공개 모임을 불러오는 중…");page.addView(loadingStatus,MATCH,WRAP);
+        TextView status=a.txt("",13,GRAY,false);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        status.setVisibility(View.GONE);page.addView(status,MATCH,WRAP);a.gap(page,8);
+        Runnable loadedStatus=()->{loadingStatus.removeAllViews();status.setVisibility(View.VISIBLE);};
         LinearLayout examples=a.col();
         for(String example:new String[]{"서면에서 처음 가기 좋은 독서 모임","부산에서 바다 보며 사진 찍는 모임"}){
             TextView button=a.btn(example,false,()->prompt.setText(example));button.setTextSize(12);a.pad(button,10,6);
@@ -913,10 +955,11 @@ final class SharedRooms {
             String sentence=prompt.getText().toString().trim();
             if(!loaded[0]||sentence.length()<2||!find.isEnabled())return;
             int request=++ticket[0];a.dismissKeys();find.setEnabled(false);
-            results.removeAllViews();examples.setVisibility(View.GONE);status.setText("공개 모집 중인 모임을 기기에서 비교하고 있어요.");
+            results.removeAllViews();examples.setVisibility(View.GONE);status.setVisibility(View.GONE);
+            loadingStatus.removeAllViews();loading(loadingStatus,"조건에 맞는 공개 모임을 찾는 중…");
             run(()->a.rankPublicGroups(sentence,clubs),matches->{
                 if(request!=ticket[0])return;
-                find.setEnabled(true);
+                loadedStatus.run();find.setEnabled(true);
                 if(matches.isEmpty()){
                     status.setText("조건에 맞는 공개 모임을 찾지 못했어요. 검색 조건을 줄여 보세요.");return;
                 }
@@ -929,7 +972,7 @@ final class SharedRooms {
                 showDiscoveryGroups(results,matches,nextByClub,matches.size(),null,false);
             },failure->{
                 if(request!=ticket[0])return;
-                find.setEnabled(true);examples.setVisibility(View.VISIBLE);
+                loadedStatus.run();find.setEnabled(true);examples.setVisibility(View.VISIBLE);
                 status.setText("기기 내 AI 검색을 준비하지 못했어요. 다시 시도하거나 모임 찾기 검색을 이용해 주세요.");
             });
         };
@@ -938,13 +981,13 @@ final class SharedRooms {
         watch(prompt,()->{
             ticket[0]++;results.removeAllViews();examples.setVisibility(View.VISIBLE);
             find.setEnabled(loaded[0]&&prompt.getText().toString().trim().length()>=2);
-            if(loaded[0])status.setText("기기 내 AI로 공개 모집 모임을 비교해요.");
+            if(loaded[0]){loadedStatus.run();status.setText("기기 내 AI로 공개 모집 모임을 비교해요.");}
         });
         run(()->groups(""),data->{
-            clubs.addAll(MainActivity.rows(data));loaded[0]=true;
+            clubs.addAll(MainActivity.rows(data));loaded[0]=true;loadedStatus.run();
             find.setEnabled(prompt.getText().toString().trim().length()>=2);
             status.setText("기기 내 AI로 공개 모집 모임을 비교해요.");
-        },failure->status.setText("공개 모임을 불러오지 못했어요. 연결을 확인하고 다시 열어 주세요."));
+        },failure->{loadedStatus.run();status.setText("공개 모임을 불러오지 못했어요. 연결을 확인하고 다시 열어 주세요.");});
     }
     private static List<JSONObject> recentDiscoveryGroups(List<JSONObject> groups,Instant now){
         List<JSONObject> recent=new ArrayList<>(groups);
@@ -1203,7 +1246,7 @@ final class SharedRooms {
         String[] choices={"전체","모임","약속·여행","안 읽음"};
         optionsForInbox(picker,choices,render);
         watch(query,render);
-        note(page,"불러오는 중…");
+        loading(page,"대화 목록을 불러오는 중…");
         refresh=()->{
             if(busy){changed();return;}
             busy=true;
@@ -1224,7 +1267,7 @@ final class SharedRooms {
                 }
                 rooms.sort(Comparator.comparing(Conversation::updated).reversed().thenComparing(Conversation::title));
                 render.run();
-            },ex->{busy=false;retry(page,ex);});
+            },ex->{busy=false;retry(page,ex,loaded);});
         };
         refresh.run();
     }
@@ -1234,14 +1277,15 @@ final class SharedRooms {
     private void openAlerts(){
         LinearLayout body=a.screen("대화 알림",true);
         LinearLayout page=a.scroll(body);
-        note(page,"불러오는 중…");
+        loading(page,"알림을 불러오는 중…");
+        final boolean[] loaded={false};
         refresh=()->{
             if(busy){changed();return;}
             busy=true;
             run(()->object("items",alertFeed(),"reads",user.read(RPC+"alert_reads",object())),result->{
-                busy=false;
+                busy=false;loaded[0]=true;
                 renderAlerts(page,MainActivity.rows(result.optJSONArray("items")),result.optJSONArray("reads"));
-            },ex->{busy=false;retry(page,ex);});
+            },ex->{busy=false;retry(page,ex,loaded);});
         };
         refresh.run();
     }
@@ -1292,7 +1336,7 @@ final class SharedRooms {
     }
     private void openAlert(String marker){
         if(writing)return;
-        writing=true;
+        beginWriting("알림을 확인하는 중…");
         run(()->{
             JSONObject item=null;
             for(JSONObject candidate:MainActivity.rows(alertFeed()))if(marker.equals(candidate.optString("id"))){item=candidate;break;}
@@ -1310,7 +1354,7 @@ final class SharedRooms {
             if(!saved.optBoolean("ok"))throw new IOException();
             return object("item",item,"post",post);
         },result->{
-            writing=false;
+            finishWriting();
             JSONObject item=result.optJSONObject("item"),post=result.optJSONObject("post");
             String activity=item.optString("activityId");
             String destination="shared-chat:"+item.optString("groupId")+(activity.isEmpty()?"":":"+activity);
@@ -1324,7 +1368,7 @@ final class SharedRooms {
                 a.go(destination);
             }
         },ex->{
-            writing=false;
+            finishWriting();
             if(ex instanceof NativeAccount.Failure&&((NativeAccount.Failure)ex).status==404){
                 a.toast("볼 수 있는 알림인지 다시 확인해 주세요.");
                 changed();
@@ -1503,7 +1547,8 @@ final class SharedRooms {
         TextView heading=(TextView)a.header.getChildAt(1);
         LinearLayout nav=a.col();body.addView(nav,MATCH,WRAP);
         LinearLayout page = a.scroll(body);
-        note(page, "불러오는 중…");
+        loading(page,"사진 목록을 불러오는 중…");
+        final boolean[] loaded={false};
         refresh = () -> {
             if (busy) { changed(); return; }
             busy = true;
@@ -1515,7 +1560,7 @@ final class SharedRooms {
                 if(!activityId.isEmpty()&&event==null)throw new NativeAccount.Failure(403);
                 return object("club", club, "event",event,"media",feed.getJSONArray("media"));
             }, data -> {
-                busy = false;
+                busy = false;loaded[0]=true;
                 page.removeAllViews();
                 JSONObject club = data.optJSONObject("club");
                 JSONObject event=data.optJSONObject("event");
@@ -1550,7 +1595,7 @@ final class SharedRooms {
                 }
                 if(row!=null)for(int i=photos.size()%3;i>0&&i<3;i++){a.gap(row,6);row.addView(new Space(a),new LinearLayout.LayoutParams(0,height,1));}
                 if (photos.isEmpty()) note(page, "아직 공유 사진이 없어요.");
-            }, ex -> { busy = false; retry(page, ex); });
+            }, ex -> { busy = false; retry(page, ex,loaded); });
         };
         refresh.run();
     }
@@ -1759,7 +1804,8 @@ final class SharedRooms {
     }
     private void openApplications(String groupId) {
         LinearLayout page = a.scroll(a.screen("가입 신청 관리", true));
-        note(page, "불러오는 중…");
+        loading(page,"가입 신청을 불러오는 중…");
+        final boolean[] loaded={false};
         boolean[] processed = {false};
         refresh = () -> {
             if (busy) { changed(); return; }
@@ -1769,14 +1815,14 @@ final class SharedRooms {
                 if (group == null || !user.id.equals(group.optString("ownerId"))) throw new NativeAccount.Failure(403);
                 return MainActivity.rows(group.optJSONArray("applications"));
             }, requests -> {
-                busy = false;
+                busy = false;loaded[0]=true;
                 showApplications(page, groupId, requests, processed);
             }, error -> {
                 busy = false;
                 if (error instanceof NativeAccount.Failure && ((NativeAccount.Failure) error).status == 403) {
-                    page.removeAllViews();
+                    loaded[0]=false;page.removeAllViews();
                     note(page, "모임장만 가입 신청을 관리할 수 있어요.");
-                } else retry(page, error);
+                } else retry(page, error,loaded);
             });
         };
         refresh.run();
@@ -1841,7 +1887,8 @@ final class SharedRooms {
         a.header.addView(headingBlock,1,a.fill());
         LinearLayout nav=a.col();body.addView(nav,MATCH,WRAP);
         LinearLayout page = a.scroll(body);
-        note(page, "불러오는 중…");
+        loading(page,itinerary?"방문 일정을 불러오는 중…":"약속을 불러오는 중…");
+        final boolean[] loaded={false};
         refresh = () -> {
             if (busy) {
                 changed();
@@ -1857,7 +1904,7 @@ final class SharedRooms {
                 if (event == null || !activityId.equals(event.optString("id"))) throw new NativeAccount.Failure(404);
                 return object("club",club,"event",event,"toolFeed",feed);
             }, result -> {
-                busy = false;
+                busy = false;loaded[0]=true;
                 page.removeAllViews();
                 JSONObject club=result.optJSONObject("club"),event=result.optJSONObject("event"),feed=result.optJSONObject("toolFeed");
                 heading.setText(event.optString("title"));
@@ -1877,11 +1924,11 @@ final class SharedRooms {
                 busy = false;
                 int status = ex instanceof NativeAccount.Failure ? ((NativeAccount.Failure) ex).status : 0;
                 if (status == 403 || status == 404) {
-                    page.removeAllViews();
+                    loaded[0]=false;page.removeAllViews();
                     note(page, "지금은 볼 수 없는 약속이에요.");
                     page.addView(a.btn("내 모임으로", false, () -> a.go("mine")), MATCH, WRAP);
                 } else {
-                    retry(page, ex);
+                    retry(page, ex,loaded);
                 }
             });
         };
@@ -2195,7 +2242,7 @@ final class SharedRooms {
             if(term.isEmpty())term=club.optString("region").trim();
             final String sentence=term;
             ((android.view.inputmethod.InputMethodManager)a.getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(query.getWindowToken(),0);
-            search.setEnabled(false);results.removeAllViews();note(results,"장소를 찾고 있어요…");
+            search.setEnabled(false);results.removeAllViews();loading(results,"장소를 찾고 있어요…");
             run(()->a.ranked(sentence,true),places->{
                 if(!dialog.isShowing())return;
                 search.setEnabled(true);results.removeAllViews();places.removeIf(place->place.optBoolean("personal")||place.optString("id").isEmpty());
@@ -2314,13 +2361,14 @@ final class SharedRooms {
 
     private void openLedger(String group, String activity) {
         LinearLayout page = a.scroll(a.screen("비용 정산",true));
-        note(page,"비용 정산을 불러오는 중…");
+        loading(page,"비용 정산을 불러오는 중…");
+        final boolean[] loaded={false};
         SharedMeetingLedger.HistoryState historyState = new SharedMeetingLedger.HistoryState();
         refresh = () -> {
             if (busy) { changed(); return; }
             busy = true;
             run(() -> (JSONObject)user.read(RPC+"settlement_ledger",object("p_group_id",group,"p_activity_id",activity)), data -> {
-                busy = false;
+                busy = false;loaded[0]=true;
                 page.removeAllViews();
                 SharedMeetingLedger ledger = new SharedMeetingLedger(a, data,
                     (action,saved) -> command(group,"settlement",object("activityId",activity,"revision",data.optInt("revision"),"change",action),
@@ -2335,7 +2383,7 @@ final class SharedRooms {
                         }),
                     activity, event -> a.go("shared-settlement:"+group+":"+event));
                 ledger.show(page);
-            }, ex -> { busy = false; retry(page,ex); });
+            }, ex -> { busy = false; retry(page,ex,loaded); });
         };
         refresh.run();
     }
@@ -2426,7 +2474,7 @@ final class SharedRooms {
             if (!Objects.equals(uri.getScheme(),origin.getScheme()) || !Objects.equals(uri.getEncodedAuthority(),origin.getEncodedAuthority())
                 || !match.matches()) { link.setError("이 서버에서 받은 모임 초대 링크를 입력해 주세요."); return; }
             String group=match.group(1),token=match.group(2);
-            run(()->(JSONObject)user.read(RPC+"group_invite",object("p_group_id",group,"p_token",token)),data -> {
+            requestWithFeedback("초대를 확인하는 중…",()->(JSONObject)user.read(RPC+"group_invite",object("p_group_id",group,"p_token",token)),data -> {
                 String activity=data.optString("activityId");
                 Runnable open=()->{dialog.dismiss();a.go(activity.isEmpty()?"shared-group:"+group:"shared-activity:"+group+":"+activity);};
                 if(data.optBoolean("alreadyMember")) { open.run(); return; }
@@ -2460,6 +2508,7 @@ final class SharedRooms {
     private AlertDialog editor(String title,String submit,LinearLayout fields,Consumer<AlertDialog> save){
         ScrollView scroll=new ScrollView(a);scroll.addView(fields,MATCH,WRAP);
         AlertDialog dialog=new AlertDialog.Builder(a).setTitle(title).setView(scroll).setNegativeButton("취소",null).setPositiveButton(submit,null).show();
+        activeEditor=dialog;editorFields=fields;
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->save.accept(dialog));
         return dialog;
     }
@@ -2489,7 +2538,7 @@ final class SharedRooms {
         });
     }
     void offerPlace(JSONObject place){
-        run(()->groups(""),list->{
+        requestWithFeedback("가입한 모임을 불러오는 중…",()->groups(""),list->{
             ArrayList<JSONObject> joined=new ArrayList<>();ArrayList<String> names=new ArrayList<>();
             for(JSONObject group:MainActivity.rows(list))if(joined(group)){joined.add(group);names.add(group.optString("name"));}
             if(names.isEmpty()){a.toast("먼저 모임에 가입해 주세요.");return;}
@@ -2564,7 +2613,8 @@ final class SharedRooms {
         private EditText input,filter;
         private ListView list;
         private TextView info,reply,heading,roomContext,readOnly;
-        private LinearLayout composer,roomNav,quickBar,boardFilters;
+        private LinearLayout progress,composer,roomNav,quickBar,boardFilters;
+        private String loadedCursor;
         private View composeAction;
         private int postCategory,unread;
         private int chatBodyWidth, fullChatBodyHeight;
@@ -2626,7 +2676,9 @@ final class SharedRooms {
                 }
                 public void afterTextChanged(Editable value){}
             });
-            info=a.txt("불러오는 중…",13,GRAY,false);a.pad(info,16,10);body.addView(info,MATCH,WRAP);
+            progress=NativeUi.loadingRow(a,chat?"대화를 불러오는 중…":"게시판을 불러오는 중…");body.addView(progress,MATCH,WRAP);
+            info=a.txt("연결을 확인한 뒤 눌러서 다시 불러오세요.",13,GRAY,false);a.pad(info,16,10);
+            info.setVisibility(View.GONE);info.setOnClickListener(v->load());body.addView(info,MATCH,WRAP);
             list=new ListView(a);list.setStackFromBottom(chat);list.setDivider(null);a.pad(list,chat?16:14,5);body.addView(list,a.rest());
             reply=a.link("",RED,()->{});reply.setVisibility(View.GONE);body.addView(reply,MATCH,WRAP);
             reply.setOnClickListener(v->{reply.setVisibility(View.GONE);replyTo="";});
@@ -2808,7 +2860,7 @@ final class SharedRooms {
         }
         private void notices(){
             if(club==null)return;
-            run(()->workspace(group,activity),feed->{
+            requestWithFeedback("공지를 불러오는 중…",()->workspace(group,activity),feed->{
                 StringBuilder text=new StringBuilder();
                 for(JSONObject post:MainActivity.rows(feed.optJSONArray("posts")))if(post.optString("category").equals("NOTICE")
                     && !post.optBoolean("deleted") && post.optString("activityId").equals(activity)){
@@ -2847,6 +2899,9 @@ final class SharedRooms {
             if(busy){changed();return;}
             busy=true;
             final String cursor=before;
+            if(loadedCursor==null||!cursor.equals(loadedCursor)||info.getVisibility()==View.VISIBLE){
+                info.setVisibility(View.GONE);progress.setVisibility(View.VISIBLE);
+            }
             run(()->{
                 JSONArray clubs=chat&&activity.isEmpty()?groupWithTools(group):groups(group);
                 JSONObject detail=clubs.optJSONObject(0);
@@ -2878,12 +2933,12 @@ final class SharedRooms {
                     boardFilters.setVisibility(View.VISIBLE);
                     composeAction.setVisibility(canWriteBoard()?View.VISIBLE:View.GONE);
                 }
-                info.setVisibility(View.GONE);
                 JSONArray next=out.optJSONArray("entries");
                 if(next.length()==0 && !cursor.isEmpty()){
                     before=pages.isEmpty()?"":pages.remove(pages.size()-1);
                     a.toast("더 이전 기록이 없어요.");load();return;
                 }
+                loadedCursor=cursor;progress.setVisibility(View.GONE);info.setVisibility(View.GONE);
                 boolean atEnd=list.getAdapter()==null||followLatest&&list.getLastVisiblePosition()>=list.getCount()-2;
                 items=next;more=out.optBoolean("more");
                 if (chat) {
@@ -2907,9 +2962,7 @@ final class SharedRooms {
             },ex->{
                 busy=false;error(ex);
                 if(ex instanceof NativeAccount.Failure && ((NativeAccount.Failure)ex).status==403){a.go("mine");return;}
-                info.setVisibility(View.VISIBLE);
-                info.setText("연결을 확인한 뒤 눌러서 다시 불러오세요.");
-                info.setOnClickListener(v->load());
+                progress.setVisibility(View.GONE);info.setVisibility(View.VISIBLE);
             });
         }
         private void render(boolean end){
@@ -3145,7 +3198,7 @@ final class SharedRooms {
             SharedRooms.this.comments(club,group,item,"comment",this::load,canWriteBoard());
         }
         private void photos(JSONObject post) {
-            run(() -> (JSONArray) user.request(RPC + "board_photos", object("p_group_id", group, "p_post_id", post.optString("id"))),
+            requestWithFeedback("사진을 불러오는 중…",() -> (JSONArray) user.request(RPC + "board_photos", object("p_group_id", group, "p_post_id", post.optString("id"))),
                 rows -> showPhotos("첨부 사진", rows, null), SharedRooms.this::error);
         }
         private void focus(EditText field){

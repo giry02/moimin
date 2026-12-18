@@ -73,8 +73,10 @@ public final class MeetingMap extends Activity implements LocationListener {
     private boolean waiting, settingsNeeded, preferGps;
     private NativeMapSurface canvas;
     private FrameLayout mapFrame;
-    private TextView mapStatus, locate, summary, originStatus, routeNotice, locationDisclosure;
-    private LinearLayout transitOptions, steps;
+    private View mapStatus;
+    private TextView locate, summary, originStatus, routeNotice, locationDisclosure;
+    private ProgressBar originLoading, routeLoading, dayRouteLoading;
+    private LinearLayout routeNoticeRow, transitOptions, steps;
     private NativeAccount.Session account;
     private JSONArray dayStops;
 
@@ -172,8 +174,16 @@ public final class MeetingMap extends Activity implements LocationListener {
         LinearLayout originLabels = box(false);
         originLabels.addView(text("현재 위치", 14, INK, true));
         originStatus = text("출발지", 12, MUTED, false);
-        originStatus.setPadding(0, dp(3), 0, 0);
-        originLabels.addView(originStatus);
+        LinearLayout originRow = box(true);
+        originRow.setGravity(Gravity.CENTER_VERTICAL);
+        originRow.setPadding(0, dp(3), 0, 0);
+        originLoading = NativeUi.spinner(this, 16);
+        originLoading.setVisibility(View.GONE);
+        LinearLayout.LayoutParams originLoadingSize = new LinearLayout.LayoutParams(dp(16), dp(16));
+        originLoadingSize.rightMargin = dp(7);
+        originRow.addView(originLoading, originLoadingSize);
+        originRow.addView(originStatus, weighted(1));
+        originLabels.addView(originRow, MATCH, WRAP);
         originCard.addView(originLabels, weighted(1));
         body.addView(originCard, MATCH, WRAP);
         LinearLayout strip = box(true);
@@ -219,10 +229,18 @@ public final class MeetingMap extends Activity implements LocationListener {
         });
         locate.setMinHeight(dp(44));
         addSection(body, locate, 8);
+        routeNoticeRow = box(true);
+        routeNoticeRow.setGravity(Gravity.CENTER_VERTICAL);
+        routeNoticeRow.setVisibility(View.GONE);
+        routeLoading = NativeUi.spinner(this, 18);
+        routeLoading.setVisibility(View.GONE);
+        LinearLayout.LayoutParams routeLoadingSize = new LinearLayout.LayoutParams(dp(18), dp(18));
+        routeLoadingSize.rightMargin = dp(8);
+        routeNoticeRow.addView(routeLoading, routeLoadingSize);
         routeNotice = text("", 12, MUTED, false);
-        routeNotice.setVisibility(View.GONE);
         routeNotice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        addSection(body, routeNotice, 8);
+        routeNoticeRow.addView(routeNotice, weighted(1));
+        addSection(body, routeNoticeRow, 8);
         FrameLayout frame = makeMapFrame(body);
         summary = text("", 14, INK, true);
         summary.setVisibility(View.GONE);
@@ -252,7 +270,11 @@ public final class MeetingMap extends Activity implements LocationListener {
         }
         try { loadCanvas(frame); }
         catch (RuntimeException | LinkageError unavailable) {
-            mapStatus.setText("지도를 열 수 없어요. 아래에서 경로를 조회하거나 카카오맵을 이용해 주세요.");
+            frame.removeView(mapStatus);
+            TextView unavailableMessage = text("지도를 열 수 없어요. 아래에서 경로를 조회하거나 카카오맵을 이용해 주세요.", 14, MUTED, false);
+            unavailableMessage.setGravity(Gravity.CENTER);
+            unavailableMessage.setPadding(dp(18), 0, dp(18), 0);
+            frame.addView(unavailableMessage, MATCH, MATCH);
         }
     }
 
@@ -266,9 +288,8 @@ public final class MeetingMap extends Activity implements LocationListener {
                 dp(mapHeight(false)));
         mapSize.topMargin = dayStops == null ? dp(12) : 0;
         body.addView(frame, mapSize);
-        mapStatus = action("지도 불러오는 중…", 14, MUTED, SOFT, null);
-        mapStatus.setPadding(dp(18), 0, dp(18), 0);
-        frame.addView(mapStatus, MATCH, MATCH);
+        mapStatus = NativeUi.loadingRow(this, "지도 불러오는 중…");
+        frame.addView(mapStatus, new FrameLayout.LayoutParams(MATCH, WRAP, Gravity.CENTER));
         return frame;
     }
 
@@ -288,8 +309,16 @@ public final class MeetingMap extends Activity implements LocationListener {
         int count = dayStops.length();
         summary = text(count < 2 ? "방문 장소 1곳" : "카카오 자동차 경로를 찾고 있어요…", 14, INK, true);
         summary.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        summary.setPadding(0, dp(17), 0, dp(11));
-        body.addView(summary);
+        LinearLayout dayRouteStatus = box(true);
+        dayRouteStatus.setGravity(Gravity.CENTER_VERTICAL);
+        dayRouteStatus.setPadding(0, dp(17), 0, dp(11));
+        dayRouteLoading = NativeUi.spinner(this, 18);
+        dayRouteLoading.setVisibility(count > 1 && account != null ? View.VISIBLE : View.GONE);
+        LinearLayout.LayoutParams dayRouteLoadingSize = new LinearLayout.LayoutParams(dp(18), dp(18));
+        dayRouteLoadingSize.rightMargin = dp(8);
+        dayRouteStatus.addView(dayRouteLoading, dayRouteLoadingSize);
+        dayRouteStatus.addView(summary, weighted(1));
+        body.addView(dayRouteStatus, MATCH, WRAP);
         if (count > 1) {
             TextView play = action(canvas.dayPlaybackRequested() ? "동선 일시정지" : "동선 재생", 14, INK, WHITE, null);
             play.setOnClickListener(view -> {
@@ -348,11 +377,13 @@ public final class MeetingMap extends Activity implements LocationListener {
                 runOnUiThread(() -> {
                     if (isDestroyed() || isFinishing()) return;
                     canvas.showDay(dayStops, geometry);
+                    dayRouteLoading.setVisibility(View.GONE);
                     summary.setText(result);
                 });
-            } catch (IOException | JSONException unavailable) {
+            } catch (Exception unavailable) {
                 runOnUiThread(() -> {
                     if (!isDestroyed() && !isFinishing()) {
+                        dayRouteLoading.setVisibility(View.GONE);
                         summary.setText("자동차 경로를 불러오지 못해 방문 순서를 직선으로 표시했어요.");
                     }
                 });
@@ -456,8 +487,12 @@ public final class MeetingMap extends Activity implements LocationListener {
         }
     }
     private void notice(String detail) {
+        showNotice(detail, false);
+    }
+    private void showNotice(String detail, boolean loading) {
         routeNotice.setText(detail);
-        routeNotice.setVisibility(detail.isEmpty() ? View.GONE : View.VISIBLE);
+        routeLoading.setVisibility(loading ? View.VISIBLE : View.GONE);
+        routeNoticeRow.setVisibility(detail.isEmpty() ? View.GONE : View.VISIBLE);
     }
     private void styleLocate(boolean confirmed) {
         locate.setBackground(shape(confirmed ? WHITE : INK, confirmed ? LINE : INK, 9));
@@ -557,6 +592,7 @@ public final class MeetingMap extends Activity implements LocationListener {
             fallbackFix = null;
             try { gps.removeUpdates(this); } catch (SecurityException ignored) { }
         }
+        originLoading.setVisibility(View.GONE);
         locate.setEnabled(true);
         locate.setText(origin == null ? START_DIRECTIONS : REFRESH_DIRECTIONS);
         originStatus.setText(origin == null ? "출발지" : "출발지 확인 완료");
@@ -591,6 +627,7 @@ public final class MeetingMap extends Activity implements LocationListener {
             return;
         }
         originStatus.setText("현재 위치 확인 중…");
+        originLoading.setVisibility(View.VISIBLE);
         locate.setEnabled(false);
         locate.setText("위치 확인 중");
         styleLocate(false);
@@ -677,7 +714,7 @@ public final class MeetingMap extends Activity implements LocationListener {
         if (cache[mode] != null) { display(cache[mode]); return; }
         final int token = generation, choice = mode;
         final double y = origin.getLatitude(), x = origin.getLongitude();
-        notice(NAMES[choice] + " 경로를 찾고 있어요…");
+        showNotice(NAMES[choice] + " 경로를 찾고 있어요…", true);
         request = worker.submit(() -> {
             try {
                 long startedNs = SystemClock.elapsedRealtimeNanos();

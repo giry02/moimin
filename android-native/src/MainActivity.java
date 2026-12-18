@@ -46,6 +46,7 @@ public final class MainActivity extends NativeUi {
     private boolean accountOnly, review;
     private String accountScope;
     private boolean processingAccount, restoringAccount, started;
+    private AlertDialog accountPending, regionPending;
     private static final String DEMO_ID = "spotlog-local-review-member";
     private AtomicFile store;
     private static final ZoneId KST=ZoneId.of("Asia/Seoul");
@@ -68,7 +69,7 @@ public final class MainActivity extends NativeUi {
         route = "login";
         LinearLayout page = scroll(screen("로그인 확인", false));
         gap(page, 16);
-        page.addView(txt("로그인 상태를 확인하고 있어요.", 15, INK, false));
+        page.addView(loadingRow(this, "로그인 상태를 확인하고 있어요."), MATCH, WRAP);
         io.execute(() -> {
             try {
                 NativeAccount.restore(getApplicationContext(), authOrigin);
@@ -97,7 +98,7 @@ public final class MainActivity extends NativeUi {
     private void restoreAccountScreenWhileDiscarding(Bundle saved) {
         LinearLayout page = scroll(screen("로그인 확인", false));
         gap(page, 16);
-        page.addView(txt("저장된 로그인 정보를 지우고 있어요.", 15, INK, false));
+        page.addView(loadingRow(this, "저장된 로그인 정보를 지우고 있어요."), MATCH, WRAP);
         io.execute(() -> {
             NativeAccount.discardSaved(getApplicationContext());
             runOnUiThread(() -> {
@@ -266,7 +267,14 @@ public final class MainActivity extends NativeUi {
         }
     }
     @Override protected void onStop(){started=false;if(shared!=null)shared.stop();super.onStop();}
-    @Override protected void onDestroy(){if(shared!=null)shared.destroy();io.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){
+        if (accountPending != null) accountPending.dismiss();
+        if (regionPending != null) regionPending.dismiss();
+        if (oauth != null) oauth.destroy();
+        if (shared != null) shared.destroy();
+        io.shutdown();
+        super.onDestroy();
+    }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
         super.onActivityResult(requestCode,resultCode,data);
         if(shared!=null)shared.result(requestCode,resultCode,data);
@@ -366,6 +374,7 @@ public final class MainActivity extends NativeUi {
             EditText password=passwordInput();
             page.addView(email,MATCH,WRAP);gap(page,8);page.addView(password,MATCH,WRAP);gap(page,12);
             page.addView(btn("이메일로 로그인",true,()->{
+                if (processingAccount) return;
                 String address=email.getText().toString().trim();
                 if (address.isEmpty()) { email.setError("이메일을 입력해 주세요."); return; }
                 if (password.length()==0) { password.setError("비밀번호를 입력해 주세요."); return; }
@@ -417,11 +426,12 @@ public final class MainActivity extends NativeUi {
         TextView notice = txt("가입한 이메일로 인증번호를 받아요.", 14, GRAY, false);
         notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         form.addView(notice, MATCH, WRAP);
+        View progress = hiddenRecoveryProgress(form);
         AlertDialog dialog = recoveryDialog("비밀번호 찾기", form, "인증번호 받기", null);
         dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(view -> {
             String address = email.getText().toString().trim();
             if (!android.util.Patterns.EMAIL_ADDRESS.matcher(address).matches()) { email.setError("이메일 주소를 다시 확인해 주세요."); return; }
-            runRecovery(dialog, notice, false, () -> NativeAccount.requestPasswordReset(authOrigin, address, ""), challenge -> {
+            runRecovery(dialog, notice, progress, false, () -> NativeAccount.requestPasswordReset(authOrigin, address, ""), challenge -> {
                 dialog.dismiss();
                 confirmRecovery(loginEmail, address, challenge);
             });
@@ -433,6 +443,7 @@ public final class MainActivity extends NativeUi {
         TextView notice = txt("가입한 이메일이면 인증번호를 보내요. 받은편지함과 스팸함을 확인해 주세요.", 14, GRAY, false);
         notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         form.addView(notice, MATCH, WRAP);
+        View progress = hiddenRecoveryProgress(form);
         gap(form, 12);
         EditText code = input("이메일 인증번호 6자리", "", 6);
         code.setContentDescription("이메일 인증번호 6자리");
@@ -448,7 +459,7 @@ public final class MainActivity extends NativeUi {
         String[] challenge = { initialChallenge };
         AlertDialog dialog = recoveryDialog("새 비밀번호", form, "비밀번호 변경", "인증번호 다시 받기");
         dialog.getButton(DialogInterface.BUTTON_NEUTRAL).setOnClickListener(view ->
-            runRecovery(dialog, notice, false, () -> NativeAccount.requestPasswordReset(authOrigin, email, challenge[0]), result -> {
+            runRecovery(dialog, notice, progress, false, () -> NativeAccount.requestPasswordReset(authOrigin, email, challenge[0]), result -> {
                 challenge[0] = result;
                 code.setText("");
                 notice.setText("가입한 이메일이면 새 인증번호를 보내요. 최신 번호를 입력해 주세요.");
@@ -460,7 +471,7 @@ public final class MainActivity extends NativeUi {
             if (pass.length() < 10) { password.setError("비밀번호는 10자 이상 입력해 주세요."); return; }
             if (!pass.contentEquals(confirmation.getText())) { confirmation.setError("비밀번호가 서로 달라요."); return; }
             String requestChallenge = challenge[0];
-            runRecovery(dialog, notice, true, () -> {
+            runRecovery(dialog, notice, progress, true, () -> {
                 NativeAccount.resetPassword(authOrigin, email, requestChallenge, suppliedCode, pass);
                 return null;
             }, result -> {
@@ -479,12 +490,24 @@ public final class MainActivity extends NativeUi {
         if (resend != null) builder.setNeutralButton(resend, null);
         return builder.show();
     }
-    private <T> void runRecovery(AlertDialog dialog, TextView notice, boolean confirm, Callable<T> request, Consumer<T> completed) {
+    private View hiddenRecoveryProgress(LinearLayout form) {
+        View progress = loadingRow(this, "인증 요청 중…");
+        progress.setVisibility(View.GONE);
+        form.addView(progress, MATCH, WRAP);
+        return progress;
+    }
+    private <T> void runRecovery(AlertDialog dialog, TextView notice, View progress, boolean confirm, Callable<T> request, Consumer<T> completed) {
         Button next = dialog.getButton(DialogInterface.BUTTON_POSITIVE);
         Button resend = dialog.getButton(DialogInterface.BUTTON_NEUTRAL);
         next.setEnabled(false);
         if (resend != null) resend.setEnabled(false);
-        notice.setText("잠시만 기다려 주세요.");
+        View focus = dialog.getCurrentFocus();
+        if (focus != null) {
+            ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(focus.getWindowToken(), 0);
+            focus.clearFocus();
+        }
+        notice.setVisibility(View.GONE);
+        progress.setVisibility(View.VISIBLE);
         io.execute(() -> {
             try {
                 T result = request.call();
@@ -492,6 +515,8 @@ public final class MainActivity extends NativeUi {
                     if (!dialog.isShowing() || isDestroyed() || isFinishing()) return;
                     next.setEnabled(true);
                     if (resend != null) resend.setEnabled(true);
+                    progress.setVisibility(View.GONE);
+                    notice.setVisibility(View.VISIBLE);
                     completed.accept(result);
                 });
             } catch (Exception error) {
@@ -504,10 +529,21 @@ public final class MainActivity extends NativeUi {
                     if (!dialog.isShowing() || isDestroyed() || isFinishing()) return;
                     next.setEnabled(true);
                     if (resend != null) resend.setEnabled(true);
+                    progress.setVisibility(View.GONE);
+                    notice.setVisibility(View.VISIBLE);
                     notice.setText(copy);
                 });
             }
         });
+    }
+    AlertDialog progressDialog(String label, boolean cancelable) {
+        return new AlertDialog.Builder(this).setView(loadingRow(this, label)).setCancelable(cancelable).show();
+    }
+    private void dismissAccountProgress() {
+        if (accountPending != null) {
+            accountPending.dismiss();
+            accountPending = null;
+        }
     }
     private interface AccountAction { void run() throws Exception; }
     private void accountChange(String title,AccountAction action){
@@ -515,11 +551,11 @@ public final class MainActivity extends NativeUi {
         processingAccount=true;
         if(shared!=null) shared.stop();
         dismissKeys();
-        AlertDialog pending=new AlertDialog.Builder(this).setMessage(title).setCancelable(false).show();
+        accountPending=progressDialog(title,false);
         io.execute(()->{
             try{
                 action.run();
-                runOnUiThread(()->{if(!isFinishing()&&!isDestroyed()){pending.dismiss();recreate();}});
+                runOnUiThread(()->{if(!isFinishing()&&!isDestroyed()){dismissAccountProgress();recreate();}});
             }catch(Exception err){
                 int status=err instanceof NativeAccount.Failure?((NativeAccount.Failure)err).status:0;
                 boolean expired=status==401 && account!=null;
@@ -533,7 +569,7 @@ public final class MainActivity extends NativeUi {
                         :"서버 응답을 확인하지 못했어요. 계정 상태를 확인한 뒤 다시 시도해 주세요.";
                 runOnUiThread(()->{
                     if (isDestroyed()||isFinishing()) return;
-                    pending.dismiss();processingAccount=false;
+                    dismissAccountProgress();processingAccount=false;
                     if(expired){toast(message);recreate();}
                     else { if(shared!=null)shared.start();info("계정 확인",message); }
                 });
@@ -896,23 +932,37 @@ public final class MainActivity extends NativeUi {
             showRegionPicker(home, ranked("", false));
             return;
         }
+        if (regionPending != null) return;
         String source = route;
+        AlertDialog pending = progressDialog("지역 정보를 불러오는 중…", true);
+        regionPending = pending;
+        pending.setOnCancelListener(dialog -> {
+            if (regionPending == pending) regionPending = null;
+        });
         io.execute(() -> {
             try {
                 JSONArray groups = (JSONArray) session.request("/api/rpc/moimin_group_feed", new JSONObject());
                 runOnUiThread(() -> {
+                    if (!finishRegionProgress(pending)) return;
                     if (!isDestroyed() && source.equals(route) && NativeAccount.current == session) {
                         showRegionPicker(true, rows(groups));
                     }
                 });
             } catch (Exception unavailable) {
                 runOnUiThread(() -> {
+                    if (!finishRegionProgress(pending)) return;
                     if (!isDestroyed() && source.equals(route) && NativeAccount.current == session) {
                         toast("지역을 불러오지 못했어요. 연결을 확인해 주세요.");
                     }
                 });
             }
         });
+    }
+    private boolean finishRegionProgress(AlertDialog pending) {
+        if (regionPending != pending || isDestroyed() || isFinishing()) return false;
+        regionPending = null;
+        pending.dismiss();
+        return true;
     }
     private void showRegionPicker(boolean home, List<JSONObject> groups){
         LinkedHashSet<String> areas=new LinkedHashSet<>();areas.add("전체 지역");
@@ -1449,14 +1499,13 @@ public final class MainActivity extends NativeUi {
     private void accountRequests() {
         LinearLayout page = scroll(screen("가입 신청 관리", true));
         NativeAccount.Session session = account;
-        TextView loading = txt("가입 신청을 불러오는 중…", 14, GRAY, false);
-        pad(loading, 0, 14);
-        page.addView(loading);
+        View loading = loadingRow(this, "가입 신청을 불러오는 중…");
+        page.addView(loading, MATCH, WRAP);
         io.execute(() -> {
             try {
                 JSONObject result = (JSONObject) session.request("/api/rpc/moimin_membership_requests", new JSONObject());
                 runOnUiThread(() -> {
-                    if (isDestroyed() || !route.equals("requests") || NativeAccount.current != session) return;
+                    if (isDestroyed() || !page.isAttachedToWindow() || !route.equals("requests") || NativeAccount.current != session) return;
                     page.removeAllViews();
                     section(page, "받은 신청", null, null);
                     List<JSONObject> received = rows(result.optJSONArray("received"));
@@ -1490,8 +1539,11 @@ public final class MainActivity extends NativeUi {
                 });
             } catch (Exception unavailable) {
                 runOnUiThread(() -> {
-                    if (!isDestroyed() && route.equals("requests") && NativeAccount.current == session) {
-                        loading.setText("가입 신청을 불러오지 못했어요.");
+                    if (!isDestroyed() && page.isAttachedToWindow() && route.equals("requests") && NativeAccount.current == session) {
+                        page.removeView(loading);
+                        TextView errorNote = txt("가입 신청을 불러오지 못했어요.", 14, GRAY, false);
+                        pad(errorNote, 0, 14);
+                        page.addView(errorNote, MATCH, WRAP);
                         page.addView(btn("다시 불러오기", false, this::accountRequests), MATCH, WRAP);
                     }
                 });

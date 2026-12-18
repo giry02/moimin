@@ -18,13 +18,11 @@ import android.graphics.Typeface;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Log;
-import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.animation.LinearInterpolator;
 import android.widget.FrameLayout;
-import android.widget.TextView;
 import com.kakao.vectormap.GestureType;
 import com.kakao.vectormap.KakaoMap;
 import com.kakao.vectormap.KakaoMapReadyCallback;
@@ -81,7 +79,7 @@ public final class KakaoNativeMap extends FrameLayout implements NativeMapSurfac
     }
 
     private final MapView mapView;
-    private final TextView loading;
+    private final View loading;
     private final LatLng destination;
     private final Runnable fallback;
     private final Activity activity;
@@ -146,11 +144,7 @@ public final class KakaoNativeMap extends FrameLayout implements NativeMapSurfac
         mapView = new MapView(context);
         mapView.setFinishManually(true);
         addView(mapView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-        loading = new TextView(context);
-        loading.setText("카카오맵 불러오는 중…");
-        loading.setGravity(Gravity.CENTER);
-        loading.setTextSize(13);
-        loading.setTextColor(INK);
+        loading = NativeUi.loadingRow(context, "카카오맵 불러오는 중…");
         loading.setBackgroundColor(0xfff1efeb);
         addView(loading, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
     }

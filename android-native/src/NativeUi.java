@@ -30,6 +30,36 @@ abstract class NativeUi extends Activity {
     };
     private Toast currentToast;
     int dp(int unit){return Math.round(unit*getResources().getDisplayMetrics().density);}
+    static ProgressBar spinner(Context context, int sizeDp) {
+        ProgressBar progress = new ProgressBar(context, null, android.R.attr.progressBarStyleSmall);
+        progress.setIndeterminate(true);
+        progress.setIndeterminateTintList(ColorStateList.valueOf(INK));
+        int size = Math.round(sizeDp * context.getResources().getDisplayMetrics().density);
+        progress.setLayoutParams(new LinearLayout.LayoutParams(size, size));
+        progress.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return progress;
+    }
+    static LinearLayout loadingRow(Context context, String label) {
+        float density = context.getResources().getDisplayMetrics().density;
+        LinearLayout row = new LinearLayout(context);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER);
+        row.setMinimumHeight(Math.round(58 * density));
+        int horizontal = Math.round(16 * density), vertical = Math.round(12 * density);
+        row.setPadding(horizontal, vertical, horizontal, vertical);
+        ProgressBar progress = spinner(context, 22);
+        LinearLayout.LayoutParams spinnerLayout = new LinearLayout.LayoutParams(progress.getLayoutParams());
+        spinnerLayout.setMarginEnd(Math.round(10 * density));
+        row.addView(progress, spinnerLayout);
+        TextView status = new TextView(context);
+        status.setText(label);
+        status.setTextSize(14);
+        status.setTextColor(GRAY);
+        status.setIncludeFontPadding(false);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        row.addView(status, new LinearLayout.LayoutParams(WRAP, WRAP));
+        return row;
+    }
     void toast(String s){ if(currentToast!=null)currentToast.cancel();currentToast=Toast.makeText(this,s,Toast.LENGTH_SHORT);currentToast.show(); }
     void dismissKeys(){
         View f=getCurrentFocus();

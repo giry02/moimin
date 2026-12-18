@@ -205,7 +205,7 @@ final class SharedMeetingLedger {
         app.gap(historyPanel, 8);
 
         if (!historyState.month.equals(loadedMonth)) {
-            label(historyPanel, "월별 정산을 불러오는 중…");
+            historyPanel.addView(loadingRow(app, "월별 정산을 불러오는 중…"), MATCH, WRAP);
             loadHistory();
             return;
         }

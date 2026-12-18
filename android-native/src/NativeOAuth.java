@@ -31,7 +31,7 @@ final class NativeOAuth {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private String challenge = "";
     private boolean checking;
-    private AlertDialog enrollment;
+    private AlertDialog enrollment, pending;
 
     NativeOAuth(MainActivity app, String origin, Executor io, Consumer<NativeAccount.Session> complete) {
         this.app = app;
@@ -43,8 +43,11 @@ final class NativeOAuth {
     void render(LinearLayout parent) {
         LinearLayout entries = app.col();
         parent.addView(entries, MATCH, WRAP);
+        View loading = loadingRow(app, "로그인 방법 확인 중…");
+        entries.addView(loading, MATCH, WRAP);
         request(() -> NativeAccount.oauthMethods(origin), methods -> {
             if (!entries.isAttachedToWindow()) return;
+            entries.removeView(loading);
             for (int index = 0; index < PROVIDERS.length; index++) {
                 final int selected = index;
                 if (!MainActivity.has(methods, PROVIDERS[index])) continue;
@@ -55,15 +58,20 @@ final class NativeOAuth {
             resume.setVisibility(challenge.isEmpty() ? View.GONE : View.VISIBLE);
             entries.addView(resume, MATCH, WRAP);
             resumeAction = resume;
-        }, error -> { /* Email login remains available if the provider list is temporarily unavailable. */ });
+        }, error -> {
+            // Email login remains available if the provider list is temporarily unavailable.
+            entries.removeView(loading);
+        });
     }
 
     private TextView resumeAction;
     private void begin(int provider) {
         if (checking) return;
         checking = true;
+        showPending("소셜 인증을 여는 중…");
         request(() -> NativeAccount.beginOAuth(origin, PROVIDERS[provider]), reply -> {
             checking = false;
+            hidePending();
             try {
                 String pending = reply.getString("challenge");
                 URL url = new URL(reply.getString("authorizeUrl"));
@@ -79,6 +87,7 @@ final class NativeOAuth {
             }
         }, error -> {
             checking = false;
+            hidePending();
             app.toast("소셜 로그인을 시작하지 못했어요. 잠시 후 다시 시도해 주세요.");
         });
     }
@@ -88,9 +97,11 @@ final class NativeOAuth {
     private void check(boolean manual) {
         if (checking || challenge.isEmpty() || enrollment != null && enrollment.isShowing()) return;
         checking = true;
+        showPending("소셜 로그인 결과 확인 중…");
         String key = challenge;
         request(() -> NativeAccount.oauthStatus(origin, key), result -> {
             checking = false;
+            hidePending();
             if (!key.equals(challenge)) return;
             switch (result.optString("state")) {
                 case "SIGNED_IN":
@@ -111,14 +122,17 @@ final class NativeOAuth {
             }
         }, error -> {
             checking = false;
+            hidePending();
             if (manual) app.toast("서버에서 로그인 결과를 확인하지 못했어요.");
         });
     }
 
     private void enrollment(String provider, String key) {
         checking = true;
+        showPending("가입 약관을 불러오는 중…");
         request(() -> NativeAccount.oauthPolicies(origin), policy -> {
             checking = false;
+            hidePending();
             if (!key.equals(challenge) || enrollment != null && enrollment.isShowing()) return;
             if (!"PUBLISHED".equals(policy.optString("status"))) {
                 clear();
@@ -129,6 +143,7 @@ final class NativeOAuth {
             catch (Exception invalid) { app.toast("서비스 약관을 불러오지 못했어요."); }
         }, error -> {
             checking = false;
+            hidePending();
             app.toast("서비스 약관을 불러오지 못했어요. 다시 확인해 주세요.");
         });
     }
@@ -147,6 +162,9 @@ final class NativeOAuth {
         form.addView(oldEnough, MATCH, WRAP);
         CheckBox termsApproved = policyRow(form, terms), collectionApproved = policyRow(form, collection);
         form.addView(app.link("개인정보 처리방침 보기", GRAY, () -> showDocument(documentOrEmpty(policy, "privacy"))), MATCH, WRAP);
+        View loading = loadingRow(app, "가입하는 중…");
+        loading.setVisibility(View.GONE);
+        form.addView(loading, MATCH, WRAP);
         ScrollView content = new ScrollView(app);
         content.addView(form, MATCH, WRAP);
         enrollment = new AlertDialog.Builder(app).setTitle("가입 약관 확인").setView(content)
@@ -159,11 +177,17 @@ final class NativeOAuth {
                 return;
             }
             view.setEnabled(false);
+            enrollment.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
+            enrollment.setCancelable(false);
+            loading.setVisibility(View.VISIBLE);
             request(() -> NativeAccount.oauthSignup(origin, key, provider, consent), session -> {
                 enrollment.dismiss();
                 finish(session);
             }, error -> {
+                loading.setVisibility(View.GONE);
                 view.setEnabled(true);
+                enrollment.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);
+                enrollment.setCancelable(true);
                 app.toast("가입을 마치지 못했어요. 약관과 인증 상태를 다시 확인해 주세요.");
             });
         });
@@ -203,6 +227,20 @@ final class NativeOAuth {
     }
     private static void appendPolicyLines(StringBuilder text, JSONArray lines) {
         if (lines != null) for (int i = 0; i < lines.length(); i++) text.append(lines.optString(i)).append('\n');
+    }
+    private void showPending(String label) {
+        hidePending();
+        pending = app.progressDialog(label, false);
+    }
+    private void hidePending() {
+        if (pending != null) {
+            pending.dismiss();
+            pending = null;
+        }
+    }
+    void destroy() {
+        hidePending();
+        if (enrollment != null) enrollment.dismiss();
     }
     private void clear() {
         challenge = "";
