@@ -291,8 +291,13 @@ public final class MeetingMap extends Activity implements LocationListener {
         summary.setPadding(0, dp(17), 0, dp(11));
         body.addView(summary);
         if (count > 1) {
-            TextView play = action("동선 재생", 14, INK, WHITE, view -> {
-                if (!canvas.playDay()) Toast.makeText(this, "재생할 이동 구간이 없어요.", Toast.LENGTH_SHORT).show();
+            TextView play = action(canvas.dayPlaybackRequested() ? "동선 일시정지" : "동선 재생", 14, INK, WHITE, null);
+            play.setOnClickListener(view -> {
+                if (!canvas.setDayPlayback(!canvas.dayPlaybackRequested())) {
+                    canvas.setDayPlayback(false);
+                    Toast.makeText(this, "재생할 이동 구간이 없거나 애니메이션이 꺼져 있어요.", Toast.LENGTH_SHORT).show();
+                }
+                play.setText(canvas.dayPlaybackRequested() ? "동선 일시정지" : "동선 재생");
             });
             play.setMinHeight(dp(44));
             play.setPadding(dp(12), 0, dp(12), 0);
@@ -941,7 +946,6 @@ public final class MeetingMap extends Activity implements LocationListener {
         super.onSaveInstanceState(state);
     }
     @Override protected void onStop() {
-        if (canvas != null) canvas.stopPlayback();
         if (waiting) {
             stopLocating();
             notice("경로를 확인하려면 현재 위치를 다시 조회해 주세요.");

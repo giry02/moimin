@@ -456,7 +456,7 @@ export default function CreationPlannerPanel({ places, initial, initialPrompt = 
   return <section className="creation-planner cplan-quick" aria-label="간단하게 모임과 일정 만들기">
     <div className="cplan-top" ref={headingRef}>
       <div className="cplan-quick-heading"><h3>{phase === 'INPUT' ? isGroup ? '어떤 모임을 만들까요?' : isTrip ? '어떤 여행을 떠날까요?' : '어떤 약속을 만들까요?' : isAppointment ? '약속 초안' : '작성 중인 초안'}</h3>{phase === 'INPUT' && <p>{isTrip ? '원하는 여행을 적으면 DAY별 일정을 바로 만들어요.' : '한 줄만 적거나 비워 두고 시작해요.'}</p>}</div>
-      {initialSampleDraft && phase === 'DRAFT' && <p className="cplan-note">예시 요청 · {brief.prompt} <button type="button" onClick={() => { setPhase('INPUT'); setError(''); }}>요청 바꾸기</button></p>}
+      {initialSampleDraft && phase === 'DRAFT' && <div className="cplan-sample-note"><p className="cplan-note">예시 요청 · {brief.prompt}</p><button type="button" onClick={() => { setPhase('INPUT'); setError(''); }}>요청 바꾸기</button></div>}
       {restored && phase === 'DRAFT' && <p className="cplan-note">{resumeDraft ? '로그인 전에 만든 초안이에요. 내용을 확인한 뒤 저장해 주세요.' : '작성하던 초안을 이어서 고칠 수 있어요.'}</p>}
       {phase === 'DRAFT' && isAppointment && error && <p className="cplan-error" role="alert">{error}</p>}
       {initialDraftPending && <div className="cplan-stack" role="status"><p className="cplan-note">{isGroup ? 'AI가 모임 이름과 소개를 만들고 있어요. 완성되면 바로 고칠 수 있어요.' : 'AI가 DAY별 일정을 만들고 있어요. 완성되면 바로 고칠 수 있어요.'}</p><button type="button" onClick={cancelModel}>AI 요청 취소</button></div>}

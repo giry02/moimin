@@ -1215,6 +1215,7 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
         onIntroduction={() => open('group-introduction')} onChat={() => { rememberChatOrigin(); nav(`groupchat-${group.id}`); }}
         onActivities={() => changeGroupView('activities')} onCreateActivity={() => beginCreation({ purpose: 'MEETUP' })} onActivity={openDashboardActivity}
         activityCreateLabel={planningAiAvailable ? 'AI로 약속 만들기' : '약속 만들기'} onSearchBusiness={() => open('businesses')}
+        onSettlement={isLocalBackend() && onlineWorkspace ? () => open('group-settlement') : undefined}
         onPlaces={() => open('places')} onPlace={id => { const latest = repository.getSnapshot(); const target = places.find(place => place.id === id && !place.personal); if (target && selectGroupHomeDashboard(latest, uid, group.id, places) && latest.groups.find(item => item.id === group.id)?.interestPlaceIds?.includes(id)) openPlaceDetail(target); else setToast('현재 모임에 공유한 장소를 다시 확인해 주세요.'); }}
         onTasteMap={() => open('taste-map')} onMembers={() => open('members')} onMemberRecords={id => open('member-records', { memberId: id || uid, recordActivityId: '' })}
         onBoard={() => { setBoardCategory('ALL'); changeGroupView('board'); }} onPost={id => openDashboardRecord('POST', id)} onWritePost={() => open('post', { category: 'FREE' })} onWriteReview={() => open('post', { category: 'REVIEW' })}
@@ -1314,7 +1315,9 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
         {canInviteToServerActivity ? <button type="button" className="tg-inline-tool" onClick={() => open('invite', { name: activity.title })}><Users size={17} aria-hidden="true"/><span>약속에 초대</span><ChevronRight size={16} aria-hidden="true"/></button>
           : canShareActivity && <button type="button" className="tg-inline-tool" onClick={() => liveActivityRoom ? nav(openSharedRoomRoute(liveActivityRoom)) : void onSharedSource(sharedSourceFromActivity(activity))}><Users size={17} aria-hidden="true"/><span>{liveActivityRoom ? '공유 일정·초대' : '초대'}</span><ChevronRight size={16} aria-hidden="true"/></button>}
         {summaryShortcut}
-        <button type="button" className="tg-inline-tool" onClick={() => nav(activitySettlementPrefix + activity.id)}><ReceiptText size={17} aria-hidden="true"/><span>비용 정산</span><ChevronRight size={16} aria-hidden="true"/></button>
+        <button type="button" className="tg-inline-tool settlement-entry" aria-label="비용 정산" onClick={() => nav(activitySettlementPrefix + activity.id)}>
+          <ReceiptText size={17} aria-hidden="true"/><span><strong>비용 정산</strong><small>AI 예상 예산 · 정산 달력</small></span><ChevronRight size={16} aria-hidden="true"/>
+        </button>
         {personal}
         {before && (canWriteRoom || state.decisions?.some(item => item.groupId === group.id && item.activityId === activity.id)) && <button type="button" className="tg-activity-decide" onClick={() => open('decide')}><span className="tg-activity-decide-icon"><Users size={18} aria-hidden="true"/></span><span><strong>장소·날짜 함께 정하기</strong><small>후보 비교 → 투표 → 확인 후 일정에 반영</small></span><ChevronRight size={16}/></button>}
         {!before && workspace.phase !== 'TODAY' && records}

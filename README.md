@@ -2,7 +2,7 @@
 
 모임 발견·가입, 약속, 대화, 게시판과 후기를 제공하는 웹·Android 프로젝트입니다. 기본 웹 개발 환경은 이 컴퓨터에서 실행하는 Node.js API와 SQLite를 사용합니다. 기존 운영 데이터는 별도로 유지됩니다.
 
-[로컬 계정 검수용 Android APK 1.1.9](https://github.com/giry02/moimin/releases/download/android-v1.1.9/spotinmoim-local-account-1.1.9.apk) · [네이티브 체험판 1.1.6](https://github.com/giry02/moimin/releases/download/android-v1.1.6/spotinmoim-1.1.6.apk) · [Docker 실행](docs/DOCKER.md) · [백엔드 기술 목록](TECH_STACK.md)
+[로컬 계정 검수용 Android APK 1.1.10](https://github.com/giry02/moimin/releases/download/android-v1.1.10/spotinmoim-local-account-1.1.10.apk) · [네이티브 체험판 1.1.6](https://github.com/giry02/moimin/releases/download/android-v1.1.6/spotinmoim-1.1.6.apk) · [Docker 실행](docs/DOCKER.md) · [백엔드 기술 목록](TECH_STACK.md)
 
 계정용 APK를 설치하면 첫 화면에서 SQLite 서버에 등록된 이메일과 비밀번호로 로그인합니다. PC의 API에 연결하는 방법은 [Android 설정](android-native/README.md)에서 확인하세요.
 

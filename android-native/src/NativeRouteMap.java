@@ -8,6 +8,7 @@ import android.graphics.Canvas;
 import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.net.http.HttpResponseCache;
@@ -16,6 +17,7 @@ import android.util.LruCache;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import android.view.animation.LinearInterpolator;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -69,7 +71,12 @@ final class NativeRouteMap extends View {
     private List<Point> dayTrack = new ArrayList<>();
     private double[] dayDistances = new double[0];
     private Point playbackPosition;
+    private float playbackBearing;
+    private boolean playbackRequested = ValueAnimator.areAnimatorsEnabled();
     private ValueAnimator playback;
+    private final Rect playbackVisibleRect = new Rect();
+    private final ViewTreeObserver.OnScrollChangedListener playbackScroll = this::updatePlayback;
+    private ViewTreeObserver playbackObserver;
     private List<RouteLine> route = new ArrayList<>();
     private double centerX, centerY;
     private int zoom = 15;
@@ -159,7 +166,7 @@ final class NativeRouteMap extends View {
     }
 
     void showDay(JSONArray stops, JSONArray roadCoordinates) {
-        stopPlayback();
+        resetPlayback();
         playbackPosition = null;
         dayMarkers.clear();
         for (int i = 0; i < stops.length(); i++) {
@@ -167,8 +174,11 @@ final class NativeRouteMap extends View {
             dayMarkers.add(project(stop.optDouble("lat"), stop.optDouble("lng")));
         }
         dayTrack = new ArrayList<>();
-        if (roadCoordinates == null) dayTrack.addAll(dayMarkers);
-        else for (int i = 0; i < roadCoordinates.length(); i++) dayTrack.add(project(roadCoordinates.optJSONArray(i)));
+        if (roadCoordinates == null) {
+            for (Point marker : dayMarkers) addTrackPoint(marker);
+        } else {
+            for (int i = 0; i < roadCoordinates.length(); i++) addTrackPoint(project(roadCoordinates.optJSONArray(i)));
+        }
         route = new ArrayList<>();
         if (dayTrack.size() > 1) route.add(new RouteLine(dayTrack, roadCoordinates == null ? 0xff62615d : CORAL, roadCoordinates == null));
         dayDistances = new double[dayTrack.size()];
@@ -178,24 +188,73 @@ final class NativeRouteMap extends View {
             dayDistances[i] = dayDistances[i - 1] + Math.hypot(current.x - previous.x, current.y - previous.y);
         }
         fitRoute();
+        if (hasDayMotion()) positionAt(0);
+        updatePlayback();
         invalidate();
     }
 
-    boolean playDay() {
-        if (dayDistances.length < 2 || dayDistances[dayDistances.length - 1] <= 0) return false;
-        stopPlayback();
-        playback = ValueAnimator.ofFloat(0, 1);
-        playback.setDuration(6500);
-        playback.setInterpolator(new LinearInterpolator());
-        playback.addUpdateListener(animation -> {
-            playbackPosition = positionAt((float)animation.getAnimatedValue());
-            invalidate();
-        });
-        playback.start();
-        return true;
+    private void addTrackPoint(Point point) {
+        if (!dayTrack.isEmpty()) {
+            Point previous=dayTrack.get(dayTrack.size()-1);
+            if (point.x==previous.x && point.y==previous.y) return;
+        }
+        dayTrack.add(point);
     }
 
-    void stopPlayback() {
+    private boolean hasDayMotion() {
+        return dayDistances.length >= 2 && dayDistances[dayDistances.length - 1] > 0;
+    }
+
+    boolean dayPlaybackRequested() { return playbackRequested && ValueAnimator.areAnimatorsEnabled(); }
+
+    boolean setDayPlayback(boolean enabled) {
+        playbackRequested = enabled && ValueAnimator.areAnimatorsEnabled();
+        updatePlayback();
+        return !enabled || playbackRequested && hasDayMotion();
+    }
+
+    private void updatePlayback() {
+        boolean shouldRun = !closed && dayPlaybackRequested() && hasDayMotion()
+                && isAttachedToWindow() && isShown() && getWindowVisibility() == VISIBLE
+                && getLocalVisibleRect(playbackVisibleRect) && playbackVisibleRect.height() >= dp(40);
+        if (!shouldRun) {
+            if (playback != null && playback.isStarted() && !playback.isPaused()) playback.pause();
+            return;
+        }
+        if (playback == null) {
+            playback = ValueAnimator.ofFloat(0, 1);
+            playback.setDuration(Math.max(6500, Math.min(15000, 2800L * (dayMarkers.size()-1))));
+            playback.setRepeatCount(ValueAnimator.INFINITE);
+            playback.setInterpolator(new LinearInterpolator());
+            playback.addUpdateListener(animation -> {
+                positionAt((float)animation.getAnimatedValue());
+                invalidate();
+            });
+            playback.start();
+        } else if (playback.isPaused()) playback.resume();
+    }
+
+    @Override public void onVisibilityAggregated(boolean visible) {
+        super.onVisibilityAggregated(visible);
+        updatePlayback();
+    }
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        playbackObserver = getViewTreeObserver();
+        playbackObserver.addOnScrollChangedListener(playbackScroll);
+        updatePlayback();
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        if (playbackObserver != null && playbackObserver.isAlive())
+            playbackObserver.removeOnScrollChangedListener(playbackScroll);
+        playbackObserver = null;
+        resetPlayback();
+        super.onDetachedFromWindow();
+    }
+
+    private void resetPlayback() {
         if (playback != null) {
             playback.removeAllUpdateListeners();
             playback.cancel();
@@ -203,14 +262,15 @@ final class NativeRouteMap extends View {
         }
     }
 
-    private Point positionAt(float progress) {
+    private void positionAt(float progress) {
         double distance = progress * dayDistances[dayDistances.length - 1];
         int index = Arrays.binarySearch(dayDistances, distance);
-        if (index >= 0) return dayTrack.get(index);
-        int next = -index - 1;
+        int next = index >= 0 ? Math.min(index + 1, dayTrack.size() - 1)
+                : Math.min(-index - 1, dayTrack.size() - 1);
         Point left = dayTrack.get(next - 1), right = dayTrack.get(next);
         double fraction = (distance - dayDistances[next - 1]) / (dayDistances[next] - dayDistances[next - 1]);
-        return new Point(left.x + fraction * (right.x - left.x), left.y + fraction * (right.y - left.y));
+        playbackPosition = new Point(left.x + fraction * (right.x - left.x), left.y + fraction * (right.y - left.y));
+        playbackBearing = (float)Math.toDegrees(Math.atan2(right.y-left.y,right.x-left.x));
     }
 
     private double worldSize(int atZoom) {
@@ -219,6 +279,7 @@ final class NativeRouteMap extends View {
 
     @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
         if (origin != null || !dayMarkers.isEmpty()) fitRoute();
+        updatePlayback();
     }
 
     private void fitRoute() {
@@ -317,22 +378,37 @@ final class NativeRouteMap extends View {
             if (origin != null) drawPin(canvas, origin, "출발", INK, world, left, top);
             drawPin(canvas, destination, "도착", CORAL, world, left, top);
         } else {
+            if (playbackPosition != null) drawTraveler(canvas, world, left, top);
             for (int i = 0; i < dayMarkers.size(); i++) {
                 drawPin(canvas, dayMarkers.get(i), String.valueOf(i + 1), CORAL, world, left, top);
-            }
-            if (playbackPosition != null) {
-                float x = (float)(playbackPosition.x * world - left);
-                float y = (float)(playbackPosition.y * world - top);
-                paint.setColor(WHITE);
-                canvas.drawCircle(x, y, dp(9), paint);
-                paint.setColor(INK);
-                canvas.drawCircle(x, y, dp(6), paint);
             }
         }
         if (!hasTiles) {
             String label = pending.isEmpty() ? "지도 배경을 불러오지 못했어요" : "지도 불러오는 중…";
             caption(canvas, label, dp(10), dp(9), INK, WHITE, 11);
         }
+    }
+
+    private void drawTraveler(Canvas canvas, double world, double left, double top) {
+        float x = (float)(playbackPosition.x * world - left);
+        float y = (float)(playbackPosition.y * world - top);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(WHITE);
+        canvas.drawCircle(x,y,dp(12),paint);
+        paint.setColor(INK);
+        canvas.drawCircle(x,y,dp(10),paint);
+        canvas.save();
+        canvas.translate(x,y);
+        canvas.rotate(playbackBearing);
+        Path arrow=new Path();
+        arrow.moveTo(dp(6),0);
+        arrow.lineTo(dp(-5),dp(5));
+        arrow.lineTo(dp(-3),0);
+        arrow.lineTo(dp(-5),dp(-5));
+        arrow.close();
+        paint.setColor(WHITE);
+        canvas.drawPath(arrow,paint);
+        canvas.restore();
     }
 
     private boolean drawTiles(Canvas canvas, double left, double top) {
@@ -469,7 +545,7 @@ final class NativeRouteMap extends View {
     }
 
     void close() {
-        stopPlayback();
+        resetPlayback();
         closed = true;
         visible = new HashSet<>();
         workers.shutdownNow();

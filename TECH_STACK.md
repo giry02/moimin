@@ -1,8 +1,14 @@
 # 스팟인모임 기술 목록과 백엔드 인수인계
 
-2026년 12월 17일 · 모임 전용 프로젝트 · Android 1.1.6
+2026년 12월 18일 · 모임 전용 프로젝트 · Android 1.1.10
 
-자체 서버용 웹과 서버 연결형 Android 앱은 계정과 모임 데이터를 공유합니다. [Android 1.1.6 릴리스](https://github.com/giry02/moimin/releases/tag/android-v1.1.6)에 기기에서 바로 사용할 수 있는 체험판과 로컬 SQLite 서버 연결용 APK를 제공합니다. [GitHub Pages](https://giry02.github.io/moimin/)는 기존 백엔드 호환 설정으로 배포되며, 자체 서버의 운영 전환에는 HTTPS 호스팅과 계정 이관이 필요합니다.
+스팟인모임은 네이티브 Android 앱, React 웹, Node.js API, SQLite DB로 구성됩니다. 자체 서버용 웹과 서버 연결형 Android 앱은 계정과 모임 데이터를 공유합니다.
+
+- [전체 소스 저장소](https://github.com/giry02/moimin) (main)
+- [Android 1.1.10 릴리스](https://github.com/giry02/moimin/releases/tag/android-v1.1.10) · [로컬 계정 검수 APK 다운로드](https://github.com/giry02/moimin/releases/download/android-v1.1.10/spotinmoim-local-account-1.1.10.apk)
+- [공개 웹](https://giry02.github.io/moimin/)은 기존 백엔드 호환 설정으로 배포됩니다. 자체 서버 연결에는 HTTPS 운영 주소와 계정 이관이 필요합니다.
+
+Android 1.1.10에는 모바일 화면 간격 개선, 공유 정산의 월별 목록·달력과 인원 및 항목별 예상 예산, DAY 동선의 이동 방향 화살표가 포함됩니다.
 
 ## 검토한 일곱 가지 결정
 
@@ -20,18 +26,26 @@
 
 | 영역 | 구현과 진입점 |
 | --- | --- |
-| 웹 | React 19, TypeScript 6, Vite 8. [모임 화면](web/src/group-site/GroupSite.tsx)과 [서버 연결](web/src/together/moiminCloudGroups.ts) |
-| 서버 | Node.js 22.18 이상, 내장 HTTP와 node:sqlite. [API](web/server/local/server.mjs), [인증](web/server/local/auth.mjs), [모임 데이터와 권한](web/server/local/groups.mjs) |
-| 저장 | SQLite에는 사진의 식별자·형식·소유자·설명을 저장합니다. 실제 사진 파일은 `MOIMIN_MEDIA_DIR`에 UUID로 저장합니다. Docker에서는 SQLite와 사진의 볼륨을 따로 마운트합니다. |
-| Android | Java, JDK 21, SDK 36, Build Tools 36.0.0. [빌드](android-native/README.md)와 [에뮬레이터 검수](android-native/PREVIEW.md). [Google Play 대상 API 안내](https://developer.android.com/google/play/requirements/target-sdk) |
-| 지도와 AI | 카카오 지도·모빌리티, MapLibre, [한국어 임베딩](assets/semantic-search/NOTICE.md), [OpenAI 호환 모델 게이트웨이](web/server/planningAiGateway.mjs). 외부 제공자의 키와 이용 권한은 별도입니다. |
-| 기존 배포 | [Pages 워크플로](.github/workflows/deploy-pages.yml)는 정적 사이트 호환을 위해 `legacy`를 명시합니다. SQLite API를 운영하려면 서버를 별도로 호스팅해야 합니다. |
+| Android 앱 | Java, Android View, JDK 21, minSdk 26, targetSdk 36, Build Tools 36.0.0. APK는 현재 소스와 정적 데이터로 빌드하는 네이티브 앱입니다. [빌드](android-native/README.md) |
+| 웹 프런트엔드 | React 19.2.3, TypeScript 6.0.3, Vite 8.2.2, Lucide 아이콘. [모임 화면](web/src/group-site/GroupSite.tsx)과 [서버 연결](web/src/together/moiminCloudGroups.ts) |
+| 백엔드 | Node.js 22.18 이상, 내장 HTTP, REST 및 RPC API. [API](web/server/local/server.mjs), [인증](web/server/local/auth.mjs), [모임 및 권한](web/server/local/groups.mjs) |
+| 데이터베이스 | SQLite (`node:sqlite`), 계정·세션, 모임·약속, 대화·게시판, 알림, 정산·투표·할 일 등의 서버 데이터 관리 |
+| 사진·영수증 저장 | 사진의 식별자·형식·소유자를 DB에 기록하고 파일은 `MOIMIN_MEDIA_DIR`에 저장합니다. 비공개 파일 전달은 회원 권한을 검사합니다. Docker 데이터·사진 볼륨을 분리했습니다. R2 연동은 운영 전환 항목입니다. |
+| 로그인·보안 | 이메일 인증·세션, 카카오·네이버·구글·애플 OAuth 연동 구조, Android Keystore, 서버 측 권한 검사. 인증 메일 및 소셜 로그인은 운영 제공사 설정이 필요합니다. |
+| 실시간·알림 | Server-Sent Events(SSE), 커서 페이지네이션, 태그·답장·공지 알림. 웹 VAPID 푸시 및 Android FCM 연동 구조가 있습니다. |
+| 지도·위치 | Android 위치 권한 및 위치 조회, 카카오 지도·모빌리티 경로, MapLibre GL 6.5.0 웹 지도, Android 네이티브 지도 렌더링 및 OSM 미리보기. 공급자 키와 이용 권한은 운영 서버에서 설정합니다. |
+| AI | 기기·브라우저의 한국어 임베딩 모델(kor-static-embedding-64)로 모임과 장소를 검색합니다. 추가 일정 생성 및 대화 요약은 [OpenAI 호환 모델 게이트웨이](web/server/planningAiGateway.mjs)로 연결할 수 있습니다. [모델 출처](assets/semantic-search/NOTICE.md) |
+| 정산·영수증 | SQLite 공유 정산, N분의 1 분담·예치금·최종 송금 내역, 영수증 파일 등록. 웹 Tesseract.js 7.0.0 한국어·영어 OCR. [공유 정산 API](web/server/local/settlements.mjs) |
+| 컨테이너 | Docker Compose, Node.js 24 Bookworm Slim 이미지, 데이터·사진 볼륨, HTTP 상태 검사. [실행](docs/DOCKER.md) |
+| 소스·배포 | GitHub main, Actions Pages 워크플로 및 APK 릴리스. [Pages 설정](.github/workflows/deploy-pages.yml)은 공개 웹 호환 모드를 사용합니다. 자체 SQLite API는 서버 운영 환경에서 구동합니다. |
 
 ## 로컬 실행과 검증
 
 저장소 루트에서 실행합니다. Windows에서는 `npm run setup` 다음 `npm run dev`로 웹 5217과 API 8793을 시작합니다. AI와 카카오를 제외하고 검수하려면 `npm run dev -- -WithoutAi -WithoutDirections`를 사용합니다. [웹 열기](http://127.0.0.1:5217/)
 
 다른 환경에서는 `npm ci` 후 두 터미널에서 각각 `npm run serve:local`과 `npm run dev:web`을 실행합니다. 빌드 결과를 확인할 때도 API를 실행하고 `npm run build`와 `npm run preview`를 사용합니다. 원격 서버가 필요한 설정을 생략해도 외부 계정으로 자동 접속하지 않습니다.
+
+현재 개발 PC의 Docker 검수 서버는 [http://127.0.0.1:18090/](http://127.0.0.1:18090/)에서 열립니다. 해당 서버를 Android 에뮬레이터에서 사용할 때는 `adb reverse tcp:8793 tcp:18090`으로 연결합니다.
 
 검수 계정은 서버 운영자가 폐기 가능한 `.test` 주소로 만듭니다. 비밀번호를 소스나 문서에 기록하지 마세요. 별도 PowerShell 창에서 다음을 실행하고 두 번째 계정은 다른 주소와 이름으로 만듭니다.
 
@@ -43,6 +57,26 @@ try { npm run provision:local } finally { Remove-Item Env:MOIMIN_QA_PASSWORD }
 ```
 
 Android 기본 APK는 서버 주소가 없으면 기기 체험용으로 작동합니다. 에뮬레이터용 별도 APK는 `adb reverse tcp:8793 tcp:8793`으로 이 PC의 API에 연결합니다. 운영 APK는 승인된 HTTPS 주소를 `MOIMIN_ANDROID_API_ORIGIN`으로 지정하고 다시 빌드합니다. 기본 빌드는 배포 웹사이트를 다운로드하지 않으며 WebView를 포함하지 않습니다.
+
+## 정산 달력과 예상 예산
+
+계정으로 로그인한 뒤 **내 모임 → 모임 정산** 또는 **약속 → 비용 정산**에서 이용합니다. 기존 기기 체험용 예산 도구를 서버 공유 정산에 연결했습니다.
+
+| 기능 | 동작과 구현 위치 |
+| --- | --- |
+| 월별 정산 기록 | 지출·예치금·최종 정산 송금 내역을 월별 달력과 목록으로 열람합니다. 날짜를 선택하면 해당 날짜의 기록을 확인합니다. 모임 정산에서는 연결된 약속별 내역도 확인할 수 있습니다. |
+| 예상 예산 | 참석 인원과 활동을 문장으로 입력하면 한국어 모델이 후보 분류를 찾고, 사용자가 비용 항목과 단가·수량을 조정합니다. 돼지고기·소고기·회·일반 식사·카페·주류·교통·주차·숙박·체험·대관 등을 계산합니다. |
+| 금액 기준 | 같은 모임의 최근 1년 분류별 기록에서 인원수 가중 평균, 관측 범위, 기록 건수를 계산합니다. 기록이 없는 항목에는 계획용 기준 범위를 사용합니다. 직접 입력 단가도 반영합니다. |
+| 합계와 준비금 | 항목별 금액과 예비비, 예상 총액과 1인당 필요 금액을 표시합니다. 권한 있는 사용자가 확인 후 예상 총액을 공유 예산에 반영합니다. |
+| 데이터·권한 | `settlements` 테이블의 모임·약속별 원장, 변경 리비전, 가입·편집 권한을 사용합니다. `moimin_settlement_ledger`, `moimin_settlement_history`, `moimin_settlement_estimate` API로 연결합니다. |
+
+정산 금액은 사용자가 등록한 지출과 검토 가능한 기준값을 사용합니다. 실시간 외부 음식점 메뉴 가격을 조회하는 기능에는 별도의 가격 데이터 제공 및 연동이 필요합니다. 예시 계정의 예시 지출은 시연 데이터입니다.
+
+**2026년 12월 18일 검수** · 웹 320px·390px와 Android 320dp·390dp에서 확인했습니다. 실제 SQLite의 가족 모임 예시 기록으로 돼지고기·회·카페를 계산한 결과 4인 380,600원, 8인 761,200원, 1인당 95,150원이 나왔습니다(예비비 10%). Android 모임장이 예상 예산을 적용한 뒤 일반 회원이 같은 값을 조회하는지 확인하고 기존 예산을 복원했습니다. 웹도 독립된 두 검수 계정으로 정산 달력과 예상 예산 저장을 검수했습니다. 전체 자동 테스트 237개가 통과했습니다.
+
+- 웹: [공유 정산](web/src/SharedSettlement.tsx), [정산 화면](web/src/SettlementPanel.tsx), [비용 추정 계산](web/src/settlementEstimate.ts)
+- Android: [공유 정산 화면](android-native/src/SharedMeetingLedger.java), [예상 비용](android-native/src/NativeBudget.java)
+- 서버: [정산 조회와 변경](web/server/local/settlements.mjs)
 
 ## 동작과 운영 주의점
 

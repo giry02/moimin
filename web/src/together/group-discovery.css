@@ -215,8 +215,8 @@
 .gd-discover-nav { display:flex; gap:8px; overflow-x:auto; min-width:0; border-bottom:1px solid var(--line); }
 .gd .gd-discover-nav>button { flex:1 0 auto; border:0; border-bottom:2px solid transparent; border-radius:0; background:transparent; min-height:44px; padding:10px 8px; color:var(--muted); white-space:nowrap; }
 .gd .gd-discover-nav>button[aria-pressed=true] { border-bottom-color:var(--ink); color:var(--ink); }
-.gd.gd-browse .gd-visible-interests { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:4px; padding:8px 0; margin:0; }
-.gd.gd-browse .gd-topic { min-height:56px; padding:3px 0; gap:2px; border-radius:10px; font-size:12px; line-height:16px; }
+.gd.gd-browse .gd-visible-interests { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px 4px; padding:12px 0; margin:0; }
+.gd.gd-browse .gd-topic { min-height:60px; padding:4px 0; gap:4px; border-radius:10px; font-size:12px; line-height:18px; }
 .gd.gd-browse .gd-topic .gd-emoji { display:grid; place-items:center; height:32px; font-size:25px; }
 .gd .gd-topic-more { color:var(--muted); }
 .gd-browse-sections { display:grid; gap:20px; padding-top:4px; }
@@ -231,8 +231,8 @@
 .gd.gd-browse .gd-group-photo { display:block; position:relative; flex:0 0 64px; width:64px; height:64px; min-height:64px; border-radius:10px; }
 .gd.gd-browse .gd-group-copy { display:grid; flex:1; min-width:0; gap:3px; padding:0; text-align:left; font-weight:400; }
 .gd-group-copy>strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:16px; line-height:22px; font-weight:600; }
-.gd .gd-welcome { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; line-height:20px; color:var(--muted); }
-.gd-row-meta { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; line-height:16px; color:var(--muted); }
+.gd .gd-welcome { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; line-height:21px; color:var(--muted); }
+.gd-row-meta { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; line-height:18px; color:var(--muted); }
 .gd.gd-browse .gd-next-date { display:flex; align-items:center; gap:4px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; line-height:16px; color:var(--muted); }
 .gd-next-date>svg { flex-shrink:0; }
 .gd-example-badge { position:absolute; bottom:2px; left:2px; padding:1px 4px; border-radius:5px; background:#fffffff0; color:#5f5f58; font-size:12px; line-height:16px; font-weight:400; }

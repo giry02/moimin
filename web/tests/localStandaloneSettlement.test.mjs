@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createLocalApi } from '../server/local/server.mjs';
 import { calculateSettlement } from '../src/settlementModel.ts';
+import { settlementToday, isBudgetEvidence, isHistoryEntry } from '../src/settlementEstimate.ts';
 
 const gid='private-meeting';
 const aid='private-meeting-event';
@@ -124,6 +125,86 @@ test('temporary-room deadlines archive the existing record and revoke unused inv
   assert.equal((await f.group(f.owner))[0].temporaryRoom.closeReason,'EXPIRED');
   assert.equal((await f.workspace(f.owner)).activities[0].status,'COMPLETED');
   await f.rpc('group_invite',{p_group_id:gid,p_token:token},f.guest,404);
+});
+
+test('monthly settlement history and estimated budget use authorized same-club records',async t=>{
+  const f=await fixture(t);
+  const today=settlementToday(), month=today.slice(0,7);
+  const old=new Date(Date.parse(month+'-01T00:00:00Z')-86400000).toISOString().slice(0,10);
+  const nextEvent='next-meeting-event', outsider='other-club';
+  const club={revision:0,name:'모임 정산',kind:'HOBBY',region:'서울',introduction:'검수용 모임',cover:'',publicActivities:[],
+    discovery:{topics:['TRAVEL'],district:'',style:'NEIGHBORHOOD',recruitment:'OPEN',welcome:'',joinGuide:'',joinMode:'DIRECT'}};
+  await f.command(f.owner,'publish',club);
+  const history=(actor,scope={},status=200)=>f.rpc('settlement_history',{p_group_id:gid,p_month:month,...scope},actor,status);
+  const estimate=(actor,scope={},status=200)=>f.rpc('settlement_estimate',{p_group_id:gid,p_people:4,p_lines:[{id:'PORK'},{id:'FISH'}],p_reserve_percent:10,...scope},actor,status);
+  await history(f.guest,{},403);
+  await estimate(f.guest,{},403);
+  await f.command(f.guest,'join',{revision:1,joinMode:'DIRECT',nickname:'참여자'});
+  await f.command(f.owner,'create-appointment',{id:aid,title:'첫 모임',date:today,kind:'MEETUP',meetingPoint:'역'});
+  await f.command(f.owner,'create-appointment',{id:nextEvent,title:'다음 모임',date:today,kind:'MEETUP',meetingPoint:'역'});
+  await f.command(f.guest,'rsvp',{activityId:aid,status:'JOINED'});
+  await f.command(f.guest,'rsvp',{activityId:nextEvent,status:'JOINED'});
+  const pay=(title,amount,id,date=today)=>({id,title,amount,date,payerId:f.owner.id,participantIds:[f.owner.id,f.guest.id]});
+  const save=(activityId,revision,change,group=gid)=>f.command(f.owner,'settlement',{activityId,revision,change},200,group);
+  // First request fills the aggregate cache. Writes must invalidate it.
+  let result=await estimate(f.guest);
+  assert.equal(result.lines[0].source,'reference');
+  await save(undefined,0,{type:'expense',expense:pay('[예시] 삼겹살',20000,'example')});
+  result=await estimate(f.guest);
+  assert.equal(result.lines[0].source,'history');
+  assert.equal(result.lines[0].sample.examples,1);
+  await save(aid,0,{type:'expense',expense:pay('삼겹살',60000,'meal')});
+  await save(nextEvent,0,{type:'expense',expense:pay('돼지고기 구이',40000,'old-meal',old)});
+  await save(aid,1,{type:'deposit',deposit:{id:'deposit',amount:5000,date:today,memberId:f.guest.id}});
+  await save(aid,2,{type:'finalize'});
+  let snapshot=await f.ledger(f.guest);
+  assert.ok(isBudgetEvidence(snapshot.budgetEvidence));
+  assert.deepEqual(snapshot.budgetEvidence.PORK,{low:20000,mid:25000,high:30000,count:2,people:4,receipts:0,examples:0});
+  result=await estimate(f.guest,{p_activity_id:aid});
+  assert.equal(result.lines[0].quantity,4);
+  assert.deepEqual(result.lines[0].unitPrice,{low:20000,mid:25000,high:30000});
+  assert.equal(result.lines[0].total.mid,100000);
+  assert.equal(result.lines[1].source,'reference');
+  assert.equal(result.total.mid,294800);
+  assert.equal(result.perPerson.mid,73700);
+
+  const monthView=await history(f.guest);
+  assert.equal(monthView.month,month);
+  assert.ok(monthView.entries.every(isHistoryEntry));
+  assert.deepEqual(new Set(monthView.entries.map(row=>row.title)),new Set(['모임 정산','첫 모임']));
+  assert.equal(monthView.entries.reduce((sum,row)=>sum+row.spent,0),80000);
+  assert.equal(monthView.entries.reduce((sum,row)=>sum+row.depositTotal,0),5000);
+  const eventView=await history(f.guest,{p_activity_id:aid});
+  assert.ok(eventView.entries.every(row=>row.activityId===aid));
+  assert.equal(eventView.entries[0].expenses[0].participantCount,2);
+  assert.ok(eventView.entries.some(row=>row.batches.length===1));
+  const prev=await history(f.guest,{p_month:old.slice(0,7)});
+  assert.equal(prev.entries[0].activityId,nextEvent);
+  assert.equal(prev.entries[0].spent,40000);
+  await history(f.guest,{p_month:'2026-13'},400);
+  await history(f.guest,{p_activity_id:'missing'},404);
+  await estimate(f.guest,{p_people:0},400);
+  await estimate(f.guest,{p_lines:[{id:'FAKE'}]},400);
+  await estimate(f.guest,{p_lines:[{id:'PORK'},{id:'PORK'}]},400);
+
+  // A distinct club's costs may not enter this club's historical averages.
+  await f.command(f.owner,'publish',{...club,name:'비공개 비용 확인'},200,outsider);
+  await save(undefined,0,{type:'expense',expense:{...pay('삼겹살',1000,'unrelated'),participantIds:[f.owner.id]}},outsider);
+  result=await estimate(f.guest);
+  assert.equal(result.lines[0].unitPrice.mid,25000);
+  await history(f.guest,{p_group_id:outsider},403);
+  await estimate(f.guest,{p_group_id:outsider},403);
+  await save(aid,3,{type:'transfer-paid',id:snapshot.ledger.final.transfers[0].id,paid:true});
+  await save(aid,4,{type:'reopen'});
+  const settled=(await history(f.guest,{p_activity_id:aid})).entries.flatMap(row=>row.batches);
+  assert.equal(settled.length,1);
+  assert.equal(settled[0].paidCount,1);
+  assert.ok(settled[0].paidAmount>0);
+  assert.equal(settled[0].transfers[0].paid,true);
+  await save(nextEvent,1,{type:'delete-expense',id:'old-meal'});
+  snapshot=await f.ledger(f.guest);
+  assert.equal(snapshot.budgetEvidence.PORK.mid,30000);
+  assert.equal(snapshot.budgetEvidence.PORK.count,1);
 });
 
 test('shared settlement persists changes with revision control, private receipts and settled payment history',async t=>{

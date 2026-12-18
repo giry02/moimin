@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { ArrowRight, Check, ChevronDown, Plus, ReceiptText, UserMinus, Users, Wallet } from 'lucide-react';
+import { ArrowRight, CalendarDays, Check, ChevronDown, Plus, ReceiptText, Sparkles, UserMinus, Users, Wallet } from 'lucide-react';
 import ReceiptAttachmentField from './ReceiptAttachmentField';
+import SettlementBudgetEditor from './SettlementBudgetEditor';
+import SettlementRecordHistory, { type SettlementHistoryLoader } from './SettlementRecordHistory';
+import { collectBudgetEvidence, type BudgetEvidence } from './settlementEstimate';
 import {
   calculateSettlement, deleteSettlementDeposit, deleteSettlementExpense, finalizeSettlement, reconcileSettlementMembers,
   reopenSettlement, saveSettlementDeposit, saveSettlementExpense, SETTLEMENT_POT_ID, setSettlementSettings,
@@ -17,17 +20,20 @@ type Props = {
   canEdit: boolean;
   demoReceipt?: boolean | string;
   revision?: number;
+  budgetEvidence?: BudgetEvidence;
+  loadHistory?: SettlementHistoryLoader;
   onSave: (ledger: SettlementLedger, change?: SettlementChange, revision?: number) => boolean | Promise<boolean>;
 };
 
-type Tab = 'expenses' | 'deposits' | 'finish';
-type Editor = { kind: 'budget' } | { kind: 'expense'; expenseId?: string } |
+type Tab = 'expenses' | 'deposits' | 'finish' | 'history';
+type Editor = { kind: 'budget' } | { kind: 'estimate' } | { kind: 'expense'; expenseId?: string } |
   { kind: 'deposit'; memberId?: string; current?: SettlementDeposit };
 
 const tabs = [
   { id: 'expenses', label: '예산·지출', icon: ReceiptText },
   { id: 'deposits', label: '예치금', icon: Wallet },
   { id: 'finish', label: '최종 정산', icon: Users },
+  { id: 'history', label: '정산 기록', icon: CalendarDays },
 ] as const;
 
 const amountFormatter = new Intl.NumberFormat('ko-KR');
@@ -193,7 +199,7 @@ function TransferItem({ transfer, memberName, onPaid }: {
   </li>;
 }
 
-export default function SettlementPanel({ ledger, scopeTitle, roster, preferredPayerId, canEdit, demoReceipt, revision, onSave }: Props) {
+export default function SettlementPanel({ ledger, scopeTitle, roster, preferredPayerId, canEdit, demoReceipt, revision, budgetEvidence, loadHistory, onSave }: Props) {
   const [tab, setTab] = useState<Tab>('expenses');
   const [pendingEditor, setEditor] = useState<Editor | null>(null);
   const [memberNameDraft, setMemberNameDraft] = useState('');
@@ -211,6 +217,7 @@ export default function SettlementPanel({ ledger, scopeTitle, roster, preferredP
     }
   }, [ledger, roster]);
   const summary = useMemo(() => calculateSettlement(view), [view]);
+  const estimateEvidence = useMemo(() => budgetEvidence ?? collectBudgetEvidence(view.expenses), [budgetEvidence, view.expenses]);
   const members = view.members.filter(currentMember);
   const canWrite = canEdit && !rosterError;
   const editable = canWrite && !view.final;
@@ -294,6 +301,9 @@ export default function SettlementPanel({ ledger, scopeTitle, roster, preferredP
         <div><dt>{summary.potBalance < 0 ? '공동금 부족액' : '공동금 잔액'}</dt>
           <dd className={summary.potBalance < 0 ? 'settlement-panel__negative' : undefined}>{won(Math.abs(summary.potBalance))}</dd></div>
       </dl>
+      {editable && <button type="button" className="settlement-panel__estimate-entry" onClick={() => changeEditor({ kind: 'estimate' })}>
+        <Sparkles size={17} aria-hidden="true"/>AI 예상 예산
+      </button>}
     </div>
 
     <div className="settlement-panel__tabs" role="group" aria-label="정산 항목">
@@ -307,6 +317,11 @@ export default function SettlementPanel({ ledger, scopeTitle, roster, preferredP
 
     {editor?.kind === 'budget' && <SettingsEditor ledger={view} onCancel={() => changeEditor(null)}
       onCommit={(budget, depositTarget) => commit(() => setSettlementSettings(view, { budget, depositTarget }), '예산과 예치금 기준을 저장했어요.', { type: 'settings', budget, depositTarget })} />}
+
+    {editor?.kind === 'estimate' && <SettlementBudgetEditor members={members.length} evidence={estimateEvidence} saving={saving}
+      onCancel={() => changeEditor(null)} onApply={budget => commit(
+        () => setSettlementSettings(view, { budget, depositTarget: view.depositTarget }),
+        '예상 예산을 전체 예산에 반영했어요.', { type: 'settings', budget, depositTarget: view.depositTarget })}/>}
 
     {tab === 'expenses' && <>
       {!roster && <details className="settlement-panel__details" open={!members.length || undefined}>
@@ -392,6 +407,8 @@ export default function SettlementPanel({ ledger, scopeTitle, roster, preferredP
         </li>)}</ul>
       </details>}
     </>}
+
+    {tab === 'history' && <SettlementRecordHistory ledger={view} title={scopeTitle} loadHistory={loadHistory}/>}
 
     {tab === 'finish' && <>
       <div className="settlement-panel__section-title"><h3>{view.final ? '확정한 정산' : '정산 미리보기'}</h3>

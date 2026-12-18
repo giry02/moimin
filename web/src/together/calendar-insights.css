@@ -1,4 +1,4 @@
-.calendar-panel{display:grid;gap:12px;min-width:0;color:var(--ink);font-size:14px;line-height:20px}
+.calendar-panel{display:grid;gap:16px;min-width:0;color:var(--ink);font-size:14px;line-height:20px}
 .calendar-panel [data-tone=FAMILY]{--calendar-tone:#9c4f25}
 .calendar-panel [data-tone=FRIENDS]{--calendar-tone:#246f86}
 .calendar-panel [data-tone=HOBBY]{--calendar-tone:#387244}
@@ -42,9 +42,9 @@
 .calendar-panel__list>header{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .calendar-panel__list>header>button{display:flex;align-items:center;gap:4px;min-height:44px;border:0;padding:0;background:transparent;font-size:12px;color:var(--muted)}
 .calendar-panel__list>h4{margin:16px 0 0;font-size:14px}
-.calendar-event{display:flex;align-items:center;gap:10px;width:100%;min-width:0;min-height:88px;padding:12px 0;border:0;border-bottom:1px solid var(--line);background:transparent;text-align:left}
+.calendar-event{display:flex;align-items:center;gap:12px;width:100%;min-width:0;min-height:88px;padding:16px 0;border:0;border-bottom:1px solid var(--line);background:transparent;text-align:left}
 .calendar-event__mark{display:grid;place-items:center;flex:0 0 36px;width:36px;height:44px;border-inline-start:3px solid var(--calendar-tone);color:var(--calendar-tone)}
-.calendar-event__copy{display:grid;flex:1;gap:3px;min-width:0}
+.calendar-event__copy{display:grid;flex:1;gap:4px;min-width:0}
 .calendar-event__copy>strong{font-size:16px;line-height:22px;font-weight:600;word-break:keep-all;overflow-wrap:anywhere}
 .calendar-event__copy>.is-cancelled{text-decoration:line-through;color:var(--muted)}
 .calendar-event__copy>small,.calendar-event__copy>span{font-size:12px;line-height:18px;color:var(--muted);overflow-wrap:anywhere}

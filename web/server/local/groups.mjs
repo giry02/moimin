@@ -350,6 +350,10 @@ export function createGroups(db, objects) {
         ...(appointment ? { activityId:appointment.id, activityTitle:appointment.title } : {}) };
     }
     if (name==='moimin_settlement_ledger') return settlements.read(gid,aid,uid);
+    if (name==='moimin_settlement_history') return settlements.history(gid,aid,uid,args.p_month);
+    if (name==='moimin_settlement_estimate') return settlements.estimate(gid,aid,uid,{
+      people:args.p_people,lines:args.p_lines,reservePercent:args.p_reserve_percent,
+    });
     if(name==='moimin_membership_requests') {
       check(!gid && !aid);
       return membershipRequests(uid);
@@ -799,6 +803,7 @@ export function createGroups(db, objects) {
     check(id(gid) && typeof action==='string' && d && typeof d==='object' && !Array.isArray(d));
     const uid=actor.id;
     const g=one('SELECT * FROM clubs WHERE id=?',gid);
+    if (!g) settlements.clearEvidence(gid);
     let aid=d.activityId;
     if (action==='create-standalone') aid=createStandalone(gid,actor,g,d);
     else if (['publish','create-group','edit-group'].includes(action)) saveGroup(gid,actor,g,d,action);
@@ -840,6 +845,7 @@ export function createGroups(db, objects) {
     return {groupId:gid,activityId:id(aid)?aid:undefined,kind:action,entryId:action==='send'||action==='post'?d.id:undefined};
   }
   function onDelete(uid) {
+    settlements.clearEvidence();
     // Called inside the transaction that invalidates ALL sessions and deletes the account.
     check(!one("SELECT 1 FROM clubs g JOIN people p ON p.gid=g.id WHERE g.owner=? AND p.uid<>? AND p.status='APPROVED' LIMIT 1",uid,uid),409,'transfer-required');
     // Capture affected rooms after reauthentication, before foreign-key cascades.

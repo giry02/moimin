@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { BarChart3, Bell, BookOpen, CalendarDays, ChevronDown, ChevronRight, Dices, Image as ImageIcon, MapPin, MessageCircle, Plus, Route, Users, ClipboardList, Trophy } from 'lucide-react';
+import { BarChart3, Bell, BookOpen, CalendarDays, ChevronDown, ChevronRight, Dices, Image as ImageIcon, MapPin, MessageCircle, Plus, ReceiptText, Route, Users, ClipboardList, Trophy } from 'lucide-react';
 import { MemberAvatar } from './GroupMembersPanel';
 import type { GroupHomeDashboardModel } from './groupHomeDashboardModel';
 import './group-home-dashboard.css';
@@ -14,7 +14,7 @@ interface Props {
   onNotice: (id: string) => void; onPlanning: () => void; onApplications: () => void;
   onParticipation: (tool: 'poll' | 'games' | 'challenges', id?: string) => void;
   onTasteMap?: () => void;
-  activityCreateLabel?: string; onSearchBusiness?: () => void;
+  activityCreateLabel?: string; onSearchBusiness?: () => void; onSettlement?: () => void;
 }
 
 function HubPhoto({ src, alt, icon = 'image' }: { src?: string; alt: string; icon?: 'image' | 'place' | 'calendar' }) {
@@ -32,7 +32,7 @@ function when(item: GroupHomeDashboardModel['nextActivity']) {
 }
 
 /** A group's present job comes first; empty record shelves stay in the existing tabs. */
-export default function GroupHomeDashboard({ value, onIntroduction, onChat, onActivities, onCreateActivity, onActivity, onPlaces, onPlace, onMembers, onMemberRecords, onBoard, onPost, onWritePost, onWriteReview, onAlbum, onPhoto, onUpload, onJournals, onNotice, onPlanning, onApplications, onParticipation, onTasteMap, activityCreateLabel, onSearchBusiness }: Props) {
+export default function GroupHomeDashboard({ value, onIntroduction, onChat, onActivities, onCreateActivity, onActivity, onPlaces, onPlace, onMembers, onMemberRecords, onBoard, onPost, onWritePost, onWriteReview, onAlbum, onPhoto, onUpload, onJournals, onNotice, onPlanning, onApplications, onParticipation, onTasteMap, activityCreateLabel, onSearchBusiness, onSettlement }: Props) {
   const uid = useId();
   const next = value.nextActivity;
   const starting = value.lifecycle === 'START';
@@ -41,12 +41,14 @@ export default function GroupHomeDashboard({ value, onIntroduction, onChat, onAc
   const pendingTools = value.tools.openPolls > 0 || value.tools.challenges > 0;
 
   return <div className="group-home-dashboard" data-lifecycle={value.lifecycle}>
+    <div className="ghd-essentials">
     <div className="ghd-context" aria-label="모임 안내와 멤버">
       <button type="button" onClick={onIntroduction} aria-label={value.group.name + ' 모임 소개 보기'}><BookOpen size={17}/><span>모임 소개{value.group.example && <small>모임 예시</small>}</span><ChevronRight size={15}/></button>
       <button type="button" onClick={onMembers}><Users size={17}/><span>멤버 {value.memberCount}명</span><ChevronRight size={15}/></button>
     </div>
     {value.notice && <button type="button" className="ghd-notice" onClick={() => onNotice(value.notice!.id)}><Bell size={16}/><strong>공지</strong><span>{value.notice.title}</span><ChevronRight size={15}/></button>}
     {value.pendingApplicationCount > 0 && <button type="button" className="ghd-application" onClick={onApplications}><Users size={17}/><span>새 가입 신청 <strong>{value.pendingApplicationCount}건</strong></span><ChevronRight size={16}/></button>}
+    </div>
 
     {archived ? <section className="ghd-start ghd-start--archived" aria-labelledby={uid + '-start'}><h2 id={uid + '-start'}>함께 남긴 기록을 보관하고 있어요</h2><p>약속과 대화, 사진과 장소 기록을 다시 볼 수 있어요.</p><button type="button" className="ghd-start-primary" onClick={onActivities}>약속 기록 보기<ChevronRight size={17}/></button></section>
       : next ? <section className="ghd-section ghd-schedule" aria-labelledby={uid + '-next'}>
@@ -67,6 +69,9 @@ export default function GroupHomeDashboard({ value, onIntroduction, onChat, onAc
       <button type="button" onClick={onSearchBusiness}><MapPin size={17} aria-hidden="true"/>업체 찾기</button>
       {!archived && <button type="button" onClick={onWriteReview}><BookOpen size={17} aria-hidden="true"/>모임 후기 쓰기</button>}
     </div>}
+    {onSettlement && <button type="button" className="ghd-taste ghd-settlement" aria-label="모임 정산" onClick={onSettlement}>
+      <ReceiptText size={20} aria-hidden="true"/><span><strong>모임 정산</strong><small>AI 예상 예산 · 정산 달력</small></span><ChevronRight size={17} aria-hidden="true"/>
+    </button>}
     {!archived && pendingTools && <section className="ghd-current" aria-labelledby={uid + '-current'}><header className="ghd-section-heading"><h2 id={uid + '-current'}>지금 함께할 일</h2><button type="button" className="ghd-more" onClick={onPlanning}>함께 정하기<ChevronRight size={15}/></button></header>{value.tools.openPolls > 0 && <button type="button" className="ghd-current-row" onClick={() => onParticipation('poll')}><BarChart3 size={18}/><span>아직 열려 있는 투표 <strong>{value.tools.openPolls}개</strong></span><ChevronRight size={16}/></button>}{value.tools.challenge && <button type="button" className="ghd-current-row" onClick={() => onParticipation('challenges', value.tools.challenge!.id)}><Trophy size={18}/><span>{value.tools.challenge.title}</span><ChevronRight size={16}/></button>}</section>}
     {(value.recentPosts.length > 0 || value.journalCount > 0) && <section className="ghd-section" aria-labelledby={uid + '-board'}><header className="ghd-section-heading"><h2 id={uid + '-board'}>함께 남긴 이야기</h2><button type="button" className="ghd-more" onClick={onBoard}>게시판<ChevronRight size={15}/></button></header><div className="ghd-posts">{value.recentPosts.slice(0, 2).map(post => <button type="button" key={post.id} className={'ghd-post' + (post.photo ? ' has-photo' : '')} onClick={() => onPost(post.id)}><span><small>{postNames[post.category]}{post.activityTitle ? ' · ' + post.activityTitle : ' · 모임 전체'}</small><strong>{post.title}</strong>{!post.photo && post.preview && <p>{post.preview}</p>}<span>{post.author}<span aria-hidden="true"> · </span><MessageCircle size={12}/>{post.commentCount}</span></span>{post.photo && <HubPhoto src={post.photo} alt=""/>}</button>)}</div>{value.journalCount > 0 && <button type="button" className="ghd-text-row" onClick={onJournals}><Route size={17}/><span>공유 여행기 {value.journalCount}개</span><ChevronRight size={16}/></button>}</section>}
 

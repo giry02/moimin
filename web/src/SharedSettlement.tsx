@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import SettlementPanel from './SettlementPanel';
 import { isSettlementLedger, type SettlementChange, type SettlementLedger } from './settlementModel';
+import { isBudgetEvidence, isHistoryEntry, type BudgetEvidence, type HistoryEntry } from './settlementEstimate';
 
 type Props = { actorId: string; groupId: string; activityId?: string; title: string };
-type Snapshot = { ledger: SettlementLedger; revision: number; canEdit: boolean };
+type Snapshot = { ledger: SettlementLedger; revision: number; canEdit: boolean; budgetEvidence?: BudgetEvidence };
 const updateKinds = new Set(['settlement', 'rsvp', 'join', 'leave', 'approve', 'transfer',
   'block', 'account-deleted', 'accept-invite', 'close-temporary', 'restore-temporary', 'expire-temporary', 'refresh']);
 
@@ -30,13 +31,24 @@ export default function SharedSettlement({ actorId, groupId, activityId, title }
       }
       if (!res.ok) throw new Error('비용 정산을 불러오지 못했어요.');
       const result = await res.json();
-      if (!isSettlementLedger(result?.ledger) || !Number.isSafeInteger(result.revision) || typeof result.canEdit !== 'boolean') {
+      if (!isSettlementLedger(result?.ledger) || !Number.isSafeInteger(result.revision) || typeof result.canEdit !== 'boolean' ||
+        (result.budgetEvidence !== undefined && !isBudgetEvidence(result.budgetEvidence))) {
         throw new Error('정산 내역을 확인할 수 없어요.');
       }
       if (!next.signal.aborted) { setSnapshot(result); setError(''); }
     } catch (cause) {
       if (!next.signal.aborted) setError(cause instanceof Error ? cause.message : '비용 정산을 불러오지 못했어요.');
     }
+  }, [activityId, request]);
+  const loadHistory = useCallback(async (month: string, signal: AbortSignal): Promise<HistoryEntry[]> => {
+    const res = await request('moimin_settlement_history', { p_activity_id: activityId, p_month: month }, signal);
+    if (!res.ok) throw new Error('정산 기록을 불러오지 못했어요. 참여 상태를 확인하거나 다시 시도해 주세요.');
+    const result = await res.json();
+    if (result?.month !== month || !Array.isArray(result.entries) ||
+      !result.entries.every((entry: unknown) => isHistoryEntry(entry) && entry.date.startsWith(month + '-'))) {
+      throw new Error('정산 기록의 날짜와 금액을 확인하지 못했어요.');
+    }
+    return result.entries;
   }, [activityId, request]);
   useEffect(() => {
     scope.current = new AbortController();
@@ -75,7 +87,8 @@ export default function SharedSettlement({ actorId, groupId, activityId, title }
   return <>
     {error && <div className="tg-error" role="alert">{error} <button type="button" onClick={() => void refresh()}>다시 불러오기</button></div>}
     {snapshot ? <SettlementPanel scopeTitle={title} ledger={snapshot.ledger} roster={snapshot.ledger.members.filter(member => member.active !== false)}
-      preferredPayerId={actorId} canEdit={snapshot.canEdit} revision={snapshot.revision} onSave={save}/>
+      preferredPayerId={actorId} canEdit={snapshot.canEdit} revision={snapshot.revision} budgetEvidence={snapshot.budgetEvidence}
+      loadHistory={loadHistory} onSave={save}/>
       : !error && <p role="status">비용 정산을 불러오는 중…</p>}
   </>;
 }

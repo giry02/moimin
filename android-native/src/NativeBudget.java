@@ -40,7 +40,7 @@ final class NativeBudget {
     private static final Pattern NEGATED_ITEM = Pattern.compile(
             "(?:는|은|를|을|도)?\\s*(?:없이|제외|빼고|말고|안\\s*(?:먹|마시|가|갈)|필요\\s*없|불필요).*");
     private static final Pattern UNCERTAIN_REQUEST = Pattern.compile(
-            "없이|제외|빼고|말고|안\\s*(?:먹|마시|가|갈)|필요\\s*없|불필요|미정|모르|아무거나|아무렇게");
+            "없이|제외|빼고|말고|대신|안\\s*(?:먹|마시|가|갈)|필요\\s*없|불필요|미정|모르|아무거나|아무렇게");
     private static final Pattern EMPTY_REQUEST = Pattern.compile(
             "[\\s,.?!·]*(?:(?:예상|예산|비용|금액|얼마|정도|나올까|인당|추천|알려|계산|해줘|주세요)[\\s,.?!·]*)*");
 
@@ -103,7 +103,8 @@ final class NativeBudget {
 
     private static final class Evidence {
         long amount, people, low = Long.MAX_VALUE, high;
-        int count, receipts;
+        int count, receipts, examples;
+        Money serverRate;
         void add(long cost, int diners, boolean receipt) {
             long perPerson = (cost + diners / 2) / diners;
             amount += cost;
@@ -113,10 +114,10 @@ final class NativeBudget {
             count++;
             if (receipt) receipts++;
         }
-        Money observed() { return new Money(low, (amount + people / 2) / people, high); }
+        Money observed() { return serverRate == null ? new Money(low, (amount + people / 2) / people, high) : serverRate; }
         String detail() {
-            return "최근 1년 기록 " + count + "건 · 참여 " + people + "명분"
-                    + (receipts > 0 ? " · 영수증 " + receipts + "건" : "");
+            return (examples > 0 ? "예시 기록 평균 " : "기록 평균 ") + count + "건 · 참여 " + people + "명분"
+                    + (receipts > 0 ? "\n영수증 " + receipts + "건" : "");
         }
     }
 
@@ -134,15 +135,22 @@ final class NativeBudget {
     private LinearLayout reserveOptions;
     private int reservePercent;
     private long proposed;
+    private boolean sharedHistory;
 
     NativeBudget(MainActivity a) { this.a = a; }
 
     void show(int headcount, JSONArray expenses, LongConsumer onApply) {
+        show(headcount, expenses, null, onApply);
+    }
+
+    void show(int headcount, JSONArray expenses, JSONObject evidence, LongConsumer onApply) {
         selected.clear();
         chips.clear();
         reservePercent = 10;
         history.clear();
-        history.putAll(collectEvidence(expenses, MainActivity.today()));
+        sharedHistory = evidence != null;
+        if (sharedHistory) history.putAll(serverEvidence(evidence));
+        else history.putAll(collectEvidence(expenses, MainActivity.today()));
 
         dialog = new Dialog(a);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -151,8 +159,8 @@ final class NativeBudget {
         root.setClipToOutline(true);
         root.setFocusableInTouchMode(true);
         LinearLayout heading = a.row();
-        heading.setPadding(a.dp(18), a.dp(5), a.dp(10), a.dp(5));
-        heading.addView(a.txt("예상 비용", 20, INK, true), a.fill());
+        heading.setPadding(a.dp(16), a.dp(4), a.dp(8), a.dp(4));
+        heading.addView(a.txt("AI 예상 예산", 20, INK, true), a.fill());
         heading.addView(a.link("닫기", GRAY, dialog::dismiss));
         root.addView(heading, MATCH, WRAP);
         a.line(root);
@@ -161,7 +169,7 @@ final class NativeBudget {
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
         LinearLayout page = a.col();
-        page.setPadding(a.dp(17), a.dp(14), a.dp(17), a.dp(18));
+        page.setPadding(a.dp(16), a.dp(16), a.dp(16), a.dp(20));
         scroll.addView(page, MATCH, WRAP);
         root.addView(scroll, a.rest());
 
@@ -172,46 +180,67 @@ final class NativeBudget {
         a.gap(people, 8);
         people.addView(a.txt("명", 14, GRAY, false));
         page.addView(people, MATCH, WRAP);
-        a.gap(page, 15);
+        a.gap(page, 16);
 
         LinearLayout draft = a.col();
-        a.pad(draft, 12, 11);
+        a.pad(draft, 12, 12);
         draft.setBackground(a.border(LIGHT, 12));
         draft.addView(a.txt("문장으로 항목 고르기", 15, INK, true));
-        a.gap(draft, 7);
+        a.gap(draft, 4);
+        draft.addView(a.txt("문장에서 인원과 항목을 찾고, 필요하면 기기 내 한국어 AI가 항목을 제안해요.", 12, GRAY, false));
+        a.gap(draft, 8);
         EditText prompt = a.input("예: 8명 삼겹살 먹고 카페", "", 120);
         prompt.setBackground(a.border(WHITE, 10));
         prompt.setContentDescription("예상 비용 조건");
+        prompt.setSingleLine(false);
+        prompt.setMaxLines(3);
+        prompt.setHorizontallyScrolling(false);
+        prompt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        prompt.setMinHeight(a.dp(48));
+        a.pad(prompt,12,8);
         draft.addView(prompt, MATCH, WRAP);
-        draft.addView(a.link("항목 찾아 담기", INK, () -> applyPrompt(prompt)), MATCH, WRAP);
+        a.gap(draft,8);
+        LinearLayout promptActions=a.row();
+        TextView example=a.link("예: 8명 삼겹살·카페", GRAY, () -> {
+            prompt.setText("8명 삼겹살 먹고 카페");
+            applyPrompt(prompt);
+        });
+        example.setTextSize(12);a.pad(example,4,8);
+        promptActions.addView(example,a.fill());a.gap(promptActions,8);
+        TextView find=a.btn("항목 찾아 담기",true,()->applyPrompt(prompt));
+        find.setTextSize(13);a.pad(find,8,8);
+        promptActions.addView(find,WRAP,WRAP);
+        draft.addView(promptActions,MATCH,WRAP);
         suggestionStatus = a.txt("", 13, GRAY, false);
         suggestionStatus.setVisibility(View.GONE);
         suggestionStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        suggestionStatus.setPadding(0,a.dp(8),0,0);
         draft.addView(suggestionStatus, MATCH, WRAP);
         page.addView(draft, MATCH, WRAP);
-        a.gap(page, 19);
+        a.gap(page, 24);
 
         page.addView(a.txt("비용 항목", 17, INK, true));
-        a.gap(page, 7);
+        a.gap(page, 8);
         addCategoryRows(page);
-        a.gap(page, 14);
+        a.gap(page, 20);
         page.addView(a.txt("예비비", 15, INK, true));
-        a.gap(page, 6);
+        a.gap(page, 8);
         reserveOptions = a.row();
         page.addView(reserveOptions, MATCH, WRAP);
         updateReserveOptions();
-        a.gap(page, 15);
+        a.gap(page, 20);
         results = a.col();
         page.addView(results, MATCH, WRAP);
         a.line(root);
 
         LinearLayout footer = a.col();
-        a.pad(footer, 16, 10);
+        a.pad(footer, 16, 12);
         apply = a.btn("예상 비용을 예산에 적용", true, () -> {
-            if (proposed <= 0) return;
-            onApply.accept(proposed);
+            if (proposed <= 0 || onApply == null) return;
             dialog.dismiss();
+            onApply.accept(proposed);
         });
+        if (onApply == null) apply.setVisibility(View.GONE);
         footerTotal = a.txt("", 13, GRAY, true);
         footerTotal.setGravity(android.view.Gravity.CENTER);
         footerTotal.setVisibility(View.GONE);
@@ -239,18 +268,22 @@ final class NativeBudget {
 
     private void addCategoryRows(LinearLayout page) {
         Option[] options = Option.values();
-        for (int i = 0; i < options.length; i += 2) {
+        int columns=a.getResources().getConfiguration().screenWidthDp>=360 && a.getResources().getConfiguration().fontScale<=1.15f?3:2;
+        for (int i = 0; i < options.length; i += columns) {
             LinearLayout line = a.row();
-            for (int j = i; j < Math.min(i + 2, options.length); j++) {
-                if (j > i) a.gap(line, 7);
+            for (int j = i; j < Math.min(i + columns, options.length); j++) {
+                if (j > i) a.gap(line, 8);
                 Option option = options[j];
                 TextView chip = a.chip(option.label, false, () -> toggle(option));
                 chip.setMinHeight(a.dp(44));
+                a.pad(chip,8,8);
+                chip.setBackground(a.border(WHITE,10));
+                chip.setTextColor(INK);
                 chips.put(option, chip);
                 line.addView(chip, a.fill());
             }
             page.addView(line, MATCH, WRAP);
-            a.gap(page, 6);
+            if(i+columns<options.length)a.gap(page,8);
         }
     }
 
@@ -264,6 +297,8 @@ final class NativeBudget {
                 renderEstimate();
             });
             chip.setMinHeight(a.dp(44));
+            a.pad(chip,8,8);
+            chip.setBackground(a.bg(percent==reservePercent?INK:LIGHT,10));
             chip.setContentDescription("예비비 " + percent + "퍼센트");
             reserveOptions.addView(chip, a.fill());
         }
@@ -281,8 +316,8 @@ final class NativeBudget {
             TextView chip = chips.get(option);
             boolean checked = selected.containsKey(option);
             chip.setSelected(checked);
-            chip.setTextColor(checked ? WHITE : GRAY);
-            chip.setBackground(a.bg(checked ? INK : LIGHT, 20));
+            chip.setTextColor(checked ? WHITE : INK);
+            chip.setBackground(checked?a.bg(INK,10):a.border(WHITE,10));
         }
     }
 
@@ -296,21 +331,30 @@ final class NativeBudget {
             if (number < 1 || number > MAX_PEOPLE) { prompt.setError("인원은 1~500명까지 입력해 주세요."); return; }
             attendees.setText(Long.toString(number));
         }
+        if (UNCERTAIN_REQUEST.matcher(message).find()) {
+            suggestionStatus.setText("제외하거나 아직 정하지 않은 조건이 있어 아래 항목을 직접 확인해 주세요.");
+            suggestionStatus.setVisibility(View.VISIBLE);
+            return;
+        }
         boolean pork = hasTerms(Option.PORK, message), beef = hasTerms(Option.BEEF, message);
         boolean fish = hasTerms(Option.FISH, message);
         boolean parking = hasTerms(Option.PARKING, message);
         boolean meat = pork || beef || hasTerms(Option.MEAT, message);
-        int found = 0;
+        EnumMap<Option, AmountEntry> suggestions = new EnumMap<>(Option.class);
         for (Option option : Option.values()) {
             if (!hasTerms(option, message)) continue;
             if (option == Option.MEAT && (pork || beef)
                     || option == Option.MEAL && (meat || fish) && !message.matches(".*(?:한식|백반|국밥|브런치|뷔페).*")
                     || option == Option.TRANSIT && parking && !message.matches(".*(?:버스|지하철|기차|KTX|택시|왕복|차비).*")) continue;
-            selected.putIfAbsent(option, new AmountEntry());
-            found++;
+            suggestions.put(option, selected.getOrDefault(option, new AmountEntry()));
         }
+        int found = suggestions.size();
         Option modelSuggestion = found == 0 ? localModelSuggestion(message) : null;
-        if (modelSuggestion != null) selected.putIfAbsent(modelSuggestion, new AmountEntry());
+        if (modelSuggestion != null) suggestions.put(modelSuggestion, selected.getOrDefault(modelSuggestion, new AmountEntry()));
+        if (!suggestions.isEmpty()) {
+            selected.clear();
+            selected.putAll(suggestions);
+        }
         Matcher stay = NIGHTS.matcher(message);
         if (selected.containsKey(Option.STAY) && stay.find()) {
             int nights = (int) parse(stay.group(1));
@@ -388,7 +432,8 @@ final class NativeBudget {
         a.gap(summary, 4);
         summary.addView(a.txt("예상 범위 " + range(all), 13, GRAY, false));
         a.gap(summary, 6);
-        summary.addView(a.txt("1인당 " + won(individual.mid) + " · " + range(individual), 14, INK, true));
+        summary.addView(a.txt("모임 전 1인당 준비 예상 금액 " + won(individual.mid), 14, INK, true));
+        summary.addView(a.txt("1인당 예상 범위 " + range(individual), 12, GRAY, false));
         a.gap(summary, 6);
         summary.addView(a.txt("항목 소계 " + won(subtotal.mid) + " · 예비비 " + won(reserve.mid), 13, GRAY, false));
         results.addView(summary, MATCH, WRAP);
@@ -396,7 +441,9 @@ final class NativeBudget {
         results.addView(a.txt("항목별 예상 비용", 17, INK, true));
         for (Option option : totals.keySet()) addBreakdown(option, totals.get(option), people);
         a.gap(results, 9);
-        results.addView(a.txt("기준 단가는 예산을 잡기 위한 참고값이에요. 기록 평균은 이 정산의 최근 1년 지출 기준이에요.", 13, GRAY, false));
+        results.addView(a.txt("기준 단가는 예산을 잡기 위한 참고값이에요. 기록 평균은 "
+                + (sharedHistory ? "이 모임과 약속의 최근 1년 지출 기준이에요." : "이 정산의 최근 1년 지출 기준이에요.")
+                + " 실제 메뉴 가격은 예약 전에 확인해 주세요.", 13, GRAY, false));
         toggleApply(true);
     }
 
@@ -406,13 +453,24 @@ final class NativeBudget {
         LinearLayout item = a.row();
         item.setPadding(0, a.dp(11), 0, a.dp(10));
         LinearLayout details = a.col();
-        details.addView(a.txt(option.label + " · " + won(total.mid), 15, INK, true));
+        String totalLabel=won(total.mid);
+        if(totalLabel.length()>12||a.getResources().getConfiguration().fontScale>1.2f){
+            details.addView(a.txt(option.label,15,INK,true),MATCH,WRAP);
+            a.gap(details,4);
+            details.addView(a.txt(totalLabel,15,INK,true),MATCH,WRAP);
+        }else details.addView(a.txt(option.label+" · "+totalLabel,15,INK,true),MATCH,WRAP);
         a.gap(details, 4);
-        details.addView(a.txt(quantity(option, line, people) + option.unit.label + " × " + won(rate.mid)
-                + " · " + range(total), 13, GRAY, false));
+        details.addView(a.txt(quantity(option, line, people) + option.unit.label + " × " + won(rate.mid),13,GRAY,false),MATCH,WRAP);
+        if(total.low!=total.high){
+            a.gap(details,4);
+            String low=won(total.low),high=won(total.high);
+            String rangeLabel="예상 범위 "+low+(low.length()+high.length()>22?"\n~ ":" ~ ")+high;
+            details.addView(a.txt(rangeLabel,13,GRAY,false),MATCH,WRAP);
+        }
         a.gap(details, 4);
         Evidence sample = history.get(option);
-        String source = line.rate > 0 ? "직접 입력 단가" : sample != null ? sample.detail() : "예산 계산용 기준 단가";
+        String source = line.rate > 0 ? "직접 입력 단가" : sample != null
+            ? sample.detail() : "예산 계산용 참고 단가 (실시간 가격 미조회)";
         details.addView(a.txt(source, 12, GRAY, false));
         item.addView(details, a.fill());
         TextView edit = a.link("수정", GRAY, () -> edit(option, line));
@@ -529,6 +587,27 @@ final class NativeBudget {
             boolean receipt = expense.optJSONObject("receipt") != null || !expense.optString("receiptUri").isEmpty()
                     || !expense.optString("receipt", "").isEmpty();
             sample.add(amount, people, receipt);
+        }
+        return matches;
+    }
+
+    private static EnumMap<Option, Evidence> serverEvidence(JSONObject records) {
+        EnumMap<Option, Evidence> matches = new EnumMap<>(Option.class);
+        for (Option option : Option.values()) {
+            JSONObject record = records.optJSONObject(option.name());
+            if (record == null || option.unit != Unit.PERSON) continue;
+            long low = record.optLong("low"), mid = record.optLong("mid"), high = record.optLong("high");
+            long people = record.optLong("people");
+            int count = record.optInt("count"), receipts = record.optInt("receipts"), examples = record.optInt("examples");
+            if (low <= 0 || low > mid || mid > high || high > MAX_RATE || people < 1 || count < 1
+                    || receipts < 0 || receipts > count || examples < 0 || examples > count) continue;
+            Evidence sample = new Evidence();
+            sample.people = people;
+            sample.count = count;
+            sample.receipts = receipts;
+            sample.examples = examples;
+            sample.serverRate = new Money(low, mid, high);
+            matches.put(option, sample);
         }
         return matches;
     }

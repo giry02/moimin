@@ -1,16 +1,16 @@
 .place-assistant-page { padding:16px 16px 24px; background:var(--paper,#f8f8f6); }
 .place-assistant, .place-assistant * { box-sizing:border-box; }
-.place-assistant { display:grid; gap:14px; min-width:0; max-width:100%; color:var(--ink,#171716); font-size:14px; line-height:1.5; }
+.place-assistant { display:grid; gap:16px; min-width:0; max-width:100%; color:var(--ink,#171716); font-size:14px; line-height:1.5; }
 .place-assistant [hidden] { display:none !important; }
 .place-assistant :is(h2,h3,p,ol,dl) { margin:0; }
 .place-assistant :is(h2,h3,strong) { overflow-wrap:anywhere; }
 .place-assistant svg { flex:none; }
 .place-assistant__intro { color:var(--muted); font-size:14px; }
-body.spotlog-consumer .phase-sheet .place-assistant label, .place-assistant label { display:grid; gap:6px; min-width:0; margin:0; color:var(--ink); font-size:13px; font-weight:600; line-height:1.5; }
-.place-assistant__form, .place-assistant__output { display:grid; gap:10px; min-width:0; }
+body.spotlog-consumer .phase-sheet .place-assistant label, .place-assistant label { display:grid; gap:8px; min-width:0; margin:0; color:var(--ink); font-size:13px; font-weight:600; line-height:1.5; }
+.place-assistant__form, .place-assistant__output { display:grid; gap:16px; min-width:0; }
 .place-assistant__output:empty { display:none; }
-body.spotlog-consumer .phase-sheet .place-assistant :is(select,textarea,input), .place-assistant :is(select,textarea,input) { box-sizing:border-box; width:100%; min-width:0; min-height:44px; padding:10px 12px; border:1px solid var(--line,#e9e9e5); border-radius:10px; background:var(--surface,#fff); color:var(--ink); font:inherit; font-size:16px; line-height:1.5; }
-.place-assistant textarea { resize:vertical; min-height:76px; }
+body.spotlog-consumer .phase-sheet .place-assistant :is(select,textarea,input), .place-assistant :is(select,textarea,input) { box-sizing:border-box; width:100%; min-width:0; min-height:48px; padding:10px 12px; border:1px solid var(--line,#e9e9e5); border-radius:10px; background:var(--surface,#fff); color:var(--ink); font:inherit; font-size:16px; line-height:1.5; }
+.place-assistant textarea { resize:vertical; min-height:88px; }
 .place-assistant :is(input,textarea)::placeholder { color:var(--muted); font-size:14px; }
 .place-assistant__filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
 .place-assistant__filters select { padding-inline:8px; }
@@ -51,14 +51,14 @@ body.spotlog-consumer .phase-sheet .place-assistant :is(select,textarea,input), 
 .place-assistant__verification summary > span { flex:1; }
 .place-assistant__verification p { color:var(--muted); font-size:12px; line-height:1.6; padding:6px 0; }
 .place-assistant__results { display:grid; list-style:none; padding:0; min-width:0; }
-.place-assistant__card { display:grid; gap:6px; min-width:0; padding:12px 0 6px; border-bottom:1px solid var(--line); }
+.place-assistant__card { display:grid; gap:8px; min-width:0; padding:16px 0; border-bottom:1px solid var(--line); }
 .place-assistant__card-heading { display:flex; gap:4px; align-items:center; min-width:0; }
 .place-assistant .place-assistant__open { flex:1; display:grid; grid-template-columns:60px minmax(0,1fr) 16px; align-items:center; gap:8px; min-height:60px; min-width:0; padding:0; border:0; border-radius:0; text-align:left; }
 .place-assistant__open>svg { color:var(--muted); }
 .place-assistant__thumbnail { display:grid; place-items:center; position:relative; width:60px; height:60px; border-radius:8px; overflow:hidden; background:var(--surface-muted,#f1f1ee); color:var(--muted); }
 .place-assistant__thumbnail img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
 .place-assistant__rank { position:absolute; left:3px; top:3px; display:grid; place-items:center; min-width:20px; height:20px; padding-inline:3px; background:var(--surface,#fff); color:var(--ink); border-radius:4px; font-size:12px; font-weight:700; }
-.place-assistant__copy { display:grid; gap:3px; min-width:0; }
+.place-assistant__copy { display:grid; gap:5px; min-width:0; }
 .place-assistant__copy > small { color:var(--muted); font-size:12px; font-weight:400; line-height:1.45; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 .place-assistant__copy > strong { font-size:16px; line-height:1.4; font-weight:700; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 .place-assistant__copy > span { font-size:12px; font-weight:500; color:var(--muted); }

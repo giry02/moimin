@@ -13,7 +13,7 @@ node --test android-native/export.test.mjs
 python -B android-native/verify-apk.py
 ```
 
-기본 결과물은 `android-native/build/스팟인모임-네이티브-1.1.9.apk`이며 패키지는 `kr.moimin.android.nativeapp`입니다. 개발 서명 키는 저장소 외부의 `%LOCALAPPDATA%/Moimin/AndroidPreview`에 보관합니다. Play 배포를 위한 운영 서명 및 AAB 생성은 별도 작업입니다.
+기본 결과물은 `android-native/build/스팟인모임-네이티브-1.1.10.apk`이며 패키지는 `kr.moimin.android.nativeapp`입니다. 개발 서명 키는 저장소 외부의 `%LOCALAPPDATA%/Moimin/AndroidPreview`에 보관합니다. Play 배포를 위한 운영 서명 및 AAB 생성은 별도 작업입니다.
 
 - 현재 체크아웃의 TypeScript 카탈로그에서 JSON, 사진과 검색 모델을 추출합니다. APK에 검수 계정 비밀번호, 웹 배포 파일, Supabase 주소 및 개발자 키를 넣지 않습니다.
 - 기본값은 검수 모드입니다. 인터넷 서버가 없으면 로컬 검수 계정으로 화면과 기기 저장 기능을 사용할 수 있습니다. 위치를 포함한 유료 경로 API 요청은 서버 로그인 후에만 보냅니다.
@@ -24,8 +24,8 @@ python -B android-native/verify-apk.py
 
 | 용도 | 빌드 옵션 | APK와 패키지 |
 |---|---|---|
-| 로컬 서버 연결 | `-LocalAccountPort 8793` | `moimin-native-local-account-1.1.9.apk` · `kr.moimin.android.localaccount` |
-| HTTPS 서버 연결 | `-AccountOnly` | `moimin-native-account-1.1.9.apk` · `kr.moimin.android.account` |
+| 로컬 서버 연결 | `-LocalAccountPort 8793` | `moimin-native-local-account-1.1.10.apk` · `kr.moimin.android.localaccount` |
+| HTTPS 서버 연결 | `-AccountOnly` | `moimin-native-account-1.1.10.apk` · `kr.moimin.android.account` |
 
 로컬 계정 APK는 Android 기기의 `127.0.0.1:8793`로만 연결합니다. 개발 PC에서 로컬 서버를 시작한 후 `adb reverse tcp:8793 tcp:8793`로 연결하세요. 테스트 계정을 만드는 순서는 [검수 안내](PREVIEW.md)에 있습니다.
 
@@ -40,17 +40,21 @@ Remove-Item Env:MOIMIN_ANDROID_API_ORIGIN
 Android SDK의 `aapt2` 경로를 지정하면 APK의 패키지·버전과 통신 정책까지 함께 확인할 수 있습니다.
 
 ```powershell
-python -B android-native/verify-apk.py android-native/build/moimin-native-local-account-1.1.9.apk --variant local-account --aapt2 "$env:ANDROID_HOME/build-tools/36.0.0/aapt2.exe"
+python -B android-native/verify-apk.py android-native/build/moimin-native-local-account-1.1.10.apk --variant local-account --aapt2 "$env:ANDROID_HOME/build-tools/36.0.0/aapt2.exe"
 ```
 
 ## 자체 서버 계정 연결
 
-이메일 로그인에 성공한 사용자는 서버 모임을 찾고 만들고 가입할 수 있습니다. 모임장은 신청 승인 및 거절, 모임장 위임을 처리합니다. 홈과 모임 목록에서 약속의 날짜·장소·참석 여부를 확인하고 참석 상태를 바꿀 수 있습니다. 모임과 약속 대화, 게시글과 댓글, 사진과 앨범, 신고, 계정 탈퇴가 같은 API를 사용합니다. 서버 계정과 검수 기록은 분리됩니다. 내 동네와 저장한 장소는 기기별로 유지됩니다. 공유 정산, 투표, 준비물·할 일 및 일회성 모임도 서버에 저장합니다. 기기 검수 모드에서는 기존 정산 달력과 예산 추정을 둘러볼 수 있습니다.
+이메일 로그인에 성공한 사용자는 서버 모임을 찾고 만들고 가입할 수 있습니다. 모임장은 신청 승인 및 거절, 모임장 위임을 처리합니다. 홈과 모임 목록에서 약속의 날짜·장소·참석 여부를 확인하고 참석 상태를 바꿀 수 있습니다. 모임과 약속 대화, 게시글과 댓글, 사진과 앨범, 신고, 계정 탈퇴가 같은 API를 사용합니다. 서버 계정과 검수 기록은 분리됩니다. 내 동네와 저장한 장소는 기기별로 유지됩니다. 공유 정산, 투표, 준비물·할 일 및 일회성 모임도 서버에 저장합니다. 계정 전용 APK의 모임 정산과 약속 비용 정산에서 월별 정산 목록·달력과 AI 예상 예산을 열 수 있습니다. 실제 공유 기록과 계획용 기준 단가를 구분하며, 예상 예산은 사용자의 확인 후 저장합니다.
 
 - 세션은 Android Keystore로 암호화해 이 기기에 보관합니다. 앱 시작 시 서버에서 세션을 다시 확인합니다. 탈퇴는 이메일 비밀번호 또는 소셜 로그인 재인증과 최종 확인을 거쳐 서버 성공 응답을 받은 다음 기기 계정 파일과 전용 사진 접근 권한을 지웁니다. 다른 멤버가 있는 모임의 모임장은 먼저 권한을 넘겨야 합니다.
 - 실시간 이벤트는 앱이 보이는 동안 `/api/events`에서 구독합니다. 연결이 끊기면 재연결 간격을 늘리고, 재연결 시 현재 화면을 새로 읽습니다. 대화 및 게시글은 30개씩 커서 방식으로 봅니다. 검색은 열어 둔 페이지에서 최근 30일 항목을 대상으로 수행하므로 검색어를 입력할 때마다 서버를 조회하지 않습니다.
 - 첨부 파일은 한 글에 한 장, JPG·PNG·WebP 5MB 이내를 지원합니다. 기기에서 크기를 줄여 JPEG로 다시 인코딩하고, 전송 시에만 문자열로 감쌉니다. 서버의 사진 파일은 SQLite 외부 파일 저장소에 남습니다.
 - Android 시스템 푸시는 Firebase Messaging 빌드와 일치하는 서버 설정을 사용합니다. 아래의 Android 시스템 푸시 빌드 항목을 참고하세요.
+
+## DAY 동선 지도
+
+약속 일정의 각 DAY 지도에서 방문 순서를 따라 이동하는 화살표를 볼 수 있습니다. 여러 장소가 있는 날은 자동 재생되며 일시정지와 재생으로 제어할 수 있습니다. 상세 지도에서 서버가 계산한 카카오 자동차 경로를 수신하면 화살표가 해당 경로를 따라갑니다. 미리보기와 경로 조회에 실패한 경우에는 추정 동선을 표시합니다. 화면 밖 지도와 앱이 보이지 않을 때는 애니메이션이 멈추며, 시스템에서 애니메이션을 끈 설정을 반영합니다.
 
 ## 로컬 검증
 

@@ -6,6 +6,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ALLOWED_MESSAGE_REACTIONS } from '../../src/together/chatActions.ts';
 import { isSafeTogetherImageUrl } from '../../src/together/contentMedia.ts';
 import { isTogetherState } from '../../src/together/repository.ts';
+import {
+  createSettlementLedger, finalizeSettlement, saveSettlementDeposit, saveSettlementExpense,
+  setSettlementSettings, setSettlementTransferPaid,
+} from '../../src/settlementModel.ts';
 import { createLocalApi } from './server.mjs';
 
 const catalogVersion = 'bundled-moimin-v1';
@@ -98,6 +102,53 @@ function importAvatars(db, root, catalog, storePhoto, importedAt) {
   return count;
 }
 
+// Only the reserved fictional family group receives a starter ledger. Never overwrite
+// a saved ledger or recreate data for accounts that replaced the fixture members.
+function importSampleSettlements(db, importedAt) {
+  const gid = 'sample-family-busan';
+  const club = db.prepare("SELECT owner FROM clubs WHERE id=? AND json_extract(profile,'$.sampleSourceId')='family-busan'").get(gid);
+  if (!club) return 0;
+  const people = db.prepare(`SELECT p.uid AS id, u.display_name AS name, u.email
+    FROM people p JOIN users u ON u.id=p.uid
+    WHERE p.gid=? AND p.status='APPROVED' AND p.created=?
+      AND u.email IN ('sample-owner@moimin.example.test','sample-member@moimin.example.test')`).all(gid, importedAt);
+  const owner = people.find(person => person.email === reservedEmail('owner'));
+  const parent = people.find(person => person.email === reservedEmail('member'));
+  if (!owner || !parent || club.owner !== owner.id) return 0;
+  const members = [owner, parent].map(({ id, name }) => ({ id, name }));
+  const participantIds = members.map(person => person.id);
+  const before = days => utcDate(Date.parse(importedAt) + koreaOffsetMs - days * dayMs);
+  const insert = db.prepare('INSERT OR IGNORE INTO settlements(gid,aid,revision,payload) VALUES(?,?,1,?)');
+  const expense = (id, title, amount, date, payerId) => ({
+    id: 'sample-' + id, title: label + title, amount, date, payerId, participantIds,
+  });
+  let ledger = setSettlementSettings(createSettlementLedger(members), { budget: 250_000, depositTarget: 80_000 });
+  ledger = saveSettlementExpense(ledger, expense('family-bbq', '삼겹살 식사', 68_000, before(7), owner.id));
+  ledger = saveSettlementExpense(ledger, expense('family-cafe', '카페·디저트', 14_000, before(7), parent.id));
+  ledger = saveSettlementExpense(ledger, expense('family-sashimi', '광어회 식사', 92_000, before(35), parent.id));
+  ledger = saveSettlementDeposit(ledger, { id: 'sample-family-deposit', memberId: owner.id, date: before(5), amount: 80_000 });
+  let count = Number(insert.run(gid, '', JSON.stringify(ledger)).changes);
+
+  const aid = 'sample-family-past';
+  const past = db.prepare('SELECT payload FROM appointments WHERE gid=? AND id=?').get(gid, aid);
+  if (!past) return count;
+  const event = JSON.parse(past.payload);
+  if (![owner.id, parent.id].every(id => id === event.leadId || event.participants?.[id] === 'JOINED')) return count;
+  const date = event.date;
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/u.test(date) || date > before(0)) return count;
+  let trip = setSettlementSettings(createSettlementLedger(members), { budget: 220_000, depositTarget: 60_000 });
+  for (const person of members) {
+    trip = saveSettlementDeposit(trip, { id: 'sample-trip-deposit-' + person.id, memberId: person.id, date, amount: 60_000 });
+  }
+  trip = saveSettlementExpense(trip, expense('trip-fish', '모둠회 저녁', 86_000, date, owner.id));
+  trip = saveSettlementExpense(trip, expense('trip-transit', '왕복 교통비', 24_000, date, parent.id));
+  trip = saveSettlementExpense(trip, expense('trip-cafe', '커피와 디저트', 18_000, date, owner.id));
+  trip = finalizeSettlement(trip, date + 'T13:00:00.000Z');
+  for (const transfer of trip.final.transfers) trip = setSettlementTransferPaid(trip, transfer.id, true);
+  count += Number(insert.run(gid, aid, JSON.stringify(trip)).changes);
+  return count;
+}
+
 export async function seedSample(api, directory, { password, now = new Date() } = {}) {
   const { root, catalog } = loadCatalog(directory);
   const { db, auth, groups } = api;
@@ -109,6 +160,10 @@ export async function seedSample(api, directory, { password, now = new Date() } 
     const summary = JSON.parse(existing.summary);
     if (summary.avatars === undefined) {
       summary.avatars = importAvatars(db, root, catalog, storePhoto, existing.imported_at);
+      db.prepare('UPDATE fixture_imports SET summary=? WHERE id=?').run(JSON.stringify(summary), catalogVersion);
+    }
+    if (summary.settlements === undefined) {
+      summary.settlements = importSampleSettlements(db, existing.imported_at);
       db.prepare('UPDATE fixture_imports SET summary=? WHERE id=?').run(JSON.stringify(summary), catalogVersion);
     }
     return { ...summary, alreadyImported: true };
@@ -286,6 +341,7 @@ export async function seedSample(api, directory, { password, now = new Date() } 
       if (catalog[section] !== undefined) insertSnapshot.run(section, JSON.stringify(catalog[section]));
     }
     output.avatars = importAvatars(db, root, catalog, storePhoto);
+    output.settlements = importSampleSettlements(db, now.toISOString());
     db.prepare('INSERT INTO fixture_imports VALUES(?,?,?)').run(catalogVersion, now.toISOString(), JSON.stringify(output));
     return output;
   });

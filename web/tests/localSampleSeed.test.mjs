@@ -33,6 +33,7 @@ test('the bundled sample survives in SQLite and the account API serves each grou
   assert.ok(imported.groups > imported.publicGroups);
   assert.ok(imported.posts > 0 && imported.comments > 0 && imported.albumPhotos > 0 && imported.images > 0);
   assert.ok(imported.appointments > 0 && imported.messages > 0 && imported.places > 0);
+  assert.equal(imported.settlements, 2);
   assert.equal(imported.avatars, 3);
   assert.deepEqual(await seedSample(api, catalog), { ...imported, alreadyImported: true });
   assert.equal(api.db.prepare('SELECT count(*) AS n FROM users').get().n, imported.accounts + 1);
@@ -88,6 +89,12 @@ test('the bundled sample survives in SQLite and the account API serves each grou
   assert.equal(familyGroup.sampleSourceId, 'family-busan');
   assert.equal(familyGroup.published, false);
   assert.equal(familyGroup.applications.length, 0);
+  const sharedLedger = await rpc('settlement_ledger', family, member);
+  assert.equal(sharedLedger.ledger.expenses.length, 3);
+  assert.ok(sharedLedger.ledger.expenses.every(expense => expense.title.startsWith('[예시] ')));
+  const pastLedger = await rpc('settlement_ledger', { ...family, p_activity_id: 'sample-family-past' }, member);
+  assert.ok(pastLedger.ledger.final?.transfers.length > 0);
+  assert.ok(pastLedger.ledger.final.transfers.every(transfer => transfer.paid));
   assert.equal((await rpc('group_feed', family, owner))[0].applications[0].status, 'PENDING');
   await call(familyGroup.cover.slice(5), undefined, viewer, 404);
   const parent = api.db.prepare('SELECT id,email FROM users WHERE email=?').get('sample-member@moimin.example.test');

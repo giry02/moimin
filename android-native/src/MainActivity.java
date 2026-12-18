@@ -933,7 +933,7 @@ public final class MainActivity extends NativeUi {
         if(home)prefs.edit().putString("region",reg).putString("district",dist).apply();
         if(!home)search="";refresh();
     }
-    private String placeLabel(String k){int i=Arrays.asList(kinds).indexOf(k);return i<0?"장소":kindNames[i];}
+    String placeLabel(String k){int i=Arrays.asList(kinds).indexOf(k);return i<0?"장소":kindNames[i];}
     private String groupIndex(JSONObject g){
         JSONObject discovery=obj(g,"discovery");
         StringBuilder text=new StringBuilder(g.optString("name")+" "+location(g)+" "+discovery.optString("neighborhood")
@@ -973,6 +973,7 @@ public final class MainActivity extends NativeUi {
     List<JSONObject> ranked(String query,boolean places){
         return ranked(query,places,places?requestedKind(query):"");
     }
+    boolean placeSearchUsesAI(){return model!=null;}
     private List<JSONObject> ranked(String query,boolean places,String kind){
         List<JSONObject> candidates=rows(places?"places":"groups");
         if(!places)candidates.removeIf(item->!"PUBLIC".equals(item.optString("visibility"))||!item.optBoolean("promotionPublished")
@@ -1025,7 +1026,7 @@ public final class MainActivity extends NativeUi {
         LinearLayout page=scroll(screen(places?"장소 추천":"모임 찾기",places));
         if(places)header.addView(action("bookmark","저장한 장소",()->go(signedIn()?"saved":"login")));
         else header.addView(action("plus","모임 만들기",()->go("newgroup")));
-        gap(page,6);
+        gap(page,12);
         LinearLayout bar=row();bar.setBackground(bg(LIGHT,14));bar.setPadding(dp(13),0,dp(3),0);bar.addView(icon("sparkles",19,RED));
         EditText field=input(places?"부산에서 바다 보이는 카페":"서울에서 퇴근 후 산책",places?placeSearch:search,120);
         field.setImeOptions(EditorInfo.IME_ACTION_SEARCH);field.setContentDescription(places?"장소 검색어":"모임 검색어");
@@ -1045,7 +1046,7 @@ public final class MainActivity extends NativeUi {
                 prompt.setTextSize(13);prompt.setMinHeight(dp(35));prompt.setBackground(border(WHITE,11));pad(prompt,10,7);
                 prompts.addView(prompt);gap(prompts,7);
             }
-            gap(page,10);
+            gap(page,16);
         }
         LinearLayout chips=strip(page);
         if(!places){
@@ -1059,13 +1060,14 @@ public final class MainActivity extends NativeUi {
         else for(JSONObject t:rows("topics")){
             String tid=t.optString("id");if(tid.equals("ALL"))continue;gap(chips,7);chips.addView(chip(t.optString("label"),tid.equals(topic),()->{topic=tid;subtopic="";search=field.getText().toString().trim();refresh();}));
         }
-        gap(page,11);
+        gap(page,12);
         List<JSONObject> list=ranked(places?placeSearch:search,places,places?placeKind:"");
         list.removeIf(x->places?!placeKind.isEmpty()&&!placeKind.equals(x.optString("kind")):
                 !matchesGroupFilter(x));
-        section(page,(places?"장소 ":"공개 모임 ")+list.size()+(places?"곳":"개"),"초기화",()->{
+        LinearLayout resultHeader=section(page,(places?"장소 ":"공개 모임 ")+list.size()+(places?"곳":"개"),"초기화",()->{
             if(places){placeSearch="";placeKind="";}else{topic="";subtopic="";region="";district="";search="";}refresh();
         });
+        resultHeader.setMinimumHeight(dp(44));
         if(list.isEmpty()){gap(page,20);page.addView(txt("조건에 맞는 결과가 없어요.\n지역이나 검색어를 바꿔보세요.",15,GRAY,false));return;}
         more(page,list,0,places);
     }
@@ -1320,12 +1322,18 @@ public final class MainActivity extends NativeUi {
             JSONArray stops=day.optJSONArray("places");if(stops==null||stops.length()==0)continue;
             line(page);section(page,"DAY "+day.optInt("day")+"  ·  "+day.optString("title"),null,null);
             JSONArray positions = new JSONArray();
+            List<JSONObject> dayPlaces = new ArrayList<>();
             for (JSONObject p : rows(stops)) {
                 JSONObject full = find("places",p.optString("id"));
                 if (full == null) continue;
-                placeRow(page,full);
-                if (hasPoint(full)) positions.put(full);
+                dayPlaces.add(full);
+                double lat = full.optDouble("lat"), lng = full.optDouble("lng");
+                if (lat>=32 && lat<=40 && lng>=123 && lng<=133) positions.put(full);
             }
+            String label="DAY "+day.optInt("day");
+            if (positions.length()>0 && positions.length()<=32 && positions.length()==stops.length())
+                page.addView(new NativeDayPreview(this,positions,label,()->MeetingMap.openDay(this,label+" 동선",positions)),MATCH,WRAP);
+            for (JSONObject full : dayPlaces) placeRow(page,full);
             if (positions.length() > 0) option(page, "map", "DAY " + day.optInt("day") + " 동선 지도", null,
                 () -> MeetingMap.openDay(this, "DAY " + day.optInt("day") + " 동선", positions));
         }
@@ -1352,7 +1360,7 @@ public final class MainActivity extends NativeUi {
         save();toast(exists?"저장 목록에서 뺐어요.":"마이의 저장한 장소에 담았어요.");
     }
     private void placeRow(LinearLayout page,JSONObject p){
-        String id=p.optString("id");LinearLayout r=row();pad(r,0,11);
+        String id=p.optString("id");LinearLayout r=row();pad(r,0,12);
         r.addView(photo(p.optString("image"),70,13));gap(r,12);
         LinearLayout text=col();text.addView(txt(placeLabel(p.optString("kind"))+"  ·  "+p.optString("area"),12,GRAY,false));gap(text,4);
         text.addView(limit(txt(p.optString("name"),16,INK,true),2));gap(text,4);
@@ -1368,16 +1376,19 @@ public final class MainActivity extends NativeUi {
         JSONObject p=find("places",id);if(p==null){back();return;}
         LinearLayout page=scroll(screen("장소 상세",true));
         header.addView(action("share2","장소 공유",()->share(p.optString("name"),p.optString("address")+"\nhttps://map.kakao.com/link/map/"+Uri.encode(p.optString("name"))+","+p.optString("lat")+","+p.optString("lng"))));
-        gap(page,6);
-        if(!p.optString("image").isEmpty()){page.addView(photo(p.optString("image"),430,16),MATCH,dp(211));gap(page,8);
-            if(!p.optString("imageCredit").isEmpty())page.addView(txt(p.optString("imageCredit"),11,GRAY,false));gap(page,9);}
-        page.addView(txt(placeLabel(p.optString("kind"))+"  ·  "+p.optString("area"),13,RED,true));gap(page,7);page.addView(txt(p.optString("name"),23,INK,true));gap(page,9);
-        page.addView(txt(p.optString("address"),14,GRAY,false));gap(page,15);page.addView(txt(p.optString("description"),15,INK,false));gap(page,20);
+        gap(page,12);
+        if(!p.optString("image").isEmpty()){
+            page.addView(photo(p.optString("image"),430,16),MATCH,dp(211));
+            if(!p.optString("imageCredit").isEmpty()){gap(page,4);page.addView(txt(p.optString("imageCredit"),11,GRAY,false));}
+            gap(page,16);
+        }
+        page.addView(txt(placeLabel(p.optString("kind"))+"  ·  "+p.optString("area"),13,RED,true));gap(page,4);page.addView(txt(p.optString("name"),23,INK,true));gap(page,8);
+        page.addView(txt(p.optString("address"),14,GRAY,false));gap(page,16);page.addView(txt(p.optString("description"),15,INK,false));gap(page,24);
         LinearLayout actions=row();boolean saved=has(bookmarks(),id);
         TextView b=btn(saved?"저장됨":"장소 저장",false,()->{togglePlace(id);refresh();});withIcon(b,saved?"circlecheck":"bookmark",saved?RED:INK,17);
-        actions.addView(b,fill());gap(actions,9);TextView nav=btn("길찾기",true,()->map(p,p.optString("name")));withIcon(nav,"navigation",WHITE,17);actions.addView(nav,fill());page.addView(actions,MATCH,WRAP);
-        gap(page,10);page.addView(btn("약속에 사용하기",false,()->chooseAppointment(p)),MATCH,WRAP);
-        gap(page,12);
+        actions.addView(b,fill());gap(actions,8);TextView nav=btn("길찾기",true,()->map(p,p.optString("name")));withIcon(nav,"navigation",WHITE,17);actions.addView(nav,fill());page.addView(actions,MATCH,WRAP);
+        gap(page,8);page.addView(btn("약속에 사용하기",false,()->chooseAppointment(p)),MATCH,WRAP);
+        gap(page,16);
         for(JSONObject post:rows("posts"))for(JSONObject rating:rows(post.optJSONArray("placeRatings")))if(rating.optString("placeId").equals(id)&&joined(find("groups",post.optString("groupId")))){
             option(page,"star",rating.optInt("rating")+"점  ·  "+post.optString("title"),clean(post.optString("body").split("\n")[0]),()->go("board:"+post.optString("groupId")));
         }
@@ -1393,10 +1404,12 @@ public final class MainActivity extends NativeUi {
     }
     private void savedPlaces(){
         LinearLayout page=scroll(screen("저장한 장소",true));header.addView(action("search","장소 추천",()->go("places")));
+        gap(page,8);
         JSONArray ids=bookmarks();for(int i=ids.length()-1;i>=0;i--){
             JSONObject p=find("places",ids.optString(i));if(p!=null){placeRow(page,p);line(page);}
         }
-        if(ids.length()==0){gap(page,24);page.addView(txt("마음에 드는 장소를 저장하면 약속을 만들 때 다시 쓸 수 있어요.",15,GRAY,false));gap(page,18);}
+        if(ids.length()==0){gap(page,16);page.addView(txt("마음에 드는 장소를 저장하면 약속을 만들 때 다시 쓸 수 있어요.",15,GRAY,false));}
+        gap(page,16);
         page.addView(btn("장소 추천받기",false,()->go("places")),MATCH,WRAP);
     }
 
@@ -1414,18 +1427,23 @@ public final class MainActivity extends NativeUi {
             if (!signedIn()) go("login");
             else go("account");
         }));
-        page.addView(card, MATCH, WRAP); gap(page, 14);
-        section(page,"내 활동",null,null);
+        page.addView(card, MATCH, WRAP); gap(page, 16);
+        section(page,"내 활동",null,null).setMinimumHeight(dp(36));
         option(page,"mappin","내 동네 설정",(prefs.getString("region","")+" "+prefs.getString("district","")).trim(),this::openRegionSettings);
+        line(page);
         option(page,"calendarcheck","내 약속","다가오는 약속과 지난 약속",()->go(signedIn()?(shared==null?"calendar":"shared-calendar"):"login"));
+        line(page);
         option(page,"users","가입 신청 관리","받은 신청과 내 신청 내역",()->go(signedIn()?"requests":"login"));
+        line(page);
         option(page,"bookmark","저장한 장소",null,()->go(signedIn()?"saved":"login"));
+        line(page);
         option(page,"sparkles","AI 장소 추천",null,()->go("places"));
         line(page);
+        gap(page,12);
         option(page,"clipboardlist","앱 정보 및 출처","스팟인모임 " + installedVersion(),()->go("licenses"));
-        if(signedIn()) option(page,"logout","로그아웃","이 기기에 저장한 내용은 유지돼요.",this::signOut);
+        if(signedIn()){line(page);option(page,"logout","로그아웃","이 기기에 저장한 내용은 유지돼요.",this::signOut);}
         if (!signedIn()) return;
-        gap(page,8);page.addView(txt(review?"체험 계정으로 이용 중이에요. 모임 가입, 대화, 글과 약속은 이 기기에만 저장돼요."
+        gap(page,16);page.addView(txt(review?"체험 계정으로 이용 중이에요. 모임 가입, 대화, 글과 약속은 이 기기에만 저장돼요."
             :"서버 계정으로 로그인했어요. 저장한 장소와 내 동네 설정은 이 기기에만 남아요.",13,GRAY,false));
     }
     private void accountRequests() {
