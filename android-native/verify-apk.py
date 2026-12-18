@@ -8,24 +8,38 @@ from urllib.parse import urlsplit
 import zipfile
 
 variants = {
-    'default': ('kr.moimin.android.nativeapp', 11, '1.1.10'),
-    'local-qa': ('kr.moimin.android.localqa', 11, '1.1.10'),
-    'local-account': ('kr.moimin.android.localaccount', 11, '1.1.10'),
-    'account': ('kr.moimin.android.account', 11, '1.1.10'),
+    'default': ('kr.moimin.android.nativeapp', 12, '1.1.11'),
+    'local-qa': ('kr.moimin.android.localqa', 12, '1.1.11'),
+    'local-account': ('kr.moimin.android.localaccount', 12, '1.1.11'),
+    'account': ('kr.moimin.android.account', 12, '1.1.11'),
 }
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('apk', type=Path, nargs='?', default=Path(__file__).parent / 'build' / '스팟인모임-네이티브-1.1.10.apk')
+parser.add_argument('apk', type=Path, nargs='?', default=Path(__file__).parent / 'build' / '스팟인모임-네이티브-1.1.11.apk')
 parser.add_argument('--variant', choices=variants, default='default')
 parser.add_argument('--aapt2', type=Path, help='also check the Android manifest using build-tools/aapt2')
+parser.add_argument('--require-kakao', action='store_true', help='require the native Kakao SDK and registered client-key resource')
 args = parser.parse_args()
 loopback = args.variant in ('local-qa', 'local-account')
 account_only = args.variant in ('account', 'local-account')
+if args.require_kakao and not args.aapt2:
+    parser.error('--require-kakao requires --aapt2')
+
+def dump(*options):
+    return subprocess.check_output([str(args.aapt2), 'dump', *options, str(args.apk)]).decode('utf-8')
+
+# Gradle's release resource optimizer can shorten the XML entry path. Resolve
+# the compiled resource table and check the manifest references that resource.
+resources = dump('resources') if args.aapt2 else ''
+loopback_resource = re.search(r'^\s*resource (0x[0-9a-f]+) xml/loopback\s*\n\s*\(\) \(file\) (\S+) type=XML', resources, re.M)
+loopback_path = loopback_resource.group(2) if loopback_resource else 'res/xml/loopback.xml'
 
 with zipfile.ZipFile(args.apk) as package:
     names = package.namelist()
     assert not [name for name in names if name.lower().endswith(('.js', '.mjs', '.wasm', '.html', '.css'))]
     assert 'assets/review.json' not in names
-    assert ('res/xml/loopback.xml' in names) == loopback
+    assert (loopback_path in names) == loopback
+    if args.aapt2:
+        assert bool(loopback_resource) == loopback
     settings = json.loads(package.read('assets/public-config.json'))
     assert set(settings).issubset({'apiOrigin', 'accountOnly'} if account_only else {'apiOrigin'})
     if account_only:
@@ -43,10 +57,16 @@ with zipfile.ZipFile(args.apk) as package:
         assert re.fullmatch(r'https://[^/?#@\\\s]+', origin)
         host = urlsplit(origin).hostname
         assert host and not re.search(r'(?:^|\.)supabase\.(?:co|in)\.?$', host, re.IGNORECASE)
-    dex = package.read('classes.dex')
-    assert b'Landroid/webkit/' not in dex and b'WebView' not in dex
+    dexes = [package.read(name) for name in names if re.fullmatch(r'classes(?:\d+)?\.dex', name)]
+    assert dexes
+    assert all(b'Landroid/webkit/' not in dex and b'WebView' not in dex for dex in dexes)
     for klass in ('NativeAccount', 'SharedRooms', 'NativeSettlement', 'NativeRouteMap'):
-        assert ('Lkr/moimin/android/' + klass + ';').encode('ascii') in dex
+        assert any(('Lkr/moimin/android/' + klass + ';').encode('ascii') in dex for dex in dexes)
+    if args.require_kakao:
+        for klass in (b'Lkr/moimin/android/KakaoNativeMap;', b'Lcom/kakao/vectormap/MapView;'):
+            assert any(klass in dex for dex in dexes)
+        for abi in ('arm64-v8a', 'armeabi-v7a'):
+            assert f'lib/{abi}/libK3fAndroid.so' in names
     for name in names:
         if name.endswith(('.json', '.dex', '.xml')):
             data = package.read(name).lower()
@@ -54,9 +74,6 @@ with zipfile.ZipFile(args.apk) as package:
                 assert token not in data, (name, token)
 
 if args.aapt2:
-    def dump(*options):
-        return subprocess.check_output([str(args.aapt2), 'dump', *options, str(args.apk)]).decode('utf-8')
-
     package_name, version_code, version_name = variants[args.variant]
     badging = dump('badging')
     assert f"package: name='{package_name}' versionCode='{version_code}' versionName='{version_name}'" in badging
@@ -64,8 +81,8 @@ if args.aapt2:
     assert 'application-debuggable' not in badging
     manifest = dump('xmltree', '--file', 'AndroidManifest.xml')
     if loopback:
-        assert 'android:networkSecurityConfig' in manifest
-        network_policy = dump('xmltree', '--file', 'res/xml/loopback.xml')
+        assert re.search(r'android:networkSecurityConfig\(0x[0-9a-f]+\)=@' + re.escape(loopback_resource.group(1)), manifest)
+        network_policy = dump('xmltree', '--file', loopback_path)
         assert network_policy.count('E: domain (line=') == 1
         assert '127.0.0.1' in network_policy
         assert re.search(r'cleartextTrafficPermitted[^\n]*=false', network_policy)
@@ -74,5 +91,10 @@ if args.aapt2:
     else:
         assert 'android:networkSecurityConfig' not in manifest
         assert re.search(r'android:usesCleartextTraffic[^\n]*=false', manifest)
+    if args.require_kakao:
+        key_resource = re.search(r'^\s*resource (0x[0-9a-f]+) string/moimin_kakao_native_app_key\s*\n\s*\(\) "[0-9a-fA-F]{32}"', resources, re.M)
+        assert key_resource, 'Kakao native client key resource missing'
+        metadata = re.search(r'E: meta-data[^\n]*\n\s*A: [^\n]*kr\.moimin\.android\.KAKAO_NATIVE_APP_KEY[^\n]*\n\s*A: [^\n]*android:value[^\n]*=@' + re.escape(key_resource.group(1)), manifest)
+        assert metadata, 'Kakao key metadata missing'
 
-print(f'PASS {args.variant} native code, account, routes and configuration')
+print(f'PASS {args.variant} native code, account, routes and configuration' + (', Kakao SDK' if args.require_kakao else ''))

@@ -1,14 +1,14 @@
 # 스팟인모임 기술 목록과 백엔드 인수인계
 
-2026년 12월 18일 · 모임 전용 프로젝트 · Android 1.1.10
+2026년 12월 18일 · 모임 전용 프로젝트 · Android 1.1.11
 
 스팟인모임은 네이티브 Android 앱, React 웹, Node.js API, SQLite DB로 구성됩니다. 자체 서버용 웹과 서버 연결형 Android 앱은 계정과 모임 데이터를 공유합니다.
 
 - [전체 소스 저장소](https://github.com/giry02/moimin) (main)
-- [Android 1.1.10 릴리스](https://github.com/giry02/moimin/releases/tag/android-v1.1.10) · [로컬 계정 검수 APK 다운로드](https://github.com/giry02/moimin/releases/download/android-v1.1.10/spotinmoim-local-account-1.1.10.apk)
+- [Android 1.1.11 릴리스](https://github.com/giry02/moimin/releases/tag/android-v1.1.11) · [로컬 계정 검수 APK 다운로드](https://github.com/giry02/moimin/releases/download/android-v1.1.11/spotinmoim-local-account-1.1.11.apk)
 - [공개 웹](https://giry02.github.io/moimin/)은 기존 백엔드 호환 설정으로 배포됩니다. 자체 서버 연결에는 HTTPS 운영 주소와 계정 이관이 필요합니다.
 
-Android 1.1.10에는 모바일 화면 간격 개선, 공유 정산의 월별 목록·달력과 인원 및 항목별 예상 예산, DAY 동선의 이동 방향 화살표가 포함됩니다.
+Android 1.1.11에는 공유 정산의 월별 목록·달력과 항목별 예상 예산, DAY 동선의 이동 방향 화살표, 카카오맵 Android SDK 배경 지도가 포함됩니다.
 
 ## 검토한 일곱 가지 결정
 

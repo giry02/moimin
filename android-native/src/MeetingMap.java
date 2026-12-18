@@ -71,7 +71,7 @@ public final class MeetingMap extends Activity implements LocationListener {
     private LocationManager gps;
     private long lookupStartedNs;
     private boolean waiting, settingsNeeded, preferGps;
-    private NativeRouteMap canvas;
+    private NativeMapSurface canvas;
     private FrameLayout mapFrame;
     private TextView mapStatus, locate, summary, originStatus, routeNotice, locationDisclosure;
     private LinearLayout transitOptions, steps;
@@ -495,7 +495,7 @@ public final class MeetingMap extends Activity implements LocationListener {
     }
 
     private void loadCanvas(FrameLayout frame) {
-        canvas = new NativeRouteMap(this, lat, lng);
+        canvas = new NativeMapSurface(this, lat, lng);
         frame.removeView(mapStatus);
         frame.addView(canvas, new FrameLayout.LayoutParams(MATCH, MATCH));
 
@@ -512,18 +512,6 @@ public final class MeetingMap extends Activity implements LocationListener {
         group.setMargins(0, dp(8), dp(8), 0);
         frame.addView(controls, group);
 
-        TextView copyright = action("© OpenStreetMap contributors", 11, INK, WHITE, view -> {
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.openstreetmap.org/copyright")));
-            } catch (ActivityNotFoundException unavailable) {
-                Toast.makeText(this, "openstreetmap.org/copyright", Toast.LENGTH_LONG).show();
-            }
-        });
-        copyright.setContentDescription("OpenStreetMap 지도 저작권 및 기여자");
-        copyright.setPadding(dp(10), 0, dp(10), 0);
-        FrameLayout.LayoutParams attribution = new FrameLayout.LayoutParams(WRAP, dp(36), Gravity.BOTTOM | Gravity.END);
-        attribution.setMargins(0, 0, dp(8), dp(7));
-        frame.addView(copyright, attribution);
     }
 
     private boolean authorized() {

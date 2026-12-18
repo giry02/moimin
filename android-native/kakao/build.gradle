@@ -1,0 +1,36 @@
+plugins {
+    id 'com.android.application' version '8.12.3'
+}
+
+def prepared = file(providers.gradleProperty('prepared').get())
+layout.buildDirectory.set(new File(prepared, 'build'))
+
+android {
+    namespace 'kr.moimin.android'
+    compileSdk 36
+    buildToolsVersion '36.0.0'
+
+    defaultConfig {
+        applicationId providers.gradleProperty('moiminApplicationId').get()
+        minSdk 26
+        targetSdk 36
+        versionCode providers.gradleProperty('moiminVersionCode').get().toInteger()
+        versionName providers.gradleProperty('moiminVersionName').get()
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    sourceSets.main {
+        java.srcDirs = ['../src', '../common', 'src/main/java']
+        manifest.srcFile new File(prepared, 'AndroidManifest.xml')
+        res.srcDirs = ['../res', new File(prepared, 'icons'), new File(prepared, 'configuration')]
+        assets.srcDirs = [new File(prepared, 'assets')]
+    }
+}
+
+dependencies {
+    implementation 'com.kakao.maps.open:android:2.15.2'
+}

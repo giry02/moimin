@@ -1,7 +1,9 @@
 package kr.moimin.android;
 
 import android.animation.ValueAnimator;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -11,14 +13,20 @@ import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.net.http.HttpResponseCache;
 import android.os.SystemClock;
 import android.util.LruCache;
+import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.animation.LinearInterpolator;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -39,7 +47,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /** Renders only the visible map tiles and validated route geometry in an Android view. */
-final class NativeRouteMap extends View {
+final class NativeRouteMap extends View implements NativeMapSurface.Renderer {
+    @Override public View view() { return this; }
     private static final int MIN_ZOOM = 5;
     private static final int MAX_ZOOM = 18;
     private static final int MAX_PENDING = 12;
@@ -62,6 +71,15 @@ final class NativeRouteMap extends View {
     private volatile Set<String> visible = new HashSet<>();
     private volatile boolean closed;
     private volatile long holdUntil;
+    private long tileRetryAt = Long.MAX_VALUE;
+    private boolean incompleteTiles;
+    private final Runnable retryVisibleTiles = () -> {
+        tileRetryAt = Long.MAX_VALUE;
+        if (!closed && isAttachedToWindow() && isShown() && getWindowVisibility() == VISIBLE
+                && getLocalVisibleRect(new Rect())) {
+            invalidate();
+        }
+    };
     private final float density;
     private final double tileSide;
     private final DashPathEffect walkingDashes;
@@ -147,7 +165,7 @@ final class NativeRouteMap extends View {
         return project(lonLat.optDouble(1), lonLat.optDouble(0));
     }
 
-    void showRoute(JSONObject geometry) {
+    @Override public void showRoute(JSONObject geometry) {
         route = new ArrayList<>();
         origin = null;
         if (geometry != null) {
@@ -165,7 +183,7 @@ final class NativeRouteMap extends View {
         invalidate();
     }
 
-    void showDay(JSONArray stops, JSONArray roadCoordinates) {
+    @Override public void showDay(JSONArray stops, JSONArray roadCoordinates) {
         resetPlayback();
         playbackPosition = null;
         dayMarkers.clear();
@@ -205,9 +223,9 @@ final class NativeRouteMap extends View {
         return dayDistances.length >= 2 && dayDistances[dayDistances.length - 1] > 0;
     }
 
-    boolean dayPlaybackRequested() { return playbackRequested && ValueAnimator.areAnimatorsEnabled(); }
+    @Override public boolean dayPlaybackRequested() { return playbackRequested && ValueAnimator.areAnimatorsEnabled(); }
 
-    boolean setDayPlayback(boolean enabled) {
+    @Override public boolean setDayPlayback(boolean enabled) {
         playbackRequested = enabled && ValueAnimator.areAnimatorsEnabled();
         updatePlayback();
         return !enabled || playbackRequested && hasDayMotion();
@@ -237,6 +255,8 @@ final class NativeRouteMap extends View {
     @Override public void onVisibilityAggregated(boolean visible) {
         super.onVisibilityAggregated(visible);
         updatePlayback();
+        if (visible) invalidate();
+        else cancelTileRetry();
     }
 
     @Override protected void onAttachedToWindow() {
@@ -251,6 +271,7 @@ final class NativeRouteMap extends View {
             playbackObserver.removeOnScrollChangedListener(playbackScroll);
         playbackObserver = null;
         resetPlayback();
+        cancelTileRetry();
         super.onDetachedFromWindow();
     }
 
@@ -323,7 +344,7 @@ final class NativeRouteMap extends View {
 
     private float dp(float value) { return density * value; }
 
-    void zoomBy(int steps) { zoomTo(zoom + steps, getWidth() / 2f, getHeight() / 2f); }
+    @Override public void zoomBy(int steps) { zoomTo(zoom + steps, getWidth() / 2f, getHeight() / 2f); }
 
     private void zoomTo(int requested, float anchorX, float anchorY) {
         int next = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, requested));
@@ -386,6 +407,8 @@ final class NativeRouteMap extends View {
         if (!hasTiles) {
             String label = pending.isEmpty() ? "지도 배경을 불러오지 못했어요" : "지도 불러오는 중…";
             caption(canvas, label, dp(10), dp(9), INK, WHITE, 11);
+        } else if (incompleteTiles && pending.isEmpty()) {
+            caption(canvas, "지도 일부 다시 불러오는 중…", dp(10), dp(9), INK, WHITE, 11);
         }
     }
 
@@ -427,6 +450,8 @@ final class NativeRouteMap extends View {
         visible = viewport.keySet();
         long now = SystemClock.elapsedRealtime();
         boolean hasTiles = false;
+        incompleteTiles = false;
+        long nextRetry = Long.MAX_VALUE;
         for (Map.Entry<String, RectF> entry : viewport.entrySet()) {
             Bitmap tile = tiles.get(entry.getKey());
             if (tile != null) {
@@ -436,14 +461,37 @@ final class NativeRouteMap extends View {
                 hasTiles = true;
                 continue;
             }
+            incompleteTiles = true;
+            if (!cacheAvailable || closed) continue;
             Long blocked = failures.get(entry.getKey());
-            if (cacheAvailable && !closed && pending.size() < MAX_PENDING && now >= holdUntil
-                    && (blocked == null || blocked <= now) && pending.add(entry.getKey())) {
+            long eligibleAt = Math.max(holdUntil, blocked == null ? 0 : blocked);
+            if (eligibleAt > now) {
+                nextRetry = Math.min(nextRetry, eligibleAt);
+                continue;
+            }
+            if (pending.size() < MAX_PENDING && pending.add(entry.getKey())) {
                 String key = entry.getKey();
                 workers.execute(() -> loadTile(key));
             }
         }
+        scheduleTileRetry(nextRetry, now);
         return hasTiles;
+    }
+
+    // A stationary map also needs a redraw after a transient tile failure.
+    // Reuse the existing backoff, including the provider's Retry-After time.
+    private void scheduleTileRetry(long when, long now) {
+        if (tileRetryAt == when) return;
+        cancelTileRetry();
+        if (when == Long.MAX_VALUE || closed || !isAttachedToWindow() || !isShown()
+                || getWindowVisibility() != VISIBLE) return;
+        tileRetryAt = when;
+        postDelayed(retryVisibleTiles, Math.max(1, when - now));
+    }
+
+    private void cancelTileRetry() {
+        removeCallbacks(retryVisibleTiles);
+        tileRetryAt = Long.MAX_VALUE;
     }
 
     private void loadTile(String key) {
@@ -544,7 +592,43 @@ final class NativeRouteMap extends View {
         canvas.drawText(text, x + dp(8), y + dp(size + 3), paint);
     }
 
-    void close() {
+    /** Compact, continuously visible credit required for the public OSM tiles. */
+    static void addOsmCredit(FrameLayout frame) {
+        Context context = frame.getContext();
+        float density = context.getResources().getDisplayMetrics().density;
+        TextView credit = new TextView(context);
+        credit.setText("© OpenStreetMap");
+        credit.setTextColor(INK);
+        credit.setTextSize(11);
+        credit.setIncludeFontPadding(false);
+        credit.setGravity(Gravity.CENTER);
+        credit.setMinimumHeight(Math.round(22 * density));
+        credit.setPadding(Math.round(5 * density), Math.round(2 * density),
+                Math.round(5 * density), Math.round(2 * density));
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(WHITE);
+        background.setCornerRadius(3 * density);
+        credit.setBackground(background);
+        credit.setContentDescription("OpenStreetMap 지도 출처 및 라이선스");
+        credit.setFocusable(true);
+        credit.setOnClickListener(view -> {
+            try {
+                context.startActivity(new Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://www.openstreetmap.org/copyright")));
+            } catch (ActivityNotFoundException unavailable) {
+                Toast.makeText(context, "openstreetmap.org/copyright", Toast.LENGTH_SHORT).show();
+            }
+        });
+        FrameLayout.LayoutParams layout = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.END);
+        int margin = Math.round(3 * density);
+        layout.setMargins(0, 0, margin, margin);
+        frame.addView(credit, layout);
+    }
+
+    @Override public void close() {
+        cancelTileRetry();
         resetPlayback();
         closed = true;
         visible = new HashSet<>();

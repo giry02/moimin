@@ -1,11 +1,7 @@
 package kr.moimin.android;
 
 import android.animation.ValueAnimator;
-import android.content.ActivityNotFoundException;
-import android.content.Intent;
 import android.graphics.Rect;
-import android.net.Uri;
-import android.view.Gravity;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
@@ -23,34 +19,23 @@ final class NativeDayPreview extends LinearLayout implements View.OnAttachStateC
     private final TextView play;
     private final Rect visible = new Rect();
     private ViewTreeObserver observer;
-    private NativeRouteMap map;
+    private NativeMapSurface map;
+    private final String mapLabel;
+    private final Runnable openMap;
     private boolean playing = ValueAnimator.areAnimatorsEnabled();
 
     NativeDayPreview(MainActivity host, JSONArray stops, String label, Runnable openMap) {
         super(host);
         this.host=host;
         this.stops=stops;
+        this.mapLabel=label;
+        this.openMap=openMap;
         setOrientation(VERTICAL);
         frame=new FrameLayout(host);
         frame.setBackgroundColor(LIGHT);
         int mapWidth=Math.min(host.getResources().getConfiguration().screenWidthDp,460)-32;
         int mapHeight=Math.max(176,Math.min(240,mapWidth*5/8));
         addView(frame,MATCH,host.dp(mapHeight));
-        View open=new View(host);
-        open.setContentDescription(label+" 지도 크게 보기");
-        host.tappable(open,openMap);
-        frame.addView(open,new FrameLayout.LayoutParams(MATCH,MATCH));
-        TextView attribution=host.txt("© OpenStreetMap contributors",11,INK,false);
-        attribution.setGravity(Gravity.CENTER);
-        attribution.setBackground(host.bg(WHITE,12));
-        host.pad(attribution,8,3);
-        host.tappable(attribution,()->{
-            try{host.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.openstreetmap.org/copyright")));}
-            catch(ActivityNotFoundException unavailable){host.toast("openstreetmap.org/copyright");}
-        });
-        FrameLayout.LayoutParams credit=new FrameLayout.LayoutParams(WRAP,host.dp(30),Gravity.BOTTOM|Gravity.END);
-        credit.setMargins(0,0,host.dp(6),host.dp(5));
-        frame.addView(attribution,credit);
 
         LinearLayout controls=host.row();
         host.pad(controls,12,0);
@@ -86,8 +71,13 @@ final class NativeDayPreview extends LinearLayout implements View.OnAttachStateC
         boolean inViewport=hasVisibleArea&&visible.height()>=host.dp(40);
         if(inViewport&&map==null) {
             JSONObject first=stops.optJSONObject(0);
-            map=new NativeRouteMap(host,first.optDouble("lat"),first.optDouble("lng"));
+            map=new NativeMapSurface(host,first.optDouble("lat"),first.optDouble("lng"));
             map.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            View open=new View(host);
+            open.setContentDescription(mapLabel+" 지도 크게 보기");
+            open.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+            host.tappable(open,openMap);
+            map.setPreviewAction(open);
             map.showDay(stops,null);
             map.setDayPlayback(playing);
             frame.addView(map,0,new FrameLayout.LayoutParams(MATCH,MATCH));

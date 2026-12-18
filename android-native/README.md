@@ -13,7 +13,7 @@ node --test android-native/export.test.mjs
 python -B android-native/verify-apk.py
 ```
 
-기본 결과물은 `android-native/build/스팟인모임-네이티브-1.1.10.apk`이며 패키지는 `kr.moimin.android.nativeapp`입니다. 개발 서명 키는 저장소 외부의 `%LOCALAPPDATA%/Moimin/AndroidPreview`에 보관합니다. Play 배포를 위한 운영 서명 및 AAB 생성은 별도 작업입니다.
+기본 결과물은 `android-native/build/스팟인모임-네이티브-1.1.11.apk`이며 패키지는 `kr.moimin.android.nativeapp`입니다. 개발 서명 키는 저장소 외부의 `%LOCALAPPDATA%/Moimin/AndroidPreview`에 보관합니다. Play 배포를 위한 운영 서명 및 AAB 생성은 별도 작업입니다.
 
 - 현재 체크아웃의 TypeScript 카탈로그에서 JSON, 사진과 검색 모델을 추출합니다. APK에 검수 계정 비밀번호, 웹 배포 파일, Supabase 주소 및 개발자 키를 넣지 않습니다.
 - 기본값은 검수 모드입니다. 인터넷 서버가 없으면 로컬 검수 계정으로 화면과 기기 저장 기능을 사용할 수 있습니다. 위치를 포함한 유료 경로 API 요청은 서버 로그인 후에만 보냅니다.
@@ -24,8 +24,8 @@ python -B android-native/verify-apk.py
 
 | 용도 | 빌드 옵션 | APK와 패키지 |
 |---|---|---|
-| 로컬 서버 연결 | `-LocalAccountPort 8793` | `moimin-native-local-account-1.1.10.apk` · `kr.moimin.android.localaccount` |
-| HTTPS 서버 연결 | `-AccountOnly` | `moimin-native-account-1.1.10.apk` · `kr.moimin.android.account` |
+| 로컬 서버 연결 | `-LocalAccountPort 8793` | `moimin-native-local-account-1.1.11.apk` · `kr.moimin.android.localaccount` |
+| HTTPS 서버 연결 | `-AccountOnly` | `moimin-native-account-1.1.11.apk` · `kr.moimin.android.account` |
 
 로컬 계정 APK는 Android 기기의 `127.0.0.1:8793`로만 연결합니다. 개발 PC에서 로컬 서버를 시작한 후 `adb reverse tcp:8793 tcp:8793`로 연결하세요. 테스트 계정을 만드는 순서는 [검수 안내](PREVIEW.md)에 있습니다.
 
@@ -40,7 +40,7 @@ Remove-Item Env:MOIMIN_ANDROID_API_ORIGIN
 Android SDK의 `aapt2` 경로를 지정하면 APK의 패키지·버전과 통신 정책까지 함께 확인할 수 있습니다.
 
 ```powershell
-python -B android-native/verify-apk.py android-native/build/moimin-native-local-account-1.1.10.apk --variant local-account --aapt2 "$env:ANDROID_HOME/build-tools/36.0.0/aapt2.exe"
+python -B android-native/verify-apk.py android-native/build/moimin-native-local-account-1.1.11.apk --variant local-account --aapt2 "$env:ANDROID_HOME/build-tools/36.0.0/aapt2.exe"
 ```
 
 ## 자체 서버 계정 연결
@@ -52,9 +52,26 @@ python -B android-native/verify-apk.py android-native/build/moimin-native-local-
 - 첨부 파일은 한 글에 한 장, JPG·PNG·WebP 5MB 이내를 지원합니다. 기기에서 크기를 줄여 JPEG로 다시 인코딩하고, 전송 시에만 문자열로 감쌉니다. 서버의 사진 파일은 SQLite 외부 파일 저장소에 남습니다.
 - Android 시스템 푸시는 Firebase Messaging 빌드와 일치하는 서버 설정을 사용합니다. 아래의 Android 시스템 푸시 빌드 항목을 참고하세요.
 
+## 카카오맵 네이티브 SDK 빌드
+
+Android 1.1.11 릴리스의 로컬 계정 APK는 카카오맵 Android SDK 2.15.2를 포함합니다. 카카오 Developers 앱의 네이티브 앱 키에 Android 빌드의 실제 패키지명과 서명 키 해시를 등록하고 카카오맵 제품 사용 설정을 켭니다. 로컬 계정 패키지는 `kr.moimin.android.localaccount`입니다. 운영 계정과 기기 체험판 패키지는 각각 등록된 전용 네이티브 키를 사용합니다. [카카오맵 SDK 설정](https://apis.map.kakao.com/android_v2/docs/getting-started/quickstart/)
+
+Gradle 8.13, JDK 21, Android SDK Platform/Build Tools 36을 준비하고 네이티브 앱 키 파일을 저장소 외부에 둡니다.
+
+```powershell
+./android-native/build-kakao.ps1 -LocalAccountPort 8793 `
+    -KakaoKeyFile 'D:/moimin/kakao-native-client.key' `
+    -BuildDirectory 'D:/moimin/build-kakao' `
+    -Gradle 'D:/gradle-8.13/bin/gradle.bat' `
+    -AndroidSdk 'D:/android-sdk' `
+    -Output 'D:/moimin/spotinmoim-local-account-1.1.11.apk'
+```
+
+앱 키는 빌드 시 생성한 Android 리소스에 들어갑니다. 카카오 REST API 키는 기존처럼 서버에서 사용합니다. 지도 SDK가 시작되지 않는 환경에서는 동일한 방문 순서와 경로를 OpenStreetMap 배경에 표시하며 지도 출처를 표시합니다. 공식 SDK 지원 아키텍처는 ARMv7과 ARM64입니다.
+
 ## DAY 동선 지도
 
-약속 일정의 각 DAY 지도에서 방문 순서를 따라 이동하는 화살표를 볼 수 있습니다. 여러 장소가 있는 날은 자동 재생되며 일시정지와 재생으로 제어할 수 있습니다. 상세 지도에서 서버가 계산한 카카오 자동차 경로를 수신하면 화살표가 해당 경로를 따라갑니다. 미리보기와 경로 조회에 실패한 경우에는 추정 동선을 표시합니다. 화면 밖 지도와 앱이 보이지 않을 때는 애니메이션이 멈추며, 시스템에서 애니메이션을 끈 설정을 반영합니다.
+약속 일정의 각 DAY 지도에서 카카오맵 배경과 방문 순서를 따라 이동하는 화살표를 볼 수 있습니다. 여러 장소가 있는 날은 자동 재생되며 일시정지와 재생으로 제어할 수 있습니다. 상세 지도에서 서버가 계산한 카카오 자동차 경로를 수신하면 화살표가 해당 경로를 따라갑니다. 미리보기와 경로 조회에 실패한 경우에는 추정 동선을 표시합니다. 화면 밖 지도와 앱이 보이지 않을 때는 애니메이션이 멈추며, 시스템에서 애니메이션을 끈 설정을 반영합니다.
 
 ## 로컬 검증
 

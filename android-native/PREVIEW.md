@@ -12,9 +12,11 @@
 $env:ANDROID_SERIAL='emulator-5566'
 ./android-native/build.ps1 -LocalAccountPort 8793
 adb reverse tcp:8793 tcp:8793
-adb install -r android-native/build/moimin-native-local-account-1.1.10.apk
+adb install -r android-native/build/moimin-native-local-account-1.1.11.apk
 adb shell am start -n kr.moimin.android.localaccount/kr.moimin.android.MainActivity
 ```
+
+카카오맵 배경을 확인할 때는 위 직접 빌드 대신 [카카오맵 네이티브 SDK 빌드](README.md#카카오맵-네이티브-sdk-빌드)를 실행하거나 1.1.11 릴리스의 로컬 계정 APK를 설치하세요.
 
 4. 첫 계정으로 가입 승인형 공개 모임과 약속을 만듭니다. 두 번째 계정으로 가입 신청 후 첫 계정에서 승인하고, 처리 이력과 두 번째 계정의 내 모임·대화방을 확인합니다. 약속 대화에 메시지를 남기고 약속을 취소한 뒤, 양쪽에서 이전 대화가 표시되고 입력창이 사라지는지 확인합니다. 이전 기록과 최신 보기는 30건을 초과하는 방에서 확인합니다.
 5. 마이 → 계정 관리에서 비밀번호가 틀릴 때 탈퇴가 거절되는지 확인합니다. 폐기할 검수 계정에서만 올바른 비밀번호로 탈퇴하고 재로그인이 거절되는지 확인합니다. 다른 멤버가 있는 모임을 운영하면 위임 안내가 먼저 표시됩니다.
