@@ -8,16 +8,17 @@ from urllib.parse import urlsplit
 import zipfile
 
 variants = {
-    'default': ('kr.moimin.android.nativeapp', 12, '1.1.11'),
-    'local-qa': ('kr.moimin.android.localqa', 12, '1.1.11'),
-    'local-account': ('kr.moimin.android.localaccount', 12, '1.1.11'),
-    'account': ('kr.moimin.android.account', 12, '1.1.11'),
+    'default': ('kr.moimin.android.nativeapp', 13, '1.1.12'),
+    'local-qa': ('kr.moimin.android.localqa', 13, '1.1.12'),
+    'local-account': ('kr.moimin.android.localaccount', 13, '1.1.12'),
+    'account': ('kr.moimin.android.account', 13, '1.1.12'),
 }
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('apk', type=Path, nargs='?', default=Path(__file__).parent / 'build' / '스팟인모임-네이티브-1.1.11.apk')
+parser.add_argument('apk', type=Path, nargs='?', default=Path(__file__).parent / 'build' / '스팟인모임-네이티브-1.1.12.apk')
 parser.add_argument('--variant', choices=variants, default='default')
 parser.add_argument('--aapt2', type=Path, help='also check the Android manifest using build-tools/aapt2')
 parser.add_argument('--require-kakao', action='store_true', help='require the native Kakao SDK and registered client-key resource')
+parser.add_argument('--api-origin', help='verify the precise deployed API origin embedded in the APK')
 args = parser.parse_args()
 loopback = args.variant in ('local-qa', 'local-account')
 account_only = args.variant in ('account', 'local-account')
@@ -50,6 +51,8 @@ with zipfile.ZipFile(args.apk) as package:
             assert seed[field] == []
         assert seed['places']
     origin = settings.get('apiOrigin', '')
+    if args.api_origin:
+        assert origin == args.api_origin.rstrip('/'), 'APK API origin differs from the deployment'
     if loopback:
         assert re.fullmatch(r'http://127\.0\.0\.1:[1-9][0-9]{0,4}', origin)
         assert 1 <= urlsplit(origin).port <= 65535

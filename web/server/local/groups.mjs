@@ -42,8 +42,9 @@ const encode = (data, max = 512000) => {
 
 // All metadata commits together. Only immutable byte objects live outside SQLite.
 // Garbage is queued by a transactional trigger and retried after a restart.
-export function createGroups(db, objects) {
-  mkdirSync(objects, { recursive:true, mode:0o700 });
+export function createGroups(db, objects, options = {}) {
+  const storage = options.storage;
+  if (!storage) mkdirSync(objects, { recursive:true, mode:0o700 });
   db.exec(`
     CREATE TABLE IF NOT EXISTS clubs(
       id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES users(id), published INTEGER NOT NULL,
@@ -122,17 +123,51 @@ export function createGroups(db, objects) {
   const all = (sql,...args) => db.prepare(sql).all(...args);
   const run = (sql,...args) => db.prepare(sql).run(...args);
   const workspaceTools = createWorkspaceTools(db, {check,allowed,current,id,uuid,text,encode,validate,active,member:(gid,uid)=>member(gid,uid),setVenueCoordinates,catalogPlaces});
+  function garbage() {
+    // An ambiguous remote commit must never delete an object with committed metadata.
+    return all('SELECT id FROM garbage WHERE NOT EXISTS (SELECT 1 FROM media WHERE media.id=garbage.id) LIMIT 200');
+  }
+  async function collectCloud() {
+    const keys=garbage().map(row=>row.id).filter(uuid);
+    if (storage.removeMany && keys.length) {
+      try { await storage.removeMany(keys); } catch { return; }
+      for (const key of keys) run('DELETE FROM garbage WHERE id=?',key);
+    } else for (const key of keys) {
+      try { await storage.remove(key); } catch { continue; }
+      run('DELETE FROM garbage WHERE id=?',key);
+    }
+  }
   function collect() {
-    for (const {id:key} of all('SELECT id FROM garbage LIMIT 200')) {
+    if (storage) return collectCloud();
+    for (const {id:key} of garbage()) {
       if (!uuid(key)) continue;
       try { unlinkSync(join(objects,key)); } catch (err) { if (err.code !== 'ENOENT') continue; }
       run('DELETE FROM garbage WHERE id=?',key);
     }
   }
-  for (const key of readdirSync(objects)) {
-    if (uuid(key) && !one('SELECT 1 FROM media WHERE id=?',key)) run('INSERT OR IGNORE INTO garbage VALUES(?)',key);
+  async function reconcileOrphans(cursor) {
+    if (!storage?.list) return;
+    // A process can disappear after uploading a file but before committing its row.
+    // Only inspect old objects, so another instance's current upload is never reclaimed.
+    const cutoff = Date.now() - 24*60*60*1000;
+    for (let pageIndex=0; pageIndex<10; pageIndex++) {
+      const page = await storage.list(cursor);
+      for (const item of page.objects) {
+        if (uuid(item.key) && item.uploadedAt < cutoff && !one('SELECT 1 FROM media WHERE id=?',item.key)) {
+          run('INSERT OR IGNORE INTO garbage VALUES(?)',item.key);
+        }
+      }
+      cursor = page.cursor;
+      if (!cursor) return;
+    }
+    return cursor;
   }
-  collect();
+  if (!storage) {
+    for (const key of readdirSync(objects)) {
+      if (uuid(key) && !one('SELECT 1 FROM media WHERE id=?',key)) run('INSERT OR IGNORE INTO garbage VALUES(?)',key);
+    }
+    collect();
+  }
   const membershipForRead = db.prepare(`SELECT 1 FROM people p JOIN clubs c ON c.id=p.gid
     WHERE p.gid=? AND p.uid=? AND p.status='APPROVED'
       AND (c.owner=p.uid OR coalesce(json_extract(c.profile,'$.temporaryRoom.disposition'),'')<>'TRASH')`);
@@ -144,7 +179,9 @@ export function createGroups(db, objects) {
     check(item && (item.ref==='cover' && item.published || member(item.gid,uid))
       && (!item.ref.startsWith('avatar:') || member(item.gid,item.uid)),404);
     try {
-      return { mime:item.mime, data:await readFile(join(objects,key)) };
+      const data = storage ? await storage.read(key,{retryMissing:true}) : await readFile(join(objects,key));
+      check(data,404,'PHOTO_NOT_FOUND');
+      return { mime:item.mime, data };
     } catch (err) {
       if (err.code==='ENOENT') check(false,404,'PHOTO_NOT_FOUND');
       throw err;
@@ -153,8 +190,11 @@ export function createGroups(db, objects) {
   let staged;
   function storePhoto(gid, uid, ref, data, mime, caption='', key=randomUUID()) {
     check(uuid(key));
-    writeFileSync(join(objects,key),data,{flag:'wx',mode:0o600});
-    staged.push(key);
+    if (storage) staged.push({key,data,mime});
+    else {
+      writeFileSync(join(objects,key),data,{flag:'wx',mode:0o600});
+      staged.push(key);
+    }
     run('INSERT INTO media VALUES(?,?,?,?,?,?)',key,gid,uid,ref,mime,text(caption,300));
     return '/api/media/'+key;
   }
@@ -492,7 +532,12 @@ export function createGroups(db, objects) {
   function closeDueTemporary() {
     const rows=dueTemporary.all(now());
     if (!rows.length) return [];
-    return transaction(()=>rows.map(g=>manageTemporary(g,'','','expire-temporary')).filter(Boolean));
+    return transaction(()=>{
+      // Another runtime may expire the same room between the first check and the write lock.
+      const changes=dueTemporary.all(now()).map(g=>manageTemporary(g,'','','expire-temporary')).filter(Boolean);
+      for (const change of changes) options.onChange?.(change);
+      return changes;
+    });
   }
 
   function releaseSeats(gid,uid) {
@@ -897,7 +942,37 @@ export function createGroups(db, objects) {
     }
     return affected;
   }
+  // The server serializes cloud transactions on each DB connection until the upload
+  // and SQL commit complete. Only approved, fully-validated commands reach storage.
+  async function cloudTransaction(fn) {
+    check(!staged,503,'TRANSACTION_IN_PROGRESS');
+    staged=[];
+    let started=false;
+    const attempted=[];
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      started=true;
+      const result=fn();
+      // Upload attachments concurrently to shorten the write lock, and wait for
+      // every attempt before rollback so no late upload escapes garbage collection.
+      const results=await Promise.allSettled(staged.map(async object=>{
+        attempted.push(object.key);
+        await storage.put(object.key,object.data,object.mime);
+      }));
+      const failed=results.find(result=>result.status==='rejected');
+      if (failed) throw failed.reason;
+      db.exec('COMMIT');
+      started=false;
+      return result;
+    } catch(err) {
+      if (started) db.exec('ROLLBACK');
+      for (const key of attempted) run('INSERT OR IGNORE INTO garbage VALUES(?)',key);
+      if(err.errcode===2067 || err.errcode===1555) current(false);
+      throw err;
+    } finally { staged=undefined; }
+  }
   function transaction(fn) {
+    if (storage) return cloudTransaction(fn);
     staged=[];
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -911,10 +986,14 @@ export function createGroups(db, objects) {
       throw err;
     } finally { staged=undefined; collect(); }
   }
-  return {read,member,media,collect,onDelete,closeDueTemporary,
+  return {read,member,media,collect,reconcileOrphans,onDelete,closeDueTemporary,
     importSample:load=>transaction(()=>load(storePhoto)),
     activityGroup:aid=>one('SELECT gid FROM appointments WHERE id=?',aid)?.gid,
     wasRelevant:(gid,uid)=>!!one('SELECT 1 FROM people WHERE gid=? AND uid=?',gid,uid),
-    command:(actor,args)=>transaction(()=>command(actor,args)),
+    command:(actor,args)=>transaction(()=>{
+      const change=command(actor,args);
+      if (change.kind!=='mark-read') options.onChange?.(change);
+      return change;
+    }),
     report:(uid,data)=>transaction(()=>report(uid,data))};
 }

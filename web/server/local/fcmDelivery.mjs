@@ -14,14 +14,15 @@ export function validFcmToken(value) {
 /** OAuth exchange and FCM requests use fixed Google origins. Tokens never leave the process except to FCM. */
 export function createFcmDelivery(options = {}) {
   const path = options.serviceAccountFile ?? process.env.MOIMIN_FCM_SERVICE_ACCOUNT_FILE;
-  if (!options.serviceAccount && !path) return null;
+  const secretJson = process.env.MOIMIN_FCM_SERVICE_ACCOUNT_JSON;
+  if (!options.serviceAccount && !path && !secretJson) return null;
 
   let project;
   let email;
   let privateKey;
   let keyId;
   try {
-    const credentials = options.serviceAccount ?? JSON.parse(readFileSync(path, 'utf8'));
+    const credentials = options.serviceAccount ?? JSON.parse(secretJson ?? readFileSync(path, 'utf8'));
     project = options.projectId || process.env.MOIMIN_FCM_PROJECT_ID || credentials.project_id;
     email = credentials.client_email;
     keyId = credentials.private_key_id;

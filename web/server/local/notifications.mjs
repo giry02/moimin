@@ -171,6 +171,7 @@ export function createLocalNotifications(db, options = {}) {
   ].join(' '));
   const prune = db.prepare('DELETE FROM moimin_push_jobs WHERE expires<=? OR attempts>=?');
   const ready = db.prepare('SELECT device,gid,aid,entry FROM moimin_push_jobs WHERE ready<=? AND expires>? ORDER BY ready,device,gid,aid LIMIT ?');
+  const claim = options.cloud && db.prepare('UPDATE moimin_push_jobs SET ready=? WHERE device=? AND gid=? AND aid=? AND entry=? AND ready<=? AND expires>?');
   const current = db.prepare([
     'SELECT s.endpoint,s.public_key,s.provider FROM moimin_push_jobs j JOIN moimin_push_devices s ON s.id=j.device',
     "JOIN people p ON p.gid=j.gid AND p.uid=s.uid AND p.status='APPROVED'",
@@ -321,6 +322,11 @@ export function createLocalNotifications(db, options = {}) {
     for (let offset=0; !closed && offset<jobs.length; offset+=8) {
       await Promise.all(jobs.slice(offset,offset+8).map(async job => {
         const key = [job.device,job.gid,job.aid,job.entry];
+        // Each delivery has a short, recoverable cross-instance lease. New entries replace the old job atomically.
+        if (claim) {
+          const claimedAt=clock();
+          if(claim.run(claimedAt+60_000,...key,claimedAt,claimedAt).changes!==1)return;
+        }
         const active = () => !closed && current.get(...key,clock());
         const target = active();
         if (!target) { if (!closed) discard.run(...key); return; }

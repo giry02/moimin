@@ -104,6 +104,7 @@ final class SharedRooms {
                         if(!line.startsWith("data:"))continue;
                         wait=1500;
                         JSONObject event=new JSONObject(line.substring(5).trim());
+                        if("connected".equals(event.optString("kind")))continue;
                         if("signed-out".equals(event.optString("kind"))){ui.post(()->{if(live(epoch))expire();});return;}
                         ui.post(()->{
                             if(!live(epoch) || (!gid.isEmpty() && event.has("groupId") && !gid.equals(event.optString("groupId"))))return;

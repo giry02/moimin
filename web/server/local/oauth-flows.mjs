@@ -28,26 +28,26 @@ async function appleForm(req) {
   return new URLSearchParams(Buffer.concat(chunks, bytes).toString('utf8'));
 }
 
-export function createOAuthFlows({ origin, now, settings, setCookie, signIn, findIdentity, insertIdentity, acceptsSignup, nativeRequest }) {
+export function createOAuthFlows({ origin, now, settings, state, setCookie, signIn, findIdentity, insertIdentity, acceptsSignup, nativeRequest }) {
   const providers = createOAuthProviders({ ...settings, now });
   const secure = /^https:\/\//.test(origin ?? '') || settings?.allowHttp === true;
   const methods = secure ? providers.methods : [];
-  const flows = new Map();
-  const exchangeStates = new Map();
+  const flows = state.store('oauth-flow');
+  const exchangeStates = state.store('oauth-exchange');
   let activeCallbacks = 0;
 
   function remove(flow) {
-    flows.delete(flow.binding);
+    if (!flows.delete(flow.binding, flow)) return false;
     exchangeStates.delete(flow.stateKey);
+    return true;
   }
   function expire() {
-    const time = now();
-    for (const flow of flows.values()) if (flow.until <= time) remove(flow);
+    state.expire();
   }
   function start(req, res, name, body) {
     if (!methods.includes(name)) throw failure(503, 'oauth-provider-disabled');
     if (body.intent !== 'login' && body.intent !== 'signup') throw failure(400, 'oauth-intent-invalid');
-    if (flows.size >= 1000) throw failure(429, 'busy');
+    if (flows.count() >= 1000) throw failure(429, 'busy');
     let returnTo;
     try { returnTo = validateReturnTo(body.returnTo); }
     catch { throw failure(400, 'oauth-return-invalid'); }
@@ -59,8 +59,8 @@ export function createOAuthFlows({ origin, now, settings, setCookie, signIn, fin
     const flow = { provider: name, binding: digest(binding), stateKey: digest(state), native, returnTo,
       nonce: newKey(), verifier: newKey(), redirectUri: origin + '/api/account/oauth/' + name.toLowerCase() + '/callback',
       status: 'PENDING', until: now() + life };
-    exchangeStates.set(flow.stateKey, flow);
     flows.set(flow.binding, flow);
+    exchangeStates.set(flow.stateKey, { binding: flow.binding, until: flow.until });
     if (!native) {
       const previous = flows.get(lookupKey(browserCookie(req, flowCookie)));
       if (previous && !previous.native) remove(previous);
@@ -76,20 +76,24 @@ export function createOAuthFlows({ origin, now, settings, setCookie, signIn, fin
     expire();
     const form = apple ? await appleForm(req) : url.searchParams;
     const states = form.getAll('state');
-    const flow = states.length === 1 && exchangeStates.get(lookupKey(states[0]));
+    const exchange = states.length === 1 && exchangeStates.get(lookupKey(states[0]));
+    const flow = exchange && flows.get(exchange.binding);
     if (!flow || flow.provider !== provider || flow.until <= now()) throw failure(400, 'oauth-state-invalid');
     // Consume callback state before exchanging any code; this also prevents overlapping requests.
-    exchangeStates.delete(flow.stateKey);
+    if (!exchangeStates.delete(flow.stateKey, exchange)) throw failure(400, 'oauth-state-invalid');
+    const result = { ...flow };
     const codes = form.getAll('code');
     if (!form.has('error') && codes.length === 1 && codePattern.test(codes[0]) && activeCallbacks < 12) {
       activeCallbacks++;
       try {
-        flow.profile = await providers.exchange(provider, { ...flow, state: states[0] }, codes[0]);
-        flow.status = 'READY';
-      } catch { flow.status = 'FAILED'; }
+        result.profile = await providers.exchange(provider, { ...flow, state: states[0] }, codes[0]);
+        result.status = 'READY';
+      } catch { result.status = 'FAILED'; }
       finally { activeCallbacks--; }
-    } else flow.status = 'FAILED';
-    if (flows.get(flow.binding) !== flow || flow.until <= now()) throw failure(400, 'oauth-state-expired');
+    } else result.status = 'FAILED';
+    const receipt = flow.native ? undefined : newKey();
+    if (receipt) result.receipt = digest(receipt);
+    if (!flows.replace(flow.binding, flow, result)) throw failure(400, 'oauth-state-expired');
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
     if (flow.native) {
@@ -98,8 +102,6 @@ export function createOAuthFlows({ origin, now, settings, setCookie, signIn, fin
       res.end('<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>스팟인모임 계정</title><main><h1>스팟인모임 계정</h1><p>앱에서 로그인 결과를 확인해 주세요.</p><a href="moimin-auth://return">스팟인모임으로 돌아가기</a></main></html>');
       return;
     }
-    const receipt = newKey();
-    flow.receipt = digest(receipt);
     setCookie(req, res, receipt, resultCookie, life / 1000);
     res.writeHead(303, { Location: flow.returnTo });
     res.end();
@@ -112,15 +114,16 @@ export function createOAuthFlows({ origin, now, settings, setCookie, signIn, fin
     return flow;
   }
   function clear(req, res, flow) {
-    remove(flow);
+    if (!remove(flow)) return false;
     if (!flow.native) {
       setCookie(req, res, '', flowCookie);
       setCookie(req, res, '', resultCookie);
     }
+    return true;
   }
   function session(req, res, challenge) {
     const flow = findFlow(req, challenge);
-    if (!flow || flow.status === 'PENDING') return;
+    if (!flow || flow.status === 'PENDING' || flow.status === 'ENROLLING') return;
     if (flow.status === 'FAILED') {
       clear(req, res, flow);
       return { state: 'GUEST', authError: 'OAUTH_FAILED' };
@@ -133,16 +136,23 @@ export function createOAuthFlows({ origin, now, settings, setCookie, signIn, fin
       }
       return { state: 'PENDING_SIGNUP', provider: flow.provider };
     }
-    clear(req, res, flow);
+    if (!clear(req, res, flow)) throw failure(400, 'oauth-state-expired');
     return { state: 'SIGNED_IN', ...(flow.native ? signIn(req, res, user) : { user: signIn(req, res, user) }) };
   }
   function enroll(req, res, body, consent) {
     const flow = findFlow(req, body.challenge);
     if (!flow || flow.status !== 'READY' || !acceptsSignup()) throw failure(403, 'oauth-enrollment-invalid');
     if (body.expectedProvider !== undefined && body.expectedProvider !== flow.provider) throw failure(400, 'oauth-provider-mismatch');
-    const user = findIdentity(flow.profile) ?? insertIdentity(flow.profile, consent);
-    clear(req, res, flow);
-    return signIn(req, res, user);
+    const claimed = { ...flow, status: 'ENROLLING' };
+    if (!flows.replace(flow.binding, flow, claimed)) throw failure(403, 'oauth-enrollment-invalid');
+    try {
+      const user = findIdentity(flow.profile) ?? insertIdentity(flow.profile, consent);
+      if (!clear(req, res, claimed)) throw failure(400, 'oauth-state-expired');
+      return signIn(req, res, user);
+    } catch (error) {
+      flows.replace(flow.binding, claimed, flow);
+      throw error;
+    }
   }
   function cancel(req, res) {
     const flow = flows.get(lookupKey(browserCookie(req, flowCookie)));

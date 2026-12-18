@@ -160,7 +160,7 @@ export default function GroupSite() {
       if (ended) return;
       let change: GroupChange;
       try { change = JSON.parse(event.data); } catch { return; }
-      if (!change || typeof change.kind !== 'string') return;
+      if (!change || typeof change.kind !== 'string' || change.kind === 'connected') return;
       if (change.kind === 'signed-out') {
         ended = true;
         stream?.close();

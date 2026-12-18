@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import { createGroups } from '../server/local/groups.mjs';
+import { createAuth } from '../server/local/auth.mjs';
+import { createVercelMediaStorage } from '../server/cloud/media.mjs';
+
+const photo='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+const bytes=Buffer.from(photo.split(',')[1],'base64');
+const gid='cloud-media-test';
+const group={revision:0,name:'동네 책방',kind:'HOBBY',region:'부산',introduction:'책을 같이 읽어요.',cover:photo,publicActivities:[],
+  discovery:{topics:['BOOK'],district:'',style:'NEIGHBORHOOD',recruitment:'OPEN',welcome:'',joinGuide:'',joinMode:'DIRECT'}};
+
+test('cloud media operations use only immutable private object IDs and never disclose provider errors', async ()=>{
+  const id=randomUUID();
+  const calls=[];
+  const client={
+    async put(path,data,options) {
+      calls.push({type:'put',path,access:options.access,overwrite:options.allowOverwrite,suffix:options.addRandomSuffix});
+      assert.deepEqual(Buffer.from(data),bytes);
+      return {pathname:path};
+    },
+    async get(path,options) {
+      calls.push({type:'get',path,access:options.access});
+      return {statusCode:200,stream:new Response(bytes).body,blob:{size:bytes.length,contentType:'image/png'}};
+    },
+    async del(path) { calls.push({type:'del',path}); },
+    async list(options) {
+      calls.push({type:'list',prefix:options.prefix});
+      return {blobs:[{pathname:'objects/'+id,uploadedAt:new Date(0)}],hasMore:false};
+    },
+  };
+  const storage=createVercelMediaStorage({token:'test-only-token',client});
+  await storage.put(id,bytes,'image/png');
+  assert.deepEqual(await storage.read(id),bytes);
+  assert.deepEqual(await storage.list(),{cursor:undefined,objects:[{key:id,uploadedAt:0}]});
+  await storage.remove(id);
+  await storage.removeMany([id]);
+  assert.deepEqual(calls,[
+    {type:'put',path:'objects/'+id,access:'private',overwrite:false,suffix:false},
+    {type:'get',path:'objects/'+id,access:'private'},
+    {type:'list',prefix:'objects/'},
+    {type:'del',path:'objects/'+id},
+    {type:'del',path:['objects/'+id]},
+  ]);
+  await assert.rejects(storage.read('../private'),/Invalid media object ID/);
+  client.get=async()=>{ throw new Error('provider error including credentials'); };
+  await assert.rejects(storage.read(id),{status:503,message:'MEDIA_STORAGE_UNAVAILABLE'});
+  client.get=async()=>null;
+  assert.equal(await storage.read(id),null);
+});
+
+test('cloud group photos are authorized, metadata rolls back on failed uploads and durable garbage is reclaimed', async t=>{
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  const auth=createAuth(db);
+  const objects=new Map();
+  let reads=0, writes=0, failAt=0;
+  const storage={
+    async put(id,data,mime) {
+      assert.equal(mime,'image/png');
+      objects.set(id,Buffer.from(data));
+      if (++writes===failAt) throw Object.assign(new Error('interrupted'),{status:503});
+    },
+    async read(id) { reads++; return objects.get(id) ?? null; },
+    async remove(id) { objects.delete(id); },
+    async list() {
+      return {objects:[...objects].map(([key])=>({key,uploadedAt:0}))};
+    },
+  };
+  db.exec('CREATE TABLE change_log(kind TEXT NOT NULL)');
+  const groups=createGroups(db,undefined,{storage,onChange:change=>db.prepare('INSERT INTO change_log VALUES(?)').run(change.kind)});
+  const accounts=await Promise.all(['owner','member','outsider'].map(displayName=>auth.provision({
+    email:displayName+'@example.test',password:'sample-'+randomUUID(),displayName,
+  })));
+  const [owner,member,outsider]=accounts;
+  const act=(actor,p_action,p_data)=>groups.command(actor,{p_group_id:gid,p_action,p_data});
+  await act(owner,'publish',group);
+  await act(member,'join',{revision:1,joinMode:'DIRECT'});
+  const cover=db.prepare("SELECT id FROM media WHERE ref='cover'").get().id;
+  assert.deepEqual(await groups.media(cover),{mime:'image/png',data:bytes});
+  const privatePost={id:'private-review',title:'책방 후기',body:'책 잘 읽었어요',category:'REVIEW',
+    attachments:[{id:'a',url:photo,caption:''},{id:'b',url:photo,caption:''}]};
+  const before=db.prepare('SELECT count(*) n FROM change_log').get().n;
+  // A denied write must not reach the remote store.
+  await assert.rejects(act(outsider,'post',privatePost),{status:403});
+  assert.equal(writes,1);
+  // The second upload completes remotely but throws locally.
+  failAt=writes+2;
+  await assert.rejects(act(owner,'post',privatePost),{status:503});
+  assert.equal(db.prepare("SELECT count(*) n FROM entries WHERE id=?").get(privatePost.id).n,0);
+  assert.equal(db.prepare("SELECT count(*) n FROM media WHERE ref='post:' || ?").get(privatePost.id).n,0);
+  assert.equal(db.prepare('SELECT count(*) n FROM change_log').get().n,before);
+  assert.equal(db.prepare('SELECT count(*) n FROM garbage').get().n,2);
+  assert.equal(objects.size,3);
+  await groups.collect();
+  assert.equal(objects.size,1);
+  assert.equal(db.prepare('SELECT count(*) n FROM garbage').get().n,0);
+  failAt=0;
+  await act(owner,'post',privatePost);
+  const key=db.prepare("SELECT id FROM media WHERE ref=? ORDER BY rowid").get('post:'+privatePost.id).id;
+  assert.deepEqual(await groups.media(key,member.id),{mime:'image/png',data:bytes});
+  const readsBefore=reads;
+  await assert.rejects(groups.media(key,outsider.id),{status:404});
+  await assert.rejects(groups.media(key),{status:404});
+  assert.equal(reads,readsBefore);
+  assert.equal(db.prepare('SELECT count(*) n FROM change_log').get().n,before+1);
+  const orphan=randomUUID();
+  objects.set(orphan,bytes);
+  await groups.reconcileOrphans();
+  await groups.collect();
+  assert.equal(objects.has(orphan),false);
+  assert.equal(objects.has(key),true);
+  assert.equal(objects.has(cover),true);
+});

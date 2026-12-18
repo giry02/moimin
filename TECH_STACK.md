@@ -1,12 +1,13 @@
 # 스팟인모임 기술 목록과 백엔드 인수인계
 
-2026년 12월 18일 · 모임 전용 프로젝트 · Android 1.1.11
+2026년 12월 18일 · 모임 전용 프로젝트 · Android 1.1.12
 
 스팟인모임은 네이티브 Android 앱, React 웹, Node.js API, SQLite DB로 구성됩니다. 자체 서버용 웹과 서버 연결형 Android 앱은 계정과 모임 데이터를 공유합니다.
 
 - [전체 소스 저장소](https://github.com/giry02/moimin) (main)
+- [Android 1.1.12 클라우드 릴리스](https://github.com/giry02/moimin/releases/tag/android-v1.1.12) · [클라우드 계정 APK](https://github.com/giry02/moimin/releases/download/android-v1.1.12/spotinmoim-cloud-account-1.1.12.apk)
 - [Android 1.1.11 릴리스](https://github.com/giry02/moimin/releases/tag/android-v1.1.11) · [로컬 계정 검수 APK 다운로드](https://github.com/giry02/moimin/releases/download/android-v1.1.11/spotinmoim-local-account-1.1.11.apk)
-- [공개 웹](https://giry02.github.io/moimin/)은 기존 백엔드 호환 설정으로 배포됩니다. 자체 서버 연결에는 HTTPS 운영 주소와 계정 이관이 필요합니다.
+- [Vercel 클라우드 검수판](https://spotinmoim-cloud.vercel.app/)은 네이티브 HTTPS 계정 앱과 동일한 계정 및 원격 DB를 사용합니다. [공개 GitHub Pages 웹](https://giry02.github.io/moimin/)은 기존 호환 모드입니다.
 
 Android 1.1.11에는 공유 정산의 월별 목록·달력과 항목별 예상 예산, DAY 동선의 이동 방향 화살표, 카카오맵 Android SDK 배경 지도가 포함됩니다.
 
@@ -15,7 +16,7 @@ Android 1.1.11에는 공유 정산의 월별 목록·달력과 항목별 예상 
 | 항목 | 현재 선택과 남은 결정 |
 | --- | --- |
 | 개발 방식 | 기존 화면과 검증 로직을 유지하고 계정·저장·통신 계층을 교체했습니다. |
-| 백엔드 | 단일 Node.js 서버와 로컬 SQLite, 비공개 파일 저장소를 기본으로 사용합니다. 여러 인스턴스가 필요해지면 PostgreSQL과 공유 파일 저장소, 이벤트 중계기를 검토합니다. |
+| 백엔드 | 로컬 환경은 Node.js·SQLite·비공개 파일 저장소, Vercel 검수 환경은 Node.js 함수·Turso SQLite 호환 DB·비공개 Blob을 사용합니다. |
 | 앱 | Android 기본 빌드는 Java와 Android View로 구성했습니다. 웹은 별도 클라이언트로 유지합니다. |
 | 서비스명 | 스팟인모임을 유지합니다. |
 | 1차 범위 제안 | 계정, 공개 모임 찾기·가입·승인, 약속·참석, 모임과 약속 대화, 공지·게시판·사진, 신고와 탈퇴를 우선합니다. AI, 정산, 게임, 상세 앨범 등은 기존 기능과 데이터의 동기화 범위를 확인한 뒤 공개 범위를 정합니다. |
@@ -29,10 +30,10 @@ Android 1.1.11에는 공유 정산의 월별 목록·달력과 항목별 예상 
 | Android 앱 | Java, Android View, JDK 21, minSdk 26, targetSdk 36, Build Tools 36.0.0. APK는 현재 소스와 정적 데이터로 빌드하는 네이티브 앱입니다. [빌드](android-native/README.md) |
 | 웹 프런트엔드 | React 19.2.3, TypeScript 6.0.3, Vite 8.2.2, Lucide 아이콘. [모임 화면](web/src/group-site/GroupSite.tsx)과 [서버 연결](web/src/together/moiminCloudGroups.ts) |
 | 백엔드 | Node.js 22.18 이상, 내장 HTTP, REST 및 RPC API. [API](web/server/local/server.mjs), [인증](web/server/local/auth.mjs), [모임 및 권한](web/server/local/groups.mjs) |
-| 데이터베이스 | SQLite (`node:sqlite`), 계정·세션, 모임·약속, 대화·게시판, 알림, 정산·투표·할 일 등의 서버 데이터 관리 |
-| 사진·영수증 저장 | 사진의 식별자·형식·소유자를 DB에 기록하고 파일은 `MOIMIN_MEDIA_DIR`에 저장합니다. 비공개 파일 전달은 회원 권한을 검사합니다. Docker 데이터·사진 볼륨을 분리했습니다. R2 연동은 운영 전환 항목입니다. |
+| 데이터베이스 | 로컬 SQLite (`node:sqlite`), 클라우드 Turso (`libsql`), 계정·세션, 모임·약속, 대화·게시판, 알림, 정산·투표·할 일 등 관리. [이관 방법](web/server/cloud/MIGRATION.md) |
+| 사진·영수증 저장 | 사진의 식별자·형식·소유자를 DB에 기록하고 파일은 `MOIMIN_MEDIA_DIR`에 저장합니다. 비공개 파일 전달은 회원 권한을 검사합니다. Docker 데이터·사진 볼륨을 분리했습니다. Vercel에서는 비공개 Blob에 원본 파일을 저장하고 같은 회원 권한 검사로 전달합니다. |
 | 로그인·보안 | 이메일 인증·세션, 카카오·네이버·구글·애플 OAuth 연동 구조, Android Keystore, 서버 측 권한 검사. 인증 메일 및 소셜 로그인은 운영 제공사 설정이 필요합니다. |
-| 실시간·알림 | Server-Sent Events(SSE), 커서 페이지네이션, 태그·답장·공지 알림. 웹 VAPID 푸시 및 Android FCM 연동 구조가 있습니다. |
+| 실시간·알림 | Server-Sent Events(SSE), 커서 페이지네이션, 태그·답장·공지 알림. Vercel에서는 DB 변경 이력과 만료되는 요청 제한을 인스턴스 간 공유합니다. 웹 VAPID 푸시 및 Android FCM 연동 구조가 있습니다. |
 | 지도·위치 | Android 위치 권한 및 위치 조회, 카카오 지도·모빌리티 경로, MapLibre GL 6.5.0 웹 지도, Android 네이티브 지도 렌더링 및 OSM 미리보기. 공급자 키와 이용 권한은 운영 서버에서 설정합니다. |
 | AI | 기기·브라우저의 한국어 임베딩 모델(kor-static-embedding-64)로 모임과 장소를 검색합니다. 추가 일정 생성 및 대화 요약은 [OpenAI 호환 모델 게이트웨이](web/server/planningAiGateway.mjs)로 연결할 수 있습니다. [모델 출처](assets/semantic-search/NOTICE.md) |
 | 정산·영수증 | SQLite 공유 정산, N분의 1 분담·예치금·최종 송금 내역, 영수증 파일 등록. 웹 Tesseract.js 7.0.0 한국어·영어 OCR. [공유 정산 API](web/server/local/settlements.mjs) |

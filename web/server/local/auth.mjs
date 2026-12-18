@@ -4,6 +4,7 @@ import { isDeepStrictEqual, promisify } from 'node:util';
 import { draftPolicies, signupConsentPayload } from '../../src/accountPolicies.ts';
 import { validatePolicies, validEmail, validSignupPassword } from '../../src/socialAccountService.ts';
 import { createOAuthFlows } from './oauth-flows.mjs';
+import { createAuthState } from './auth-state.mjs';
 
 const derive = promisify(scrypt);
 const scryptOptions = { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
@@ -47,7 +48,7 @@ function configuredMailer() {
 }
 
 /** One instance per local API process. Opaque session tokens are returned only once.
- * Verification challenges live for at most 10 minutes and do not survive a restart.
+ * Verification challenges expire after at most 10 minutes, including across server instances.
  */
 export function createAuth(db, options = {}) {
   db.exec(`PRAGMA foreign_keys=ON;
@@ -75,9 +76,9 @@ export function createAuth(db, options = {}) {
   const policy = validatePolicies(options.policies ?? (policyPath ? JSON.parse(readFileSync(policyPath, 'utf8')) : draftPolicies));
   const sendCode = options.sendCode ?? configuredMailer();
   const accepting = policy.status === 'PUBLISHED' && typeof sendCode === 'function';
-  const pending = new Map();
-  const passwordResets = new Map();
-  const limits = new Map();
+  const authState = createAuthState(db, now);
+  const pending = authState.store('registration');
+  const passwordResets = authState.store('password-reset');
   const getByEmail = db.prepare('SELECT u.* FROM users u LEFT JOIN oauth_identities o ON u.id=o.user_id WHERE u.email=? AND o.user_id IS NULL');
   const identity = db.prepare('SELECT u.*, o.provider, o.contact_email FROM oauth_identities o JOIN users u ON u.id=o.user_id WHERE o.provider=? AND o.subject=?');
   const addIdentity = db.prepare('INSERT INTO oauth_identities VALUES(?,?,?,?)');
@@ -96,12 +97,7 @@ export function createAuth(db, options = {}) {
     return row ? publicUser(row) : null;
   };
   const consume = (key, count, duration) => {
-    let bucket = limits.get(key);
-    if (!bucket || bucket.until <= now()) {
-      if (limits.size >= 5000) throw failure(429, 'busy');
-      limits.set(key, bucket = { remaining: count, until: now() + duration });
-    }
-    if (--bucket.remaining < 0) throw failure(429, 'slow-down');
+    if (!authState.take(key, count, duration)) throw failure(429, 'slow-down');
   };
   let hashing = 0;
   const passwordKey = async (password, salt) => {
@@ -148,7 +144,7 @@ export function createAuth(db, options = {}) {
     return native(req) ? { token, user } : user;
   }
   const oauth = createOAuthFlows({
-    origin: options.origin, now, settings: options.oauth, setCookie, signIn, nativeRequest: native,
+    origin: options.origin, now, settings: options.oauth, state: authState, setCookie, signIn, nativeRequest: native,
     acceptsSignup: () => policy.status === 'PUBLISHED',
     findIdentity: profile => {
       const row = identity.get(profile.provider, profile.subject);
@@ -166,13 +162,13 @@ export function createAuth(db, options = {}) {
     },
   });
   async function send(data, consent, challenge) {
-    if (pending.size >= 1000) throw failure(429, 'busy');
+    if (pending.count() >= 1000) throw failure(429, 'busy');
     const code = String(randomInt(1000000)).padStart(6, '0');
     const entry = { data, consent, challenge, digest: hash(code), attempts: 5, until: now() + 600000 };
     pending.set(data.email, entry);
     try { await sendCode({ email: data.email, code }); }
     catch {
-      if (pending.get(data.email) === entry) pending.delete(data.email);
+      pending.delete(data.email, entry);
       throw failure(503, 'mail-error');
     }
   }
@@ -183,7 +179,7 @@ export function createAuth(db, options = {}) {
   const resetCodeDigest = (challenge, code) => hash(challenge + ':' + code);
   const invalidResetCode = () => failure(400, 'reset-code-invalid');
   function clearPasswordResets(userId) {
-    for (const [key, reset] of passwordResets) if (reset.userId === userId) passwordResets.delete(key);
+    passwordResets.deleteSubject(userId);
   }
   let activeResetDeliveries = 0;
   function beginPasswordReset(req, res, body, email, address) {
@@ -195,14 +191,15 @@ export function createAuth(db, options = {}) {
     const row = getByEmail.get(email);
     const previous = challengeDigest(resetChallenge(req, body));
     if (passwordResets.get(previous)?.email === email) passwordResets.delete(previous);
-    if (row && passwordResets.size < 1000 && activeResetDeliveries < 8) {
+    if (row && passwordResets.count() < 1000 && activeResetDeliveries < 8) {
       const record = { userId: row.id, email, digest: resetCodeDigest(key, code), attempts: 5, until: now() + resetLifeSeconds * 1000 };
-      passwordResets.set(key, record);
+      passwordResets.set(key, record, row.id);
       activeResetDeliveries++;
       // Queuing delivery keeps the response independent of account existence and mail-provider latency.
-      void Promise.resolve().then(() => sendCode({ email, code, purpose: 'password-reset' })).catch(() => {
-        if (passwordResets.get(key) === record) passwordResets.delete(key);
+      const delivery = Promise.resolve().then(() => sendCode({ email, code, purpose: 'password-reset' })).catch(() => {
+        passwordResets.delete(key, record);
       }).finally(() => { activeResetDeliveries--; });
+      if (options.defer) options.defer(delivery);
     }
     setCookie(req, res, challenge, resetCookieName, resetLifeSeconds);
     return native(req) ? { ok: true, challenge } : { ok: true };
@@ -210,19 +207,22 @@ export function createAuth(db, options = {}) {
   async function completePasswordReset(req, res, body, email) {
     if (typeof body.password !== 'string' || !validSignupPassword(body.password)) throw failure(400, 'invalid-input');
     const key = challengeDigest(resetChallenge(req, body));
-    const record = passwordResets.get(key);
+    let record = passwordResets.get(key);
     if (!record || record.email !== email || record.until <= now() || record.attempts < 1 || record.confirming) throw invalidResetCode();
     consume('reset-check:' + hash(email), 12, 600000);
-    record.attempts--;
+    const attempted = { ...record, attempts: record.attempts - 1 };
+    if (!passwordResets.replace(key, record, attempted)) throw invalidResetCode();
+    record = attempted;
     if (typeof body.code !== 'string' || !/^\d{6}$/.test(body.code)
         || !timingSafeEqual(Buffer.from(record.digest, 'hex'), Buffer.from(resetCodeDigest(key, body.code), 'hex'))) throw invalidResetCode();
     const user = getByEmail.get(email);
     if (user?.id !== record.userId) throw invalidResetCode();
-    record.confirming = true;
+    const claimed = { ...record, confirming: true };
+    if (!passwordResets.replace(key, record, claimed)) throw invalidResetCode();
     try {
       const salt = randomBytes(16);
       const passwordHash = await passwordKey(body.password, salt);
-      if (passwordResets.get(key) !== record || record.until <= now()) throw invalidResetCode();
+      if (!isDeepStrictEqual(passwordResets.get(key), claimed) || claimed.until <= now()) throw invalidResetCode();
       db.exec('BEGIN IMMEDIATE');
       try {
         if (updatePassword.run(passwordHash, salt, user.id, user.password_hash).changes !== 1) throw invalidResetCode();
@@ -233,7 +233,7 @@ export function createAuth(db, options = {}) {
       res.localsAccountSessionsRevokedUserId = user.id;
       setCookie(req, res, '', resetCookieName);
       return { ok: true };
-    } finally { record.confirming = false; }
+    } finally { passwordResets.replace(key, claimed, { ...record, confirming: false }); }
   }
   let nextCleanup = 0;
   function expire() {
@@ -241,7 +241,7 @@ export function createAuth(db, options = {}) {
     nextCleanup = now() + 30000;
     cleanup.run(now());
     oauth.expire();
-    for (const map of [limits, pending, passwordResets]) for (const [key, item] of map) if (item.until <= now()) map.delete(key);
+    authState.expire();
   }
   async function dispatch(req, res, path, body) {
     expire();
@@ -265,7 +265,7 @@ export function createAuth(db, options = {}) {
     if (!native(req) && (!req.headers.origin || req.headers.origin !== origin || req.headers['x-requested-with'] !== 'Spotlog')) throw failure(403, 'origin');
     if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '') || !body || typeof body !== 'object' || Array.isArray(body)) throw failure(400, 'invalid-json');
     const email = normalizeEmail(body.email);
-    const address = req.socket.remoteAddress || 'local';
+    const address = options.peer?.(req) || req.socket.remoteAddress || 'local';
     consume('ip:' + address, 60, 60000);
     const provider = oauth.startPath.exec(path)?.[1].toUpperCase();
     if (provider) {
@@ -343,7 +343,7 @@ export function createAuth(db, options = {}) {
     // A second browser cannot replace the password behind another person's code,
     // verify against that pending registration, or consume its retry allowance.
     const challenge = native(req) ? body.challenge : /(?:^|;\s*)moimin_registration=([a-zA-Z0-9_-]{43})(?=;|$)/.exec(req.headers.cookie || '')?.[1];
-    const record = pending.get(email);
+    let record = pending.get(email);
     const sameAttempt = record && record.until > now() && typeof challenge === 'string' && record.challenge === hash(challenge);
     if (path === '/api/account/email/verification/resend') {
       if (!sameAttempt) throw failure(410, 'code-expired');
@@ -354,9 +354,11 @@ export function createAuth(db, options = {}) {
     }
     if (path === '/api/account/email/verify') {
       if (!sameAttempt || record.attempts < 1) throw failure(410, 'code-expired');
-      record.attempts--;
+      const attempted = { ...record, attempts: record.attempts - 1 };
+      if (!pending.replace(email, record, attempted)) throw failure(410, 'code-expired');
+      record = attempted;
       if (typeof body.code !== 'string' || !/^\d{6}$/.test(body.code) || !timingSafeEqual(Buffer.from(record.digest), Buffer.from(hash(body.code)))) throw failure(400, 'code-invalid');
-      pending.delete(email);
+      if (!pending.delete(email, record)) throw failure(410, 'code-expired');
       return signIn(req, res, insert(record.data, record.consent));
     }
     throw failure(404, 'not-found');

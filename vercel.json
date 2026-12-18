@@ -1,0 +1,18 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "installCommand": "npm ci --no-audit --no-fund",
+  "buildCommand": "node scripts/build-vercel.mjs",
+  "outputDirectory": "web/group-site/dist",
+  "regions": ["hnd1"],
+  "functions": {
+    "api/moimin-handler.mjs": {
+      "maxDuration": 60,
+      "includeFiles": "{node_modules/@libsql/linux-*/**,web/src/**/*.ts,shared/**/*.ts,supabase/functions/**/*.ts}"
+    }
+  },
+  "rewrites": [
+    {"source": "/api/:path*", "destination": "/api/moimin-handler?__moimin_route=:path*"},
+    {"source": "/healthz", "destination": "/api/moimin-handler?__moimin_route=healthz"}
+  ]
+}
