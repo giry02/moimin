@@ -43,25 +43,46 @@ final class NativeOAuth {
     void render(LinearLayout parent) {
         LinearLayout entries = app.col();
         parent.addView(entries, MATCH, WRAP);
-        View loading = loadingRow(app, "로그인 방법 확인 중…");
-        entries.addView(loading, MATCH, WRAP);
+        loadMethods(entries);
+    }
+
+    private void loadMethods(LinearLayout entries) {
+        entries.removeAllViews();
+        entries.addView(loadingRow(app, "로그인 방법 확인 중…"), MATCH, WRAP);
         request(() -> NativeAccount.oauthMethods(origin), methods -> {
             if (!entries.isAttachedToWindow()) return;
-            entries.removeView(loading);
+            entries.removeAllViews();
             for (int index = 0; index < PROVIDERS.length; index++) {
                 final int selected = index;
                 if (!MainActivity.has(methods, PROVIDERS[index])) continue;
                 app.gap(entries, 7);
                 entries.addView(app.btn(LABELS[index] + "로 로그인", false, () -> begin(selected)), MATCH, WRAP);
             }
-            TextView resume = app.link("소셜 로그인 결과 확인", GRAY, () -> check(true));
-            resume.setVisibility(challenge.isEmpty() ? View.GONE : View.VISIBLE);
-            entries.addView(resume, MATCH, WRAP);
-            resumeAction = resume;
+            if (entries.getChildCount() == 0) {
+                methodNotice(entries, "현재 연결된 소셜 로그인 서비스가 없어요.");
+            }
+            addResumeAction(entries);
         }, error -> {
-            // Email login remains available if the provider list is temporarily unavailable.
-            entries.removeView(loading);
+            if (!entries.isAttachedToWindow()) return;
+            entries.removeAllViews();
+            methodNotice(entries, "소셜 로그인 방법을 불러오지 못했어요. 연결을 확인해 주세요.");
+            addResumeAction(entries);
         });
+    }
+
+    private void methodNotice(LinearLayout entries, String message) {
+        TextView notice = app.txt(message, 14, GRAY, false);
+        notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        app.pad(notice, 0, 8);
+        entries.addView(notice, MATCH, WRAP);
+        entries.addView(app.link("소셜 로그인 다시 확인", GRAY, () -> loadMethods(entries)), MATCH, WRAP);
+    }
+
+    private void addResumeAction(LinearLayout entries) {
+        TextView resume = app.link("소셜 로그인 결과 확인", GRAY, () -> check(true));
+        resume.setVisibility(challenge.isEmpty() ? View.GONE : View.VISIBLE);
+        entries.addView(resume, MATCH, WRAP);
+        resumeAction = resume;
     }
 
     private TextView resumeAction;
