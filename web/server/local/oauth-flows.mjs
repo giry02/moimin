@@ -28,7 +28,7 @@ async function appleForm(req) {
   return new URLSearchParams(Buffer.concat(chunks, bytes).toString('utf8'));
 }
 
-export function createOAuthFlows({ origin, now, settings, state, setCookie, signIn, findIdentity, insertIdentity, acceptsSignup, nativeRequest }) {
+export function createOAuthFlows({ origin, now, settings, state, setCookie, signIn, findIdentity, insertIdentity, acceptsSignup, nativeRequest, linkActor, linkIdentity }) {
   const providers = createOAuthProviders({ ...settings, now });
   const secure = /^https:\/\//.test(origin ?? '') || settings?.allowHttp === true;
   const methods = secure ? providers.methods : [];
@@ -44,9 +44,11 @@ export function createOAuthFlows({ origin, now, settings, state, setCookie, sign
   function expire() {
     state.expire();
   }
-  function start(req, res, name, body) {
+  function start(req, res, name, body, linkTarget) {
     if (!methods.includes(name)) throw failure(503, 'oauth-provider-disabled');
-    if (body.intent !== 'login' && body.intent !== 'signup') throw failure(400, 'oauth-intent-invalid');
+    if (body.intent === 'link') {
+      if (name !== 'KAKAO' || !nativeRequest(req) || !linkTarget) throw failure(400, 'oauth-link-provider');
+    } else if (body.intent !== 'login' && body.intent !== 'signup') throw failure(400, 'oauth-intent-invalid');
     if (flows.count() >= 1000) throw failure(429, 'busy');
     let returnTo;
     try { returnTo = validateReturnTo(body.returnTo); }
@@ -58,9 +60,9 @@ export function createOAuthFlows({ origin, now, settings, state, setCookie, sign
     const state = newKey();
     const flow = { provider: name, binding: digest(binding), stateKey: digest(state), native, returnTo,
       nonce: newKey(), verifier: newKey(), redirectUri: origin + '/api/account/oauth/' + name.toLowerCase() + '/callback',
-      status: 'PENDING', until: now() + life };
-    flows.set(flow.binding, flow);
-    exchangeStates.set(flow.stateKey, { binding: flow.binding, until: flow.until });
+      status: 'PENDING', until: now() + life, ...(linkTarget ? { linkTarget } : {}) };
+    flows.set(flow.binding, flow, linkTarget?.userId);
+    exchangeStates.set(flow.stateKey, { binding: flow.binding, until: flow.until }, linkTarget?.userId);
     if (!native) {
       const previous = flows.get(lookupKey(browserCookie(req, flowCookie)));
       if (previous && !previous.native) remove(previous);
@@ -123,10 +125,27 @@ export function createOAuthFlows({ origin, now, settings, state, setCookie, sign
   }
   function session(req, res, challenge) {
     const flow = findFlow(req, challenge);
-    if (!flow || flow.status === 'PENDING' || flow.status === 'ENROLLING') return;
+    if (!flow) return;
+    if (flow.linkTarget) {
+      const current = linkActor(req);
+      if (current.userId !== flow.linkTarget.userId || current.sessionDigest !== flow.linkTarget.sessionDigest)
+        throw failure(403, 'oauth-link-binding');
+    }
+    if (flow.status === 'PENDING' || flow.status === 'ENROLLING') return;
     if (flow.status === 'FAILED') {
       clear(req, res, flow);
       return { state: 'GUEST', authError: 'OAUTH_FAILED' };
+    }
+    if (flow.linkTarget) {
+      try {
+        linkIdentity(req, flow.profile, flow.linkTarget, () => {
+          if (!clear(req, res, flow)) throw failure(400, 'oauth-state-expired');
+        });
+      } catch (error) {
+        if (error?.status === 409) clear(req, res, flow);
+        throw error;
+      }
+      return { state: 'LINKED', provider: flow.provider };
     }
     const user = findIdentity(flow.profile);
     if (!user) {
@@ -141,7 +160,7 @@ export function createOAuthFlows({ origin, now, settings, state, setCookie, sign
   }
   function enroll(req, res, body, consent) {
     const flow = findFlow(req, body.challenge);
-    if (!flow || flow.status !== 'READY' || !acceptsSignup()) throw failure(403, 'oauth-enrollment-invalid');
+    if (!flow || flow.linkTarget || flow.status !== 'READY' || !acceptsSignup()) throw failure(403, 'oauth-enrollment-invalid');
     if (body.expectedProvider !== undefined && body.expectedProvider !== flow.provider) throw failure(400, 'oauth-provider-mismatch');
     const claimed = { ...flow, status: 'ENROLLING' };
     if (!flows.replace(flow.binding, flow, claimed)) throw failure(403, 'oauth-enrollment-invalid');
@@ -158,5 +177,9 @@ export function createOAuthFlows({ origin, now, settings, state, setCookie, sign
     const flow = flows.get(lookupKey(browserCookie(req, flowCookie)));
     if (flow && !flow.native) clear(req, res, flow);
   }
-  return { methods, startPath, start, callbackPath, callback, session, enroll, expire, cancel };
+  function clearLinks(userId) {
+    exchangeStates.deleteSubject(userId);
+    flows.deleteSubject(userId);
+  }
+  return { methods, startPath, start, callbackPath, callback, session, enroll, expire, cancel, clearLinks };
 }

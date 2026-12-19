@@ -49,6 +49,16 @@ final class NativeAccount {
             }
             return request(path, body);
         }
+        JSONArray linkedOAuthMethods() throws Exception {
+            return ((JSONObject) read("/api/account/oauth/linked-methods", new JSONObject())).getJSONArray("methods");
+        }
+        JSONObject beginKakaoLink(String password) throws Exception {
+            JSONObject body = new JSONObject().put("returnTo", "/#profile").put("intent", "link").put("password", password);
+            return (JSONObject) request("/api/account/oauth/kakao/start", body);
+        }
+        JSONObject oauthLinkStatus(String challenge) throws Exception {
+            return (JSONObject) request("/api/account/oauth/native-status", new JSONObject().put("challenge", challenge));
+        }
         HttpURLConnection get(String path,String accept) throws IOException {
             if (this != current) throw new Failure(401);
             HttpURLConnection http=connect(path);

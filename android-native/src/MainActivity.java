@@ -229,7 +229,7 @@ public final class MainActivity extends NativeUi {
         if (account!=null && account!=NativeAccount.current) {
             toast("다시 로그인해 주세요.");
             recreate();
-        } else if (!restoringAccount && account == null && oauth != null) oauth.resumed();
+        } else if (!restoringAccount && !processingAccount && oauth != null) oauth.resumed();
     }
     @Override protected void onStart() {
         super.onStart();
@@ -581,6 +581,11 @@ public final class MainActivity extends NativeUi {
         page.addView(txt(state.optString("viewerName"),20,INK,true));gap(page,6);
         if(account!=null){
             page.addView(txt(account.email,14,GRAY,false));gap(page,20);
+            if (oauth != null) {
+                page.addView(txt("소셜 로그인 연결", 17, INK, true));gap(page,9);
+                oauth.renderLinkedMethods(page, account);
+                gap(page,20);
+            }
             page.addView(txt("계정 삭제 안내",17,INK,true));gap(page,9);
             page.addView(txt("탈퇴하면 서버 계정과 이 계정으로 기기에 저장한 활동이 삭제돼요. 운영 중인 모임이 있다면 모임장을 먼저 넘겨주세요. 삭제한 계정은 복구할 수 없어요.",14,GRAY,false));gap(page,14);
             EditText password = "EMAIL".equals(account.provider) ? passwordInput() : null;

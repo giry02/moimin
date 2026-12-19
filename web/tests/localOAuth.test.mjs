@@ -4,6 +4,8 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
+import Database from 'libsql';
+import { compatibleLibsqlDatabase } from '../server/cloud/database.mjs';
 import { createLocalApi } from '../server/local/server.mjs';
 import { draftPolicies, signupConsentPayload } from '../src/accountPolicies.ts';
 
@@ -29,7 +31,7 @@ const jwt = claims => {
 const origin = 'http://127.0.0.1:5348';
 const epoch = Date.UTC(2026,11,17,1,0,0);
 
-async function fixture(t, { policies = published } = {}) {
+async function fixture(t, { policies = published, sendCode, libsql = false } = {}) {
   const tempRoot = realpathSync(tmpdir());
   const directory = mkdtempSync(join(tempRoot,'moimin-oauth-'));
   const appleKey = join(directory, 'apple-fixture.pem');
@@ -71,7 +73,8 @@ async function fixture(t, { policies = published } = {}) {
       sub:record.subject || provider+'-subject',nonce:params.get('nonce'),exp:seconds+300,iat:seconds,
       email:'already@example.test',email_verified:true,name:'OAuth 검수',...record.claims })});
   };
-  const api = createLocalApi({directory,origin,auth:{policies,now:()=>now,oauth:{env,fetcher,allowHttp:true}}});
+  const db = libsql ? compatibleLibsqlDatabase(new Database(':memory:')) : undefined;
+  const api = createLocalApi({directory,origin,db,auth:{policies,sendCode,now:()=>now,oauth:{env,fetcher,allowHttp:true}}});
   await new Promise(resolve=>api.server.listen(0,'127.0.0.1',resolve));
   const base = 'http://127.0.0.1:'+api.server.address().port;
   t.after(async()=>{
@@ -88,9 +91,10 @@ async function fixture(t, { policies = published } = {}) {
       if(value)jar.set(name,value);else jar.delete(name);
     }
   }
-  async function request(path,{ body, jar = cookies, android = false, token } = {}) {
+  async function request(path,{ body, jar = cookies, android = false, token, actor } = {}) {
     const headers = android ? {'X-Moimin-Client':'android'} : { Origin:origin,'X-Requested-With':'Spotlog',Cookie:header(jar) };
     if (token) headers.Authorization = 'Bearer '+token;
+    if (actor !== undefined) headers['X-Moimin-Actor'] = actor;
     if(body !== undefined) headers['Content-Type']='application/json';
     const res = await fetch(base+'/api/account'+path,{headers,method:body===undefined?'GET':'POST',
       body:JSON.stringify(body),redirect:'manual'});
@@ -102,9 +106,9 @@ async function fixture(t, { policies = published } = {}) {
     assert.equal(result.status,200);
     return {url:new URL(result.body.authorizeUrl),challenge:result.body.challenge};
   }
-  async function callback(provider, flow, { code = provider+'-fixture-code', jar = cookies, claims, subject, state, callbackProvider=provider } = {}) {
+  async function callback(provider, flow, { code = provider+'-fixture-code', jar = cookies, claims, subject, state, callbackProvider=provider, error } = {}) {
     flows.set(code,{...flow,claims,subject});
-    const form = new URLSearchParams({state:state ?? flow.url.searchParams.get('state'),code});
+    const form = new URLSearchParams({state:state ?? flow.url.searchParams.get('state'),...(error ? {error} : {code})});
     const path = '/api/account/oauth/'+callbackProvider+'/callback';
     const res = await fetch(base+path+(provider==='apple'?'':'?'+form),{
       ...(provider==='apple'?{method:'POST',body:form}:{}),redirect:'manual',
@@ -190,4 +194,129 @@ test('Apple form-post callback supports signed OIDC and leaves new registration 
   assert.equal((await f.callback('apple',flow)).status,303);
   assert.deepEqual((await f.request('/social/session')).body,{state:'GUEST',authError:'OAUTH_SIGNUP_UNAVAILABLE'});
   assert.deepEqual(f.checks,['apple']);
+});
+
+const linkBody = password => ({ returnTo:'/#profile', intent:'link', password });
+async function nativeEmail(f, member, password) {
+  const result = await f.request('/email/sign-in',{android:true,body:{email:member.email,password}});
+  assert.deepEqual(result.body.user,member);
+  return {android:true,token:result.body.token,actor:member.id};
+}
+async function memberLink(f, member, password) {
+  const auth = await nativeEmail(f,member,password);
+  const flow = await f.start('kakao',{...auth,body:linkBody(password)});
+  return {auth,flow};
+}
+
+test('native Kakao can link an existing email account without opening unpublished signup, then sign in both ways',async t=>{
+  const f = await fixture(t,{policies:draftPolicies});
+  const original = await f.auth.provision({displayName:'Member',email:'existing@example.test',password:'existing password'});
+  const other = await f.auth.provision({displayName:'Other',email:'other@example.test',password:'another password'});
+  const {auth,flow} = await memberLink(f,original,'existing password');
+  const otherAuth = await nativeEmail(f,other,'another password');
+  const sameMemberNewSession = await nativeEmail(f,original,'existing password');
+  const status = request => f.request('/oauth/native-status',{...request,body:{challenge:flow.challenge}});
+  assert.deepEqual((await f.request('/signup-methods')).body,[]);
+  assert.deepEqual((await f.request('/oauth/linked-methods',{...auth,body:{}})).body,{methods:[]});
+  assert.equal((await status(auth)).body.state,'PENDING_AUTH');
+  assert.equal((await status({android:true})).status,401);
+  assert.equal((await status(otherAuth)).status,403);
+  assert.equal((await status(sameMemberNewSession)).status,403);
+  const callback = await f.callback('kakao',flow);
+  assert.equal(callback.status,200);
+  assert.match(await callback.text(),/moimin-auth:\/\/return/);
+  assert.equal((await f.callback('kakao',flow)).status,400);
+  assert.equal((await status(otherAuth)).status,403);
+  const completed = await status(auth);
+  assert.equal(completed.status,200);
+  assert.deepEqual(completed.body,{state:'LINKED',provider:'KAKAO'});
+  assert.equal((await status(auth)).body.state,'PENDING_AUTH');
+  assert.deepEqual((await f.request('/oauth/linked-methods',{...auth,body:{}})).body,{methods:['KAKAO']});
+  assert.deepEqual((await f.request('/social/session',auth)).body.user,original);
+  assert.deepEqual((await f.request('/oauth/linked-methods',{...otherAuth,body:{}})).body,{methods:[]});
+  await nativeEmail(f,original,'existing password');
+  assert.equal((await f.request('/sign-out',{...auth,body:{}})).status,200);
+  const returning = await f.start('kakao',{android:true});
+  await f.callback('kakao',returning,{code:'returning-kakao-code'});
+  const socialLogin = await f.request('/oauth/native-status',{android:true,body:{challenge:returning.challenge}});
+  assert.equal(socialLogin.body.state,'SIGNED_IN');
+  assert.deepEqual(socialLogin.body.user,original);
+  const socialAuth = {android:true,token:socialLogin.body.token,actor:original.id};
+  assert.deepEqual((await f.request('/social/session',socialAuth)).body.user,original);
+  assert.equal((await f.request('/delete',{...socialAuth,body:{confirmed:true}})).status,403);
+  assert.equal((await f.request('/delete',{...socialAuth,body:{confirmed:true,password:'existing password'}})).status,200);
+  const deleted = await f.start('kakao',{android:true});
+  await f.callback('kakao',deleted,{code:'deleted-kakao-code'});
+  assert.deepEqual((await f.request('/oauth/native-status',{android:true,body:{challenge:deleted.challenge}})).body,
+    {state:'GUEST',authError:'OAUTH_SIGNUP_UNAVAILABLE'});
+});
+
+test('link authorization rejects untrusted credentials, unsupported providers, conflicting subjects and enrollment substitution',async t=>{
+  const f = await fixture(t);
+  const first = await f.auth.provision({displayName:'First',email:'first@example.test',password:'first password'});
+  const second = await f.auth.provision({displayName:'Second',email:'second@example.test',password:'second password'});
+  const auth = await nativeEmail(f,first,'first password');
+  const start = ctx => f.request('/oauth/kakao/start',{...ctx,body:ctx.body ?? linkBody('first password')});
+  assert.equal((await start({android:true})).status,401);
+  assert.equal((await start({android:true,token:auth.token})).status,401);
+  assert.equal((await start({...auth,body:linkBody('incorrect password')})).status,403);
+  assert.equal((await f.request('/oauth/naver/start',{...auth,body:linkBody('first password')})).status,400);
+  assert.equal((await f.request('/oauth/linked-methods',{android:true,body:{}})).status,401);
+  const firstFlow = await f.start('kakao',{...auth,body:linkBody('first password')});
+  await f.callback('kakao',firstFlow);
+  assert.equal((await f.request('/oauth/native-signup',{...auth,body:{challenge:firstFlow.challenge,expectedProvider:'KAKAO',consent}})).status,403);
+  assert.equal((await f.request('/oauth/native-status',{...auth,body:{challenge:firstFlow.challenge}})).body.state,'LINKED');
+  assert.equal((await start(auth)).status,409);
+  const {auth:secondAuth,flow:secondFlow} = await memberLink(f,second,'second password');
+  await f.callback('kakao',secondFlow,{code:'same-subject'});
+  const conflicting = await f.request('/oauth/native-status',{...secondAuth,body:{challenge:secondFlow.challenge}});
+  assert.equal(conflicting.status,409);
+  assert.equal((await f.request('/oauth/native-status',{...secondAuth,body:{challenge:secondFlow.challenge}})).body.state,'PENDING_AUTH');
+  assert.deepEqual((await f.request('/oauth/linked-methods',{...secondAuth,body:{}})).body,{methods:[]});
+  await nativeEmail(f,second,'second password');
+});
+
+test('linked email accounts retain password recovery and pending link challenges do not survive credential revocation',async t=>{
+  let delivered;
+  const f = await fixture(t,{policies:draftPolicies,libsql:true,sendCode:async message=>{delivered=message;}});
+  const first = await f.auth.provision({displayName:'First',email:'first@example.test',password:'first password'});
+  const second = await f.auth.provision({displayName:'Second',email:'second@example.test',password:'second password'});
+  const {auth,flow} = await memberLink(f,first,'first password');
+  await f.callback('kakao',flow);
+  assert.equal((await f.request('/oauth/native-status',{...auth,body:{challenge:flow.challenge}})).body.state,'LINKED');
+  const secondLink = await memberLink(f,second,'second password');
+  const begin = await f.request('/email/password-reset',{android:true,body:{email:second.email}});
+  assert.equal(delivered?.email,second.email);
+  assert.equal((await f.request('/email/password-reset/confirm',{android:true,body:{email:second.email,challenge:begin.body.challenge,code:delivered.code,password:'changed password'}})).status,200);
+  assert.equal((await f.callback('kakao',secondLink.flow,{code:'revoked-flow',subject:'second-subject'})).status,400);
+  const secondFresh = await nativeEmail(f,second,'changed password');
+  assert.deepEqual((await f.request('/oauth/linked-methods',{...secondFresh,body:{}})).body,{methods:[]});
+  delivered = undefined;
+  const linkedReset = await f.request('/email/password-reset',{android:true,body:{email:first.email}});
+  assert.equal(delivered?.email,first.email);
+  assert.equal((await f.request('/email/password-reset/confirm',{android:true,body:{email:first.email,challenge:linkedReset.body.challenge,code:delivered.code,password:'linked changed password'}})).status,200);
+  const firstFresh = await nativeEmail(f,first,'linked changed password');
+  assert.deepEqual((await f.request('/oauth/linked-methods',{...firstFresh,body:{}})).body,{methods:['KAKAO']});
+  const returning = await f.start('kakao',{android:true});
+  await f.callback('kakao',returning,{code:'after-reset'});
+  assert.deepEqual((await f.request('/oauth/native-status',{android:true,body:{challenge:returning.challenge}})).body.user,first);
+});
+
+test('canceled, invalid and expired Kakao links leave the authenticated member unchanged',async t=>{
+  const f = await fixture(t,{policies:draftPolicies});
+  const member = await f.auth.provision({displayName:'Member',email:'member@example.test',password:'member password'});
+  const auth = await nativeEmail(f,member,'member password');
+  const canceled = await f.start('kakao',{...auth,body:linkBody('member password')});
+  await f.callback('kakao',canceled,{error:'access_denied'});
+  const query = flow => f.request('/oauth/native-status',{...auth,body:{challenge:flow.challenge}});
+  assert.deepEqual((await query(canceled)).body,{state:'GUEST',authError:'OAUTH_FAILED'});
+  const invalid = await f.start('kakao',{...auth,body:linkBody('member password')});
+  await f.callback('kakao',invalid,{claims:{nonce:'stale'}});
+  assert.deepEqual((await query(invalid)).body,{state:'GUEST',authError:'OAUTH_FAILED'});
+  const expired = await f.start('kakao',{...auth,body:linkBody('member password')});
+  f.advance(600001);
+  assert.equal((await f.callback('kakao',expired)).status,400);
+  assert.equal((await query(expired)).body.state,'PENDING_AUTH');
+  assert.deepEqual((await f.request('/oauth/linked-methods',{...auth,body:{}})).body,{methods:[]});
+  assert.deepEqual((await f.request('/social/session',auth)).body.user,member);
 });

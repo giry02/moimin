@@ -20,8 +20,9 @@ const failure = (status, code) => Object.assign(new Error(code), { status, code 
 const normalizeEmail = email => typeof email === 'string' ? email.trim().toLowerCase() : '';
 const validAccountEmail = email => validEmail(email) && !email.endsWith('@identity.moimin.invalid');
 const validName = name => typeof name === 'string' && name.trim().length > 0 && name.trim().length <= 40 && !/[\u0000-\u001f\u007f]/u.test(name);
+const emailAccount = row => !row.email.endsWith('@identity.moimin.invalid');
 const publicUser = row => ({ id: row.id, displayName: row.display_name,
-  email: row.provider ? row.contact_email : row.email, provider: row.provider || 'EMAIL' });
+  email: emailAccount(row) ? row.email : row.contact_email, provider: emailAccount(row) ? 'EMAIL' : row.provider });
 
 function credential(req) {
   if (req.headers.authorization !== undefined) {
@@ -79,8 +80,9 @@ export function createAuth(db, options = {}) {
   const authState = createAuthState(db, now);
   const pending = authState.store('registration');
   const passwordResets = authState.store('password-reset');
-  const getByEmail = db.prepare('SELECT u.* FROM users u LEFT JOIN oauth_identities o ON u.id=o.user_id WHERE u.email=? AND o.user_id IS NULL');
+  const getByEmail = db.prepare("SELECT u.* FROM users u WHERE u.email=? AND u.email NOT LIKE '%@identity.moimin.invalid'");
   const identity = db.prepare('SELECT u.*, o.provider, o.contact_email FROM oauth_identities o JOIN users u ON u.id=o.user_id WHERE o.provider=? AND o.subject=?');
+  const identityByUser = db.prepare('SELECT provider FROM oauth_identities WHERE user_id=?');
   const addIdentity = db.prepare('INSERT INTO oauth_identities VALUES(?,?,?,?)');
   const recentOAuth = db.prepare('SELECT 1 FROM oauth_recent_auth WHERE digest=? AND expires_at>?');
   const updatePassword = db.prepare('UPDATE users SET password_hash=?,salt=? WHERE id=? AND password_hash=?');
@@ -96,6 +98,16 @@ export function createAuth(db, options = {}) {
     const row = getSession(req);
     return row ? publicUser(row) : null;
   };
+  function nativeAccount(req) {
+    const row = native(req) && getSession(req);
+    if (!row || req.headers['x-moimin-actor'] !== row.id) throw failure(401, 'session');
+    return row;
+  }
+  function linkActor(req) {
+    const row = nativeAccount(req);
+    if (!emailAccount(row)) throw failure(403, 'oauth-link-binding');
+    return { userId: row.id, sessionDigest: hash(credential(req)) };
+  }
   const consume = (key, count, duration) => {
     if (!authState.take(key, count, duration)) throw failure(429, 'slow-down');
   };
@@ -145,6 +157,20 @@ export function createAuth(db, options = {}) {
   }
   const oauth = createOAuthFlows({
     origin: options.origin, now, settings: options.oauth, state: authState, setCookie, signIn, nativeRequest: native,
+    linkActor,
+    linkIdentity: (req, profile, target, consumeFlow) => {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const current = linkActor(req);
+        if (!isDeepStrictEqual(current, target) || profile?.provider !== 'KAKAO') throw failure(403, 'oauth-link-binding');
+        if (identityByUser.get(target.userId) || identity.get(profile.provider, profile.subject))
+          throw failure(409, 'oauth-link-conflict');
+        // Retain the member's original profile and email credentials. The verified subject is sufficient for linking.
+        addIdentity.run(profile.provider, profile.subject, target.userId, null);
+        consumeFlow();
+        db.exec('COMMIT');
+      } catch (error) { db.exec('ROLLBACK'); throw error; }
+    },
     acceptsSignup: () => policy.status === 'PUBLISHED',
     findIdentity: profile => {
       const row = identity.get(profile.provider, profile.subject);
@@ -227,6 +253,7 @@ export function createAuth(db, options = {}) {
       try {
         if (updatePassword.run(passwordHash, salt, user.id, user.password_hash).changes !== 1) throw invalidResetCode();
         revokeSessions.run(user.id);
+        oauth.clearLinks(user.id);
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); throw error; }
       clearPasswordResets(user.id);
@@ -270,7 +297,23 @@ export function createAuth(db, options = {}) {
     const provider = oauth.startPath.exec(path)?.[1].toUpperCase();
     if (provider) {
       consume('oauth-start:' + address, 8, 600000);
+      if (body.intent === 'link') {
+        if (provider !== 'KAKAO' || !native(req)) throw failure(400, 'oauth-link-provider');
+        const row = nativeAccount(req);
+        const target = linkActor(req);
+        consume('oauth-link:' + row.id, 5, 60000);
+        if (!await verify(row, body.password)) throw failure(403, 'reauthentication');
+        const current = nativeAccount(req);
+        if (current.id !== row.id || !timingSafeEqual(current.password_hash, row.password_hash)) throw failure(403, 'reauthentication');
+        if (identityByUser.get(current.id)) throw failure(409, 'oauth-link-conflict');
+        return oauth.start(req, res, provider, body, target);
+      }
       return oauth.start(req, res, provider, body);
+    }
+    if (path === '/api/account/oauth/linked-methods') {
+      const row = nativeAccount(req);
+      const linked = identityByUser.get(row.id);
+      return { methods: linked ? [linked.provider] : [] };
     }
     if (path === '/api/account/oauth/native-status') {
       if (!native(req)) throw failure(403, 'oauth-native-only');
@@ -304,9 +347,9 @@ export function createAuth(db, options = {}) {
       if (!row) throw failure(401, 'session');
       if (body.confirmed !== true || (body.expectedUserId !== undefined && body.expectedUserId !== row.id)) throw failure(400, 'confirmation');
       consume('delete:' + row.id, 5, 60000);
-      const reauthenticated = row.provider
-        ? Boolean(recentOAuth.get(hash(credential(req)), now()))
-        : await verify(row, body.password);
+      const reauthenticated = emailAccount(row)
+        ? await verify(row, body.password)
+        : Boolean(recentOAuth.get(hash(credential(req)), now()));
       if (!reauthenticated) throw failure(403, 'reauthentication');
       if (!options.onDelete) throw failure(503, 'cleanup-not-configured');
       db.exec('BEGIN IMMEDIATE');
@@ -315,6 +358,7 @@ export function createAuth(db, options = {}) {
         if (getSession(req)?.id !== row.id) throw failure(401, 'session');
         cleanupResult = options.onDelete(row.id);
         if (typeof cleanupResult?.then === 'function') throw failure(500, 'async-cleanup');
+        oauth.clearLinks(row.id);
         db.prepare('DELETE FROM users WHERE id=?').run(row.id);
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); throw error; }
