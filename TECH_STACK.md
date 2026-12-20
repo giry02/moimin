@@ -1,15 +1,15 @@
 # 스팟인모임 기술 목록과 백엔드 인수인계
 
-2026년 12월 20일 · 모임 전용 프로젝트 · Android 1.1.20
+2026년 12월 20일 · 모임 전용 프로젝트 · Android 1.1.21
 
 스팟인모임은 네이티브 Android 앱, React 웹, Node.js API, SQLite DB로 구성됩니다. 자체 서버용 웹과 서버 연결형 Android 앱은 계정과 모임 데이터를 공유합니다.
 
 - [전체 소스 저장소](https://github.com/giry02/moimin) (main)
-- [Android 1.1.20 클라우드 릴리스](https://github.com/giry02/moimin/releases/tag/android-v1.1.20) · [클라우드 계정 APK](https://github.com/giry02/moimin/releases/download/android-v1.1.20/spotinmoim-cloud-account-1.1.20.apk)
+- [Android 1.1.21 클라우드 릴리스](https://github.com/giry02/moimin/releases/tag/android-v1.1.21) · [클라우드 계정 APK](https://github.com/giry02/moimin/releases/download/android-v1.1.21/spotinmoim-cloud-account-1.1.21.apk)
 - [Android 1.1.11 릴리스](https://github.com/giry02/moimin/releases/tag/android-v1.1.11) · [로컬 계정 검수 APK 다운로드](https://github.com/giry02/moimin/releases/download/android-v1.1.11/spotinmoim-local-account-1.1.11.apk)
 - [Vercel 클라우드 검수판](https://spotinmoim-cloud.vercel.app/)은 네이티브 HTTPS 계정 앱과 동일한 계정 및 원격 DB를 사용합니다. [공개 GitHub Pages 웹](https://giry02.github.io/moimin/)은 기존 호환 모드입니다.
 
-Android 1.1.11에는 공유 정산의 월별 목록·달력과 항목별 예상 예산, DAY 동선의 이동 방향 화살표, 카카오맵 Android SDK 배경 지도가 포함됩니다. Android 1.1.13은 로그인, 서버 조회, 명시적 요청 및 지도 조회 중 원형 진행 표시를 제공하며 완료·오류 시 해제합니다. 자동 갱신 중 기존 화면은 유지합니다. Android 1.1.14는 소셜 로그인 연결 상태 및 조회 실패를 안내하고 다시 확인할 수 있게 합니다. Android 1.1.15는 기존 이메일 계정에 비밀번호 재확인과 카카오 OAuth 인증을 거쳐 카카오 계정을 연결할 수 있게 합니다. Android 1.1.16은 카카오 실제 업체 검색과 메시지 공감을 지원합니다. Android 1.1.17은 카카오 업체의 약속 등록·AI 장소 추천 연동과 GPS 최초 조회를 개선했습니다. Android 1.1.18은 지역·세부 행정구역·업종·업체/음식명·실제 좌표 기반 반경을 장소 추천에 적용하고 조건에 맞는 업체의 직선거리순 정렬을 제공합니다. Android 1.1.19는 카카오 문화시설과 세부 숙박 유형을 조건에 맞춰 검색합니다. Android 1.1.20은 기존 저장 장소의 문화시설 분류를 정확하게 표시합니다.
+Android 1.1.11에는 공유 정산의 월별 목록·달력과 항목별 예상 예산, DAY 동선의 이동 방향 화살표, 카카오맵 Android SDK 배경 지도가 포함됩니다. Android 1.1.13은 로그인, 서버 조회, 명시적 요청 및 지도 조회 중 원형 진행 표시를 제공하며 완료·오류 시 해제합니다. 자동 갱신 중 기존 화면은 유지합니다. Android 1.1.14는 소셜 로그인 연결 상태 및 조회 실패를 안내하고 다시 확인할 수 있게 합니다. Android 1.1.15는 기존 이메일 계정에 비밀번호 재확인과 카카오 OAuth 인증을 거쳐 카카오 계정을 연결할 수 있게 합니다. Android 1.1.16은 카카오 실제 업체 검색과 메시지 공감을 지원합니다. Android 1.1.17은 카카오 업체의 약속 등록·AI 장소 추천 연동과 GPS 최초 조회를 개선했습니다. Android 1.1.18은 지역·세부 행정구역·업종·업체/음식명·실제 좌표 기반 반경을 장소 추천에 적용하고 조건에 맞는 업체의 직선거리순 정렬을 제공합니다. Android 1.1.19는 카카오 문화시설과 세부 숙박 유형을 조건에 맞춰 검색합니다. Android 1.1.20은 기존 저장 장소의 문화시설 분류를 정확하게 표시합니다. Android 1.1.21은 모임·약속의 질문과 기록 검색, 설정된 모델의 근거 기반 답변을 연결합니다.
 
 ## 검토한 일곱 가지 결정
 
@@ -35,7 +35,7 @@ Android 1.1.11에는 공유 정산의 월별 목록·달력과 항목별 예상 
 | 로그인·보안 | 이메일 인증·세션, 카카오·네이버·구글·애플 OAuth 연동 구조, Android Keystore, 서버 측 권한 검사. 인증 메일 및 소셜 로그인은 운영 제공사 설정이 필요합니다. |
 | 실시간·알림 | Server-Sent Events(SSE), 커서 페이지네이션, 태그·답장·공지 알림. Vercel에서는 DB 변경 이력과 만료되는 요청 제한을 인스턴스 간 공유합니다. 웹 VAPID 푸시 및 Android FCM 연동 구조가 있습니다. |
 | 지도·위치 | Android 위치 권한 및 위치 조회, 카카오 지도·모빌리티 경로, MapLibre GL 6.5.0 웹 지도, Android 네이티브 지도 렌더링 및 OSM 미리보기. 공급자 키와 이용 권한은 운영 서버에서 설정합니다. |
-| AI | 기기·브라우저의 한국어 임베딩 모델(kor-static-embedding-64)로 모임과 장소를 검색합니다. 추가 일정 생성 및 대화 요약은 [OpenAI 호환 모델 게이트웨이](web/server/planningAiGateway.mjs)로 연결할 수 있습니다. [모델 출처](assets/semantic-search/NOTICE.md) |
+| AI | 기기·브라우저의 한국어 임베딩 모델(kor-static-embedding-64)로 모임과 장소를 검색합니다. 추가 일정 생성 및 대화 요약은 [OpenAI 호환 모델 게이트웨이](web/server/planningAiGateway.mjs)로 연결할 수 있습니다. [모델 출처](assets/semantic-search/NOTICE.md). 모임 질문·기록 검색은 [AI·RAG 인수인계](docs/AI_RAG_HANDOFF.md)를 참조합니다. |
 | 정산·영수증 | SQLite 공유 정산, N분의 1 분담·예치금·최종 송금 내역, 영수증 파일 등록. 웹 Tesseract.js 7.0.0 한국어·영어 OCR. [공유 정산 API](web/server/local/settlements.mjs) |
 | 컨테이너 | Docker Compose, Node.js 24 Bookworm Slim 이미지, 데이터·사진 볼륨, HTTP 상태 검사. [실행](docs/DOCKER.md) |
 | 소스·배포 | GitHub main, Actions Pages 워크플로 및 APK 릴리스. [Pages 설정](.github/workflows/deploy-pages.yml)은 공개 웹 호환 모드를 사용합니다. 자체 SQLite API는 서버 운영 환경에서 구동합니다. |

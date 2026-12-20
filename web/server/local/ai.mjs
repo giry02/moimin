@@ -1,4 +1,4 @@
-import { createPlanningAiHandler } from '../planningAiGateway.mjs';
+import { createPlanningAiHandler, createStructuredModelClient } from '../planningAiGateway.mjs';
 import { normalizeGroupSearchCandidates } from '../groupSearchModel.mjs';
 import { check } from './groups.mjs';
 
@@ -9,10 +9,23 @@ const cleanText = (value, max, required = true) => {
   return text || (required ? null : '');
 };
 
-export function createAccountAi(db, auth, groups, { origin, readPlaces, ...config }) {
-  const modelUrl = config.modelUrl ?? process.env.MOIMIN_AI_MODEL_URL;
+export function createAccountAi(db, auth, groups, { origin, readPlaces, cloud = false, ...config }) {
+  const provider = config.provider ?? process.env.MOIMIN_AI_PROVIDER ?? 'openai-compatible';
+  const gemini = provider === 'gemini';
+  const allowGeminiDevelopment = config.allowGeminiDevelopment ?? process.env.MOIMIN_AI_GEMINI_DEVELOPMENT_ENABLED === '1';
+  // Gemini's development configuration is deliberately unavailable in cloud and private rooms.
+  if (gemini && (cloud || !allowGeminiDevelopment || !origin || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(origin).hostname))) return null;
+  const modelUrl = config.modelUrl ?? process.env.MOIMIN_AI_MODEL_URL ??
+    (gemini ? 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions' : '');
   if (!modelUrl) return null;
-  const chatEnabled = config.enableChat ?? process.env.MOIMIN_CHAT_AI_ENABLED === '1';
+  const model = (config.model ?? process.env.MOIMIN_AI_MODEL)?.trim();
+  const apiKey = config.apiKey ?? process.env.MOIMIN_AI_MODEL_KEY ?? (gemini ? process.env.GEMINI_API_KEY : undefined);
+  if (gemini && (!model || !apiKey)) return null;
+  const chatEnabled = !gemini && (config.enableChat ?? process.env.MOIMIN_CHAT_AI_ENABLED === '1');
+  const roomEnabled = !gemini && (config.enableRoom ?? process.env.MOIMIN_ROOM_AI_ENABLED === '1');
+  const structuredGenerate = createStructuredModelClient({
+    provider, modelUrl, model: model || 'spotlog-local', apiKey, allowGeminiDevelopment, fetchImpl: config.fetchImpl,
+  });
   const catalog = config.catalog ?? readPlaces();
   const activity = db.prepare('SELECT payload FROM appointments WHERE gid=? AND id=?');
   const club = db.prepare('SELECT profile FROM clubs WHERE id=?');
@@ -77,12 +90,10 @@ export function createAccountAi(db, auth, groups, { origin, readPlaces, ...confi
   }
 
   const handle = createPlanningAiHandler({
-    catalog, modelUrl, allowedOrigin: origin,
-    model: (config.model ?? process.env.MOIMIN_AI_MODEL)?.trim() || 'spotlog-local',
-    apiKey: config.apiKey ?? process.env.MOIMIN_AI_MODEL_KEY,
+    catalog, modelUrl, allowedOrigin: origin, provider, allowGeminiDevelopment, structuredGenerate,
     fetchImpl: config.fetchImpl, timeoutMs: config.timeoutMs,
     maxConcurrent: 2, enableLocalChatSummary: chatEnabled,
     verifyScopedInput: verify, prepareGroupCandidates: publicCandidates,
   });
-  return { handle, chatEnabled };
+  return { handle, chatEnabled, roomGenerate: roomEnabled ? structuredGenerate : undefined, timeoutMs: config.timeoutMs };
 }

@@ -37,6 +37,8 @@ import HistoryButton from './HistoryButton';
 import { filterRecentPosts } from './historySearch';
 import { pageChatDraftMemory } from './chatDrafts';
 import ConversationSummary from './ConversationSummary';
+import RoomKnowledgePanel from './RoomKnowledgePanel';
+import { knowledgeEvidenceInScope, type RoomKnowledgeEvidence } from './roomKnowledge';
 import { createChatSummaryMemory } from './summaryMemory';
 import { selectChatDigestMessages } from './chatDigest';
 import { createChatSearchMemory } from './chatSearch';
@@ -2135,9 +2137,34 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
     }
     if (modal === 'ai') {
       if (!group || !member) return denied();
+      const knowledgeScope = { groupId: group.id, activityId: activity?.id };
+      const knowledgeEnabled = !reportSampleMode && isLocalBackend() && Boolean(onlineWorkspace) && (!activity || onlineActivity);
+      const showKnowledge = knowledgeEnabled && form.knowledge === 'yes';
+      const openKnowledgeEvidence = (evidence: RoomKnowledgeEvidence): boolean => {
+        const latest = repository.getSnapshot();
+        const currentGroup = latest.groups.find(item=>item.id===group.id);
+        if (!currentGroup || !isMember(latest, uid, group.id) || currentGroup.blockedMemberIds?.includes(uid)
+            || !knowledgeEvidenceInScope(evidence, knowledgeScope)) return false;
+        if (evidence.kind === 'message') {
+          if (!messages.some(item=>item.id===evidence.id && !item.deleted)) return false;
+          jumpToMessage(evidence.id); return true;
+        }
+        if (evidence.kind === 'notice' && selectRoomResources(latest,uid,group.id,activity?.id)?.notices.some(item=>item.id===evidence.id)) {
+          open('notice-view',{id:evidence.id}); return true;
+        }
+        if (evidence.kind === 'post' || evidence.kind === 'notice') {
+          const post=latest.posts.find(item=>item.id===evidence.id && item.groupId===group.id && (item.activityId||'')===evidence.activityId);
+          if (!post || !groupDashboardRecordDestination(latest,uid,group.id,'POST',evidence.id)) return false;
+          openDashboardRecord('POST',evidence.id); return true;
+        }
+        if (!latest.activities.some(item=>item.id===evidence.id && item.groupId===group.id)) return false;
+        activityTabs.current[evidence.id]='schedule'; setActivityTab('schedule'); setModal(null);
+        nav(`activity-${evidence.id}`); return true;
+      };
       return <div className="tg-form">
         <div className="tg-ai-context"><small>선택한 채팅</small><strong>{group.name}{activity ? ` › ${activity.title}` : ' · 전체 채팅'}</strong></div>
-        <ConversationSummary key={`${uid}:${roomId}`} memory={summaryMemory} state={state} userId={uid} groupId={group.id} roomId={roomId} unreadAfter={summaryUnreadAfter} initialScope={reportSampleMode ? 'all' : form.scope === 'latest' ? 'latest' : undefined} sampleSummary={preparedSummary} aiEndpoint={reportSampleMode ? '' : undefined} onSource={jumpToMessage} onCreateTask={canWriteRoom ? action => publishAssistantAction(action, true) : undefined} onDraftNotice={canApply ? draft => { rememberSummaryReturn(); open('notice', draft); } : undefined} onViewActivity={activity ? () => { rememberSummaryReturn(); setModal(null); nav(`activity-${activity.id}`); } : undefined}/>
+        {knowledgeEnabled && <div className="room-knowledge-tabs" role="group" aria-label="대화 도구"><button type="button" aria-pressed={!showKnowledge} onClick={()=>set('knowledge','no')}>대화 요약</button><button type="button" aria-pressed={showKnowledge} onClick={()=>set('knowledge','yes')}>모임 기록에 질문</button></div>}
+        {showKnowledge ? <RoomKnowledgePanel key={`${uid}:${roomId}`} scope={knowledgeScope} onOpenEvidence={openKnowledgeEvidence}/> : <ConversationSummary key={`${uid}:${roomId}`} memory={summaryMemory} state={state} userId={uid} groupId={group.id} roomId={roomId} unreadAfter={summaryUnreadAfter} initialScope={reportSampleMode ? 'all' : form.scope === 'latest' ? 'latest' : undefined} sampleSummary={preparedSummary} aiEndpoint={reportSampleMode ? '' : undefined} onSource={jumpToMessage} onCreateTask={canWriteRoom ? action => publishAssistantAction(action, true) : undefined} onDraftNotice={canApply ? draft => { rememberSummaryReturn(); open('notice', draft); } : undefined} onViewActivity={activity ? () => { rememberSummaryReturn(); setModal(null); nav(`activity-${activity.id}`); } : undefined}/>}
 
       </div>;
     }

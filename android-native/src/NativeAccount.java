@@ -39,6 +39,12 @@ final class NativeAccount {
             if (this != current) throw new Failure(401);
             return new JSONTokener(postText(connect(path),body,6*1024*1024)).nextValue();
         }
+        JSONObject roomKnowledge(JSONObject body) throws Exception {
+            if(this!=current)throw new Failure(401);
+            HttpURLConnection http=connect("/api/room-knowledge");
+            http.setReadTimeout(35000);
+            return new JSONObject(postText(http,body,128*1024));
+        }
         Object read(String path, JSONObject body) throws Exception {
             try {
                 return request(path, body);

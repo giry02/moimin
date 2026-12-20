@@ -8,6 +8,7 @@ import { createAuth } from './auth.mjs';
 import { check, createGroups } from './groups.mjs';
 import { seedPublicPlaces } from './catalog.mjs';
 import { createAccountAi } from './ai.mjs';
+import { createRoomKnowledge, normalizeRoomKnowledgeRequest } from './room-knowledge.mjs';
 import { createLocalNotifications } from './notifications.mjs';
 import { createCloudRuntimeState } from '../cloud/runtime-state.mjs';
 import { createDayRouteHandler } from '../../../supabase/functions/moimin-day-route/index.ts';
@@ -71,12 +72,28 @@ export function createLocalApi(options={}) {
   CREATE TABLE IF NOT EXISTS business_search_global_daily(
     id INTEGER PRIMARY KEY CHECK(id=1), day INTEGER NOT NULL, requests INTEGER NOT NULL
   ) STRICT;
+  CREATE TABLE IF NOT EXISTS room_ai_daily(
+    uid TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    day INTEGER NOT NULL, requests INTEGER NOT NULL
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS room_ai_global_daily(
+    id INTEGER PRIMARY KEY CHECK(id=1), day INTEGER NOT NULL, requests INTEGER NOT NULL
+  ) STRICT;
   CREATE TABLE IF NOT EXISTS sample_catalog(
     section TEXT PRIMARY KEY, payload TEXT NOT NULL
   ) STRICT`);
   seedPublicPlaces(db, options.publicCatalogFile ?? process.env.MOIMIN_PUBLIC_CATALOG_FILE);
   const publicPlaces = db.prepare("SELECT payload FROM sample_catalog WHERE section='places' AND length(payload)<=2000000");
-  const ai = createAccountAi(db, auth, groups, { origin, readPlaces: () => JSON.parse(publicPlaces.get()?.payload ?? '[]'), ...options.ai });
+  const ai = createAccountAi(db, auth, groups, { origin, readPlaces: () => JSON.parse(publicPlaces.get()?.payload ?? '[]'), ...options.ai, cloud });
+  const roomKnowledge = createRoomKnowledge(db, groups, { now: options.now, generate: ai?.roomGenerate, timeoutMs: ai?.timeoutMs });
+  const takeRoomAiDaily=db.prepare(`INSERT INTO room_ai_daily(uid,day,requests) VALUES(?,?,1)
+    ON CONFLICT(uid) DO UPDATE SET day=excluded.day,
+      requests=CASE WHEN room_ai_daily.day=excluded.day THEN room_ai_daily.requests+1 ELSE 1 END
+    WHERE room_ai_daily.day<>excluded.day OR room_ai_daily.requests<30`);
+  const takeRoomAiGlobal=db.prepare(`INSERT INTO room_ai_global_daily(id,day,requests) VALUES(1,?,1)
+    ON CONFLICT(id) DO UPDATE SET day=excluded.day,
+      requests=CASE WHEN room_ai_global_daily.day=excluded.day THEN room_ai_global_daily.requests+1 ELSE 1 END
+    WHERE room_ai_global_daily.day<>excluded.day OR room_ai_global_daily.requests<500`);
   // Atomically share the daily budget across modes, sessions and process restarts.
   const takeDaily=db.prepare(`INSERT INTO route_daily(uid,day,requests) VALUES(?,?,1)
     ON CONFLICT(uid) DO UPDATE SET day=excluded.day,
@@ -288,6 +305,47 @@ export function createLocalApi(options={}) {
       return;
     }
     check(post,405);
+    if (path === '/api/room-knowledge') {
+      consume('room-knowledge:'+uid,6); consume('room-knowledge-ip:'+peer,24);
+      const input=normalizeRoomKnowledgeRequest(await bodyOf(req,4096));
+      check(auth.actor(req)?.id===uid,401,'ACCOUNT_CHANGED');
+      const evidence=roomKnowledge.retrieve(uid,input);
+      if(input.mode==='retrieve' || !roomKnowledge.modelAvailable || !evidence.length) {
+        res.end(JSON.stringify(roomKnowledge.result(evidence,input.mode==='answer' && !roomKnowledge.modelAvailable ? 'MODEL_NOT_CONFIGURED' : undefined)));
+        return;
+      }
+      const kstDay=Math.floor(((options.now ?? Date.now)()+9*3600000)/86400000);
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const userAllowed=takeRoomAiDaily.run(uid,kstDay).changes===1;
+        const globalAllowed=userAllowed && takeRoomAiGlobal.run(kstDay).changes===1;
+        if(!globalAllowed) {
+          db.exec('ROLLBACK');
+          res.end(JSON.stringify(roomKnowledge.result(evidence,'DAILY_AI_LIMIT')));
+          return;
+        }
+        db.exec('COMMIT');
+      } catch (error) { db.exec('ROLLBACK'); throw error; }
+      // Release the cloud database gate during model inference. On return,
+      // recheck the active session, exact room authorization and selected sources.
+      return async () => {
+        const disconnected=new AbortController();
+        const cancel=()=>{if(!res.writableEnded)disconnected.abort();};
+        res.once('close',cancel);
+        try {
+          if(res.destroyed) return;
+          const result=await roomKnowledge.answer(input.question,evidence,disconnected.signal);
+          const finalize=()=>{
+            if(res.destroyed) return;
+            check(auth.actor(req)?.id===uid,401,'ACCOUNT_CHANGED');
+            const latest=roomKnowledge.retrieve(uid,input);
+            const safe=JSON.stringify(latest)===JSON.stringify(evidence) ? result : roomKnowledge.result(latest,'SOURCE_CHANGED');
+            res.end(JSON.stringify(safe));
+          };
+          if(cloud) await serial(finalize); else finalize();
+        } finally { res.off('close',cancel); }
+      };
+    }
     if (path === '/api/planning-ai' || path === '/api/chat-ai') {
       check(ai && (path !== '/api/chat-ai' || ai.chatEnabled), 503, 'AI_NOT_CONFIGURED');
       consume('ai:' + uid, 6); consume('ai-ip:' + peer, 24);
@@ -379,8 +437,8 @@ export function createLocalApi(options={}) {
   }
   async function handle(req,res) {
     try {
-      if(cloud)await serial(()=>serve(req,res));
-      else await serve(req,res);
+      const continuation=cloud ? await serial(()=>serve(req,res)) : await serve(req,res);
+      if(typeof continuation==='function') await continuation();
       await res.localsCloudStreamDone;
     }catch(err){
       if(res.headersSent) { res.end(); return; }

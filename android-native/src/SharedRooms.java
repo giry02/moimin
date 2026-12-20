@@ -37,6 +37,7 @@ final class SharedRooms {
     private final Community gestures;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final ExecutorService requests=Executors.newSingleThreadExecutor();
+    private final ExecutorService knowledgeRequests=Executors.newSingleThreadExecutor();
     private final ExecutorService events=Executors.newSingleThreadExecutor();
     private final ExecutorService images=new ThreadPoolExecutor(2,2,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(24));
     private final LruCache<String,Bitmap> avatarPhotos=new LruCache<>(32);
@@ -55,7 +56,7 @@ final class SharedRooms {
     private boolean homeExpanded;
     private String homeRecruitRegion="",homeRecruitTopic="";
     private int oneOffView;
-    private String nextAlertMessage="";
+    private String nextAlertMessage="",nextKnowledgePost="";
     private JSONObject nextPushNotice;
     private String discoveryRegion="", discoveryTopic="";
     private static final int PICK_ATTACHMENT=4277;
@@ -78,7 +79,7 @@ final class SharedRooms {
         HttpURLConnection old=stream;
         if(old!=null) old.disconnect();
     }
-    void destroy(){stop();screen++;clearWriteFeedback();requests.shutdownNow();images.shutdownNow();events.shutdownNow();avatarPhotos.evictAll();ui.removeCallbacksAndMessages(null);}
+    void destroy(){stop();screen++;clearWriteFeedback();requests.shutdownNow();knowledgeRequests.shutdownNow();images.shutdownNow();events.shutdownNow();avatarPhotos.evictAll();ui.removeCallbacksAndMessages(null);}
     private boolean live(int epoch){return visible && epoch==streamEpoch && user==NativeAccount.current;}
     private void changed(){
         if(scheduled)return;scheduled=true;
@@ -2701,7 +2702,8 @@ final class SharedRooms {
         private JSONObject pushNotice;
         Timeline(boolean isChat){
             chat=isChat;
-            alertMessage=isChat?nextAlertMessage:"";
+            alertMessage=isChat?nextAlertMessage:nextKnowledgePost;
+            if(!isChat)nextKnowledgePost="";
             if (isChat) {
                 nextAlertMessage="";
                 pushNotice=nextPushNotice;
@@ -2719,7 +2721,7 @@ final class SharedRooms {
                 roomContext=a.limit(a.txt(activity.isEmpty()?"모임 전체 대화":"약속 대화",12,GRAY,false),1);
                 identity.addView(roomContext,MATCH,WRAP);
                 a.header.addView(identity,1,a.fill());
-                a.header.addView(a.action("sparkles","대화 정리",this::summary));
+                a.header.addView(a.action("sparkles","방 기록에 질문하기",this::roomKnowledge));
             }
             roomNav=a.col();body.addView(roomNav,MATCH,WRAP);
             filter=a.input("이 페이지에서 최근 30일 검색","",80);filter.setVisibility(View.GONE);
@@ -2947,6 +2949,34 @@ final class SharedRooms {
             new AlertDialog.Builder(a).setTitle("대화방 자료").setItems(new String[]{"공유 사진","관련 게시글"},
                 (dialog,index)->a.selectSharedTab(destination(index==0?"shared-album":"shared-board"))).setNegativeButton("닫기",null).show();
         }
+        private boolean currentRoom(){
+            return route.equals("shared-chat")&&gid.equals(group)&&aid.equals(activity)&&list!=null&&list.isAttachedToWindow()&&user==NativeAccount.current;
+        }
+        private void roomKnowledge(){
+            if(club==null||!joined(club)){a.toast("대화방 정보를 불러오는 중이에요.");return;}
+            new NativeRoomKnowledge(a,user,knowledgeRequests,group,activity,this::currentRoom,
+                this::openKnowledgeSource,this::summary,SharedRooms.this::expire).show();
+        }
+        private void openKnowledgeSource(JSONObject source){
+            if(!currentRoom()||!group.equals(source.optString("groupId")))return;
+            String id=source.optString("id"),kind=source.optString("kind"),sourceActivity=source.optString("activityId");
+            if(!ROOM_PART.matcher(id).matches()||!sourceActivity.isEmpty()&&!ROOM_PART.matcher(sourceActivity).matches())return;
+            if("appointment".equals(kind)){
+                if(!sourceActivity.isEmpty()&&(activity.isEmpty()||activity.equals(sourceActivity)))a.go("shared-activity:"+group+":"+sourceActivity);
+                return;
+            }
+            if(!activity.equals(sourceActivity))return;
+            if("message".equals(kind)){
+                for(JSONObject message:MainActivity.rows(items))if(id.equals(message.optString("id"))&&!message.optBoolean("deleted")){
+                    filter.setText("");alertMessage=id;render(false);return;
+                }
+                nextAlertMessage=id;a.refresh();
+                a.toast("최근 대화에서 못 찾으면 이전 기록을 확인해 주세요.");
+            }else if("notice".equals(kind)||"post".equals(kind)){
+                nextKnowledgePost=id;
+                a.selectSharedTab(destination("shared-board"));
+            }
+        }
         private void summary(){
             String[] headings={"날짜·장소","준비·예약","확인할 이야기"};
             String[][] words={{"날짜","시간","요일","장소","출구","시청","공원","역에서"},
@@ -3082,8 +3112,8 @@ final class SharedRooms {
                 }
             });
             int alertIndex=-1;
-            if(chat&&!alertMessage.isEmpty()&&!visible.isEmpty()){
-                for(int i=0;i<visible.size();i++)if(alertMessage.equals(visible.get(i).optString("id"))){alertIndex=i+controls;break;}
+            if(!alertMessage.isEmpty()&&!visible.isEmpty()){
+                for(int i=0;i<visible.size();i++)if(alertMessage.equals(visible.get(i).optString("id"))){alertIndex=i+(chat?controls:0);break;}
                 alertMessage="";
             }
             if(alertIndex>=0){

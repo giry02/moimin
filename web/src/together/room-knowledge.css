@@ -1,0 +1,32 @@
+.room-knowledge-tabs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+:is(.tg,.tg-sheet) .room-knowledge-tabs>button { border:0; border-bottom:2px solid var(--line); background:transparent; font-size:14px; min-height:44px; color:var(--muted); border-radius:0; white-space:normal; }
+:is(.tg,.tg-sheet) .room-knowledge-tabs>button[aria-pressed=true] { border-bottom-color:var(--ink); color:var(--ink); font-weight:700; }
+.room-knowledge { display:grid; gap:14px; min-width:0; color:var(--ink); padding:14px; border:1px solid var(--line); border-radius:12px; background:var(--paper,#fff); }
+.room-knowledge-intro,.room-knowledge-question,.room-knowledge-result { display:grid; gap:8px; min-width:0; }
+:is(.tg,.tg-sheet) .room-knowledge :is(h3,h4,p,blockquote) { margin:0; overflow-wrap:anywhere; }
+.room-knowledge h3 { font-size:17px; line-height:24px; }
+.room-knowledge p,.room-knowledge blockquote { font-size:14px; line-height:21px; }
+:is(.tg,.tg-sheet) .room-knowledge .room-knowledge-note,.room-knowledge-intro p { color:var(--muted); }
+.room-knowledge-question span { font-size:14px; font-weight:700; }
+:is(.tg,.tg-sheet) .room-knowledge-question textarea { min-width:0; width:100%; max-width:100%; min-height:88px; resize:vertical; }
+.room-knowledge-examples { display:flex; flex-wrap:wrap; gap:6px; }
+:is(.tg,.tg-sheet) .room-knowledge .room-knowledge-examples>button { min-height:36px; padding:6px 10px; font-size:12px; border-radius:9px; }
+.room-knowledge-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+:is(.tg,.tg-sheet) .room-knowledge-actions>button { display:flex; align-items:center; justify-content:center; gap:7px; min-width:0; white-space:normal; line-height:20px; min-height:44px; }
+:is(.tg,.tg-sheet) .room-knowledge-actions>.room-knowledge-answer { background:var(--ink); color:#fff; border-color:var(--ink); }
+.room-knowledge button:disabled { opacity:.5; }
+.room-knowledge-loading { display:flex; align-items:center; gap:8px; }
+.room-knowledge-loading span { flex:none; width:18px; height:18px; border:2px solid var(--line); border-top-color:var(--ink); border-radius:50%; animation:room-knowledge-spin .7s linear infinite; }
+@keyframes room-knowledge-spin { to { transform:rotate(360deg); } }
+@media(prefers-reduced-motion:reduce) { .room-knowledge-loading span { animation:none; } }
+.room-knowledge-error { padding:10px; border-radius:8px; background:#fff1ec; color:#914432; }
+.room-knowledge-result { padding-top:12px; border-top:1px solid var(--line); }
+.room-knowledge-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; }
+.room-knowledge-heading h4,.room-knowledge-result h4 { font-size:15px; line-height:21px; }
+.room-knowledge-heading small,.room-knowledge-evidence small { font-size:12px; color:var(--muted); }
+.room-knowledge-answer-text,.room-knowledge-evidence blockquote { white-space:pre-wrap; }
+.room-knowledge-evidence { display:grid; gap:8px; padding:0; margin:0; list-style:none; }
+.room-knowledge-evidence>li { display:grid; min-width:0; gap:6px; padding:12px; border-radius:10px; border:1px solid var(--line); overflow-wrap:anywhere; }
+.room-knowledge-evidence strong { font-size:14px; }
+:is(.tg,.tg-sheet) .room-knowledge-evidence blockquote { color:var(--ink); padding:0; border:0; }
+:is(.tg,.tg-sheet) .room-knowledge-evidence button { justify-self:start; display:inline-flex; align-items:center; gap:5px; min-height:44px; font-size:13px; }
