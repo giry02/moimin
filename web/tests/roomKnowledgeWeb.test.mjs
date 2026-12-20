@@ -38,3 +38,11 @@ test('AI fallback remains retrieval and room errors use actionable Korean messag
   assert.match(roomKnowledgeError(new ServiceError(429,'limit')),/잠시 후/);
   assert.match(roomKnowledgeError(new ServiceError(504,'timeout')),/기록 검색/);
 });
+
+test('place and budget retrieval evidence stay in the selected room',()=>{
+  const item={...message,id:'canonical-venue',kind:'place',label:'추천 장소'};
+  const budget={...message,id:'summary',kind:'budget',label:'예상 비용'};
+  assert.deepEqual(parseRoomKnowledgeResult({...retrieval,evidence:[item,budget]},scope).evidence,[item,budget]);
+  assert.throws(()=>parseRoomKnowledgeResult({...retrieval,evidence:[{...item,activityId:'other',roomId:'activity:other'}]},scope),ServiceError);
+  assert.throws(()=>parseRoomKnowledgeResult({...retrieval,evidence:[budget]},{...scope,activityId:'a-1'}),ServiceError);
+});

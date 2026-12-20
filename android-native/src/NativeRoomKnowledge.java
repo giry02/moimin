@@ -77,7 +77,7 @@ final class NativeRoomKnowledge {
         content.addView(question,MATCH,WRAP);
         app.gap(content,6);
         LinearLayout suggestions=app.strip(content);
-        for(String prompt:new String[]{"일정·장소?","준비할 일?","최근 공지?"}) {
+        for(String prompt:new String[]{"일정·장소?","준비할 일?","최근 공지?","8명 회식 장소·예산 추천"}) {
             suggestions.addView(app.chip(prompt,false,()->{if(question.isEnabled()){question.setText(prompt);question.setSelection(question.length());}}));
             app.gap(suggestions,6);
         }
@@ -198,7 +198,7 @@ final class NativeRoomKnowledge {
             if(!group.equals(relatedGroup)||!id.matches("[a-zA-Z0-9_-]{1,128}")||source.optString("excerpt").trim().isEmpty())continue;
             if("appointment".equals(kind)) {
                 if(!relatedActivity.matches("[a-zA-Z0-9_-]{1,128}")||!activity.isEmpty()&&!activity.equals(relatedActivity))continue;
-            }else if(!kind.matches("message|notice|post")||!activity.equals(relatedActivity))continue;
+            }else if(!kind.matches("message|notice|post|place|budget")||!activity.equals(relatedActivity))continue;
             evidence.add(source);
             if(evidence.size()==12)break;
         }
@@ -207,7 +207,7 @@ final class NativeRoomKnowledge {
 
     private void drawSource(JSONObject source) {
         String kind=source.optString("kind");
-        String type="appointment".equals(kind)?"약속":"notice".equals(kind)?"공지":"post".equals(kind)?"게시글":"대화";
+        String type="appointment".equals(kind)?"약속":"notice".equals(kind)?"공지":"post".equals(kind)?"게시글":"place".equals(kind)?"장소 추천":"budget".equals(kind)?"비용·조건":"대화";
         LinearLayout card=app.col();
         app.pad(card,12,10);
         card.setBackground(app.border(WHITE,12));
@@ -224,8 +224,10 @@ final class NativeRoomKnowledge {
         app.gap(card,6);
         card.addView(app.txt(source.optString("excerpt"),14,INK,false),MATCH,WRAP);
         app.gap(card,4);
-        String link="appointment".equals(kind)?"약속 열기":"message".equals(kind)?"대화에서 보기":"게시판에서 보기";
-        card.addView(app.link(link,TEAL,()->{if(active.getAsBoolean()){dialog.dismiss();openSource.accept(source);}}),MATCH,WRAP);
+        if(!"budget".equals(kind)){
+            String link="appointment".equals(kind)?"약속 열기":"message".equals(kind)?"대화에서 보기":"place".equals(kind)?"장소 상세":"게시판에서 보기";
+            card.addView(app.link(link,TEAL,()->{if(active.getAsBoolean()){dialog.dismiss();openSource.accept(source);}}),MATCH,WRAP);
+        }
         results.addView(card,MATCH,WRAP);
         app.gap(results,8);
     }

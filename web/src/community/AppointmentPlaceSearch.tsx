@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import { useBottomSheetDetail } from '../BottomSheet';
 import type { Place } from '../data';
-import PlaceAssistantSheet from '../PlaceAssistantSheet';
+import PlaceAssistantSheet, { type PlaceAssistantSheetProps } from '../PlaceAssistantSheet';
 import { placeSearchAiAvailable } from '../planningAiAvailability';
 import PublicPlaceFacts from './PublicPlaceFacts';
 
@@ -12,19 +12,20 @@ interface AppointmentPlaceSearchProps {
   region?: string;
   district?: string;
   selectedId?: string;
+  ragScope?: PlaceAssistantSheetProps['ragScope'];
   onSelect: (place: Place) => string | null;
 }
 
 /** Reuse the public place recommender without carrying private room or appointment information. */
-export default function AppointmentPlaceSearch({ places, prompt, region, district, selectedId, onSelect }: AppointmentPlaceSearchProps) {
+export default function AppointmentPlaceSearch({ places, prompt, region, district, selectedId, ragScope, onSelect }: AppointmentPlaceSearchProps) {
   const scopeKey = useId();
   const openDetail = useBottomSheetDetail();
   const [detailId, setDetailId] = useState('');
   const detail = places.find(place => place.id === detailId && !place.personal);
   return <div className="appointment-place-search">
-    {!detail && !placeSearchAiAvailable && <p className="place-assistant__hint" role="status">등록 장소의 조건과 특징을 비교해 고를 수 있어요.</p>}
+    {!detail && !placeSearchAiAvailable && !ragScope?.server && <p className="place-assistant__hint" role="status">등록 장소의 조건과 특징을 비교해 고를 수 있어요.</p>}
     <PlaceAssistantSheet active={!detail} inline places={places} initialRegion={region} initialDistrict={district}
-      initialPrompt={prompt || '함께 만날 장소'} onClose={() => setDetailId('')}
+      ragScope={ragScope} initialPrompt={prompt || '함께 만날 장소'} onClose={() => setDetailId('')}
       onOpenPlace={place => {
         if (openDetail) {
           openDetail({ title: place.name, description: place.hook || place.description, children: <PublicPlaceFacts place={place}/> });

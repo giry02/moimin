@@ -39,6 +39,20 @@ final class NativeAccount {
             if (this != current) throw new Failure(401);
             return new JSONTokener(postText(connect(path),body,6*1024*1024)).nextValue();
         }
+        JSONObject venuePreferences() throws Exception {
+            HttpURLConnection http=get("/api/rag/preferences","application/json");
+            try{return new JSONObject(responseText(http,1024*1024));}finally{http.disconnect();}
+        }
+        JSONObject venueAssessment(String path) throws Exception {
+            HttpURLConnection http=get(path,"application/json");
+            try{return new JSONObject(responseText(http,1024*1024));}finally{http.disconnect();}
+        }
+        JSONObject venueRecommendation(JSONObject body) throws Exception {
+            if(this!=current)throw new Failure(401);
+            HttpURLConnection http=connect("/api/rag/places/recommend");
+            http.setReadTimeout(35000);
+            return new JSONObject(postText(http,body,6*1024*1024));
+        }
         JSONObject roomKnowledge(JSONObject body) throws Exception {
             if(this!=current)throw new Failure(401);
             HttpURLConnection http=connect("/api/room-knowledge");

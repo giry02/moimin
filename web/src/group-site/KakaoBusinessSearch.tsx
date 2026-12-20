@@ -7,6 +7,9 @@ import GoogleDirectionsButton from '../GoogleDirectionsButton';
 import { useKakaoBusinessRegistration } from './kakaoBusinessRegistration';
 import { matchesRecommendationBusiness, searchDistanceMeters, type PlaceRecommendationConstraints, type PlaceSearchPosition } from '../placeRecommendationCriteria';
 import { formatPlaceSearchDistance } from '../placeSearchPresentation';
+import { useVenuePreference } from '../venuePreference';
+import { preparePlaceAssistant } from '../placeAssistantModel';
+import { venueCuisineCode } from '../venueRag';
 import './kakao-business-search.css';
 
 const categories = [
@@ -31,6 +34,7 @@ interface Props {
 export default function KakaoBusinessSearch({ userId, onLogin, initialQuery = '', initialCategory = '', autoSearch = false, embedded = false,
   onUsePlace, useLabel = '약속에 사용', allowSave = true, constraints, onPickPosition }: Props) {
   const registration = useKakaoBusinessRegistration();
+  const preference = useVenuePreference();
   const fieldId = useId();
   const [query, setQuery] = useState(initialQuery), [category, setCategory] = useState<KakaoCategory>(initialCategory);
   const [result, setResult] = useState<SearchResult | null>(null);
@@ -71,6 +75,12 @@ export default function KakaoBusinessSearch({ userId, onLogin, initialQuery = ''
         const rows = constraints ? data.results.filter(place => matchesRecommendationBusiness(place,constraints)) : data.results;
         if (constraints?.origin) rows.sort((left,right)=>(searchDistanceMeters(constraints.origin!,left)??Infinity)-(searchDistanceMeters(constraints.origin!,right)??Infinity));
         setResult({ ...data, results:rows });
+        if (!embedded && page===1 && preference?.preference?.enabled) {
+          const prepared = preparePlaceAssistant({prompt:trimmed},[]);
+          const categoryMap: Record<string,string> = {FD6:'FOOD',CE7:'CAFE',AD5:'STAY',CT1:'CULTURE',AT4:'LANDMARK',MT1:'SHOP',CS2:'SHOP'};
+          const trackedCategory = categoryMap[code] || (prepared.requestedKinds.length===1 ? prepared.cultureRequested?'CULTURE':prepared.requestedKinds[0] : 'ALL');
+          if (prepared.region || trackedCategory!=='ALL') preference.track({action:'SEARCH',region:prepared.region,category:trackedCategory,cuisine:venueCuisineCode(prepared.specificTerms.find(term=>term.type==='CUISINE')?.label)});
+        }
       }
     } catch (error) {
       if (!request.signal.aborted) {

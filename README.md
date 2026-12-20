@@ -6,6 +6,16 @@
 
 계정용 APK는 등록된 이메일과 비밀번호로 로그인합니다. [Vercel 클라우드 검수판](https://spotinmoim-cloud.vercel.app/)은 원격 Turso SQLite 데이터베이스와 비공개 Vercel Blob 사진 저장소를 사용합니다. HTTPS 계정 전용 APK는 같은 서버에 연결됩니다. 로컬 개발·검수는 기존 Docker 서버로도 실행할 수 있습니다. [Android 설정](android-native/README.md) · [데이터 이관 안내](web/server/cloud/MIGRATION.md)
 
+## AI·RAG 백엔드 인수인계
+
+로컬 모델 설치, 계정 API 실행, SQLite 영속 벡터 색인 적재·재색인, 실제 모델 검증까지 백엔드 담당자가 재현할 수 있습니다.
+
+- [AI·RAG 전체 설치 및 실행 매뉴얼](docs/AI_RAG_HANDOFF.md)
+- [장소·모임 추천 및 RAG 설계](docs/AI_RECOMMENDATION_KNOWLEDGE.md)
+- [Docker 실행 및 데이터 보관](docs/DOCKER.md)
+
+RAG 전용 실행은 `scripts/setup-local-ai.ps1`, `scripts/start-local-ai.ps1`, `scripts/start-local-rag-backend.ps1`을 사용합니다. 생성 모델 없이 벡터 색인과 검색부터 개발하려면 `scripts/start-local-rag-backend.ps1 -RetrievalOnly`로 실행합니다. 아래 기존 Windows 개발 명령은 별도 개발 경로입니다.
+
 ## Windows에서 시작하기
 
 Node.js 22.18 이상과 npm이 필요합니다. PowerShell에서 이 폴더를 연 뒤 실행합니다.

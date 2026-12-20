@@ -8,6 +8,7 @@ COPY shared ./shared
 COPY supabase/functions ./supabase/functions
 COPY web ./web
 COPY android-native/export.mjs ./android-native/export.mjs
+COPY scripts/rebuild-rag-index.mjs ./scripts/rebuild-rag-index.mjs
 ARG VITE_PLANNING_AI_ENDPOINT=
 ARG VITE_CHAT_AI_ENDPOINT=
 ENV SPOTLOG_GROUP_BASE=/ VITE_MOIMIN_BACKEND=local VITE_ACCOUNT_REVIEW_MODE=0
@@ -23,7 +24,10 @@ COPY --from=build /srv/moimin/package.json ./
 COPY --from=build /srv/moimin/web/group-site/dist ./web/group-site/dist
 COPY --from=build /srv/moimin/web/server ./web/server
 COPY --from=build /srv/moimin/web/src ./web/src
+COPY --from=build /srv/moimin/scripts/rebuild-rag-index.mjs ./scripts/rebuild-rag-index.mjs
 COPY --from=build /srv/moimin/shared ./shared
+COPY --from=build /srv/moimin/assets/semantic-search ./assets/semantic-search
+COPY --from=build /srv/moimin/node_modules/@huggingface/tokenizers ./node_modules/@huggingface/tokenizers
 COPY --from=build /srv/moimin/supabase/functions ./supabase/functions
 COPY --from=build /srv/moimin/sample-catalog ./sample-catalog
 RUN install -d -m 0700 -o node -g node /var/lib/moimin /var/lib/moimin-photos

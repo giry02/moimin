@@ -6,6 +6,7 @@ import type { EmptyPersonalTripRequest } from '../emptyPersonalTrip';
 import { getPlacePhotos } from '../PhotoPlaceCard';
 import { PhotoCredit } from '../PublicTourismCredit';
 import GoogleDirectionsButton from '../GoogleDirectionsButton';
+import type { PlaceAssistantSheetProps } from '../PlaceAssistantSheet';
 import AppointmentPlaceSearch from '../community/AppointmentPlaceSearch';
 import { publicPlaceRegion } from '../homeDiscovery';
 import { configuredPlanningAiEndpoint, PLANNING_AI_CANDIDATE_LIMIT, requestGroupDraftAi, requestTripDraftAi } from '../planningAiService';
@@ -28,6 +29,7 @@ export interface CreationPlannerPanelProps {
   initialPrompt?: string;
   initialName?: string;
   initialVenue?: Place;
+  ragScope?: PlaceAssistantSheetProps['ragScope'];
   initialSampleDraft?: boolean;
   allowedPurposes?: CreationPurpose[];
   submitLabel?: string;
@@ -60,7 +62,7 @@ type AiSuggestion = { brief: CreationBrief; plan: CreationPlan | null; groupDraf
 type DayChange = { count: number; patch: Partial<CreationBrief> };
 
 /** One click produces a page-memory draft. Only the explicit final save invokes the parent. */
-export default function CreationPlannerPanel({ places, initial, initialPrompt = '', initialName, initialVenue, initialSampleDraft = false, allowedPurposes, submitLabel, reviewOptions, cancelLabel = '취소', previewOnly = false, onLoginRequired, resumeDraft, resumeLocalDraft, onDraftChange, onCreateEmptyTrip, onReview, onCancel }: CreationPlannerPanelProps) {
+export default function CreationPlannerPanel({ places, initial, initialPrompt = '', initialName, initialVenue, ragScope, initialSampleDraft = false, allowedPurposes, submitLabel, reviewOptions, cancelLabel = '취소', previewOnly = false, onLoginRequired, resumeDraft, resumeLocalDraft, onDraftChange, onCreateEmptyTrip, onReview, onCancel }: CreationPlannerPanelProps) {
   const registration = useKakaoBusinessRegistration();
   const planningEndpoint = initialSampleDraft ? '' : configuredEndpoint;
   const availablePlaces = useMemo(() => previewOnly ? creationPreviewCatalog(places) : places, [places, previewOnly]);
@@ -567,7 +569,7 @@ export default function CreationPlannerPanel({ places, initial, initialPrompt = 
             {businessPickerOpen && registration && <KakaoBusinessSearch userId={registration.userId} onLogin={() => {}} embedded
               initialQuery={brief.region || ''} allowSave={false} useLabel="이곳으로 정하기" onUsePlace={chooseAppointmentPlace}/>}
             {venueAssistantOpen && <AppointmentPlaceSearch key={brief.region} places={brief.region ? catalog : publicPlaces} prompt={brief.prompt}
-              region={appointmentLocality?.region || undefined} district={appointmentLocality?.district || undefined} selectedId={venueId} onSelect={chooseAppointmentPlace}/>}
+              region={appointmentLocality?.region || undefined} district={appointmentLocality?.district || undefined} ragScope={ragScope} selectedId={venueId} onSelect={chooseAppointmentPlace}/>}
           </>}
           {plan.days.length > 1 && <div className="cplan-day-tabs" role="tablist" aria-label="여행 날짜">{plan.days.map(row => <button type="button" role="tab" aria-selected={row.day === (day?.day ?? 1)} key={row.day} onClick={() => { setActiveDay(row.day); setPicker(null); }}>DAY {row.day}<small>{row.placeIds.length}곳</small></button>)}</div>}
           {(!isAppointment || hasPlaces) && <div className="cplan-places">{day?.placeIds.length ? day.placeIds.map((id, index) => {

@@ -2136,6 +2136,10 @@ final class SharedRooms {
         venue.addView(place,a.fill());
         if(directions!=null)venue.addView(a.action("navigation",destination+" · 길찾기",directions));
         section.addView(venue,MATCH,WRAP);a.gap(section,8);
+        String venueId=event.optString("venuePlaceId");
+        if(joined(club)&&!venueId.isEmpty()&&a.find("places",venueId)!=null){
+            section.addView(a.btn("장소 후기·메뉴",false,()->a.venueKnowledge().assessment(club.optString("id"),event.optString("id"),venueId,destination)),MATCH,WRAP);a.gap(section,8);
+        }
         if(writable) {
             boolean ai=a.placeSearchUsesAI();
             TextView recommend=a.btn(ai?"AI로 만날 장소 찾기":"만날 장소 검색",false,()->appointmentPlacePicker(club,event,ai));
@@ -2264,6 +2268,9 @@ final class SharedRooms {
         String groupId=club.optString("id"), selectionLabel=canEdit?"만날 곳으로":"후보에 담기";
         Consumer<JSONObject> choose=place->chooseAppointmentPlace(club,event,place.optString("id"),canEdit?"SET_VENUE":"ADD_CANDIDATE",dialog);
         kakao.setOnClickListener(v->a.businessSearch().pick(query.getText().toString().trim(),groupId,selectionLabel,choose));
+        if(ai){a.gap(fields,8);TextView grounded=a.btn("후기·정산 근거로 추천",true,()->a.venueKnowledge().show(query.getText().toString(),selectedKind[0],groupId,event.optString("id"),
+            distance.apply(a.placeCriteria(query.getText().toString(),selectedKind[0])),id->chooseAppointmentPlace(club,event,id,canEdit?"SET_VENUE":"ADD_CANDIDATE",dialog)));
+            fields.addView(grounded,fields.indexOfChild(results));}
         Runnable find=()->{
             if(!search.isEnabled())return;
             String term=query.getText().toString().trim();
@@ -2966,7 +2973,10 @@ final class SharedRooms {
                 return;
             }
             if(!activity.equals(sourceActivity))return;
-            if("message".equals(kind)){
+            if("place".equals(kind)){
+                if(a.find("places",id)!=null)a.go("place:"+id);
+                else a.toast("등록 장소 정보를 다시 조회해 주세요.");
+            }else if("message".equals(kind)){
                 for(JSONObject message:MainActivity.rows(items))if(id.equals(message.optString("id"))&&!message.optBoolean("deleted")){
                     filter.setText("");alertMessage=id;render(false);return;
                 }

@@ -15,6 +15,12 @@ import { createDayRouteHandler } from '../../../supabase/functions/moimin-day-ro
 import { createPlaceDirectionsHandler } from '../../../supabase/functions/moimin-place-directions/index.ts';
 import { createBusinessSearch, normalizeBusinessSearch } from './business-search.mjs';
 import { createBusinessCatalog, createBusinessSelection, normalizeBusinessRegistration } from './business-catalog.mjs';
+import { createVenueEvidence } from './venue-evidence.mjs';
+import { createVenueKnowledge, venuePlaceDocument } from './venue-knowledge.mjs';
+import { createVenueAnswer } from './venue-answer.mjs';
+import { createSemanticKnowledge } from './semantic-knowledge.mjs';
+import { createPersistentSemanticIndex } from './persistent-semantic-index.mjs';
+import { createRagIndexSourceReader } from './rag-index-sources.mjs';
 
 async function bodyOf(req, max) {
   check(/^application\/json(?:;|$)/i.test(req.headers['content-type']||''),415);
@@ -84,8 +90,29 @@ export function createLocalApi(options={}) {
   ) STRICT`);
   seedPublicPlaces(db, options.publicCatalogFile ?? process.env.MOIMIN_PUBLIC_CATALOG_FILE);
   const publicPlaces = db.prepare("SELECT payload FROM sample_catalog WHERE section='places' AND length(payload)<=2000000");
+  const venueEvidence = createVenueEvidence(db, groups, { now: options.now });
+  const embedding = options.semanticKnowledge ?? (process.env.MOIMIN_RAG_SEMANTIC_ENABLED === '1' ? createSemanticKnowledge({ onError: options.onError }) : undefined);
+  const vectorIndex = options.vectorIndex ?? (embedding && options.persistentSemantic !== false
+    ? createPersistentSemanticIndex(db, { semanticKnowledge: embedding, now: options.now, onError: options.onError }) : undefined);
+  const semanticKnowledge = vectorIndex ?? embedding;
+  const indexSources = vectorIndex ? createRagIndexSourceReader(db, { now: options.now }) : undefined;
+  // Index committed source records. A recoverable embedding/index failure never
+  // makes a successful chat/review write appear unsuccessful; reads repair it.
+  function refreshVectors(collect) {
+    if (!vectorIndex) return;
+    try {
+      const documents = collect();
+      if (documents.length) vectorIndex.syncDocuments(documents);
+    } catch (error) { options.onError?.(error); }
+  }
+  const venueKnowledge = createVenueKnowledge({ venueEvidence, now: options.now, semanticKnowledge,
+    estimateBudget: (gid, aid, uid, params) => groups.read('moimin_settlement_estimate', {
+      p_group_id: gid, p_activity_id: aid, p_people: params.people, p_lines: params.lines, p_reserve_percent: params.reservePercent,
+    }, uid),
+  });
   const ai = createAccountAi(db, auth, groups, { origin, readPlaces: () => JSON.parse(publicPlaces.get()?.payload ?? '[]'), ...options.ai, cloud });
-  const roomKnowledge = createRoomKnowledge(db, groups, { now: options.now, generate: ai?.roomGenerate, timeoutMs: ai?.timeoutMs });
+  const roomKnowledge = createRoomKnowledge(db, groups, { now: options.now, generate: ai?.roomGenerate, timeoutMs: ai?.timeoutMs, venueKnowledge, semanticKnowledge });
+  const venueAnswer = createVenueAnswer({ generate: ai?.roomGenerate, timeoutMs: ai?.timeoutMs });
   const takeRoomAiDaily=db.prepare(`INSERT INTO room_ai_daily(uid,day,requests) VALUES(?,?,1)
     ON CONFLICT(uid) DO UPDATE SET day=excluded.day,
       requests=CASE WHEN room_ai_daily.day=excluded.day THEN room_ai_daily.requests+1 ELSE 1 END
@@ -226,6 +253,38 @@ export function createLocalApi(options={}) {
     timer=setTimeout(poll,5000);
     return done;
   }
+  // Private grounding calls share the existing durable per-account/global limit.
+  function reserveGroundedAnswer(uid) {
+    const kstDay=Math.floor(((options.now ?? Date.now)()+9*3600000)/86400000);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const userAllowed=takeRoomAiDaily.run(uid,kstDay).changes===1;
+      const globalAllowed=userAllowed && takeRoomAiGlobal.run(kstDay).changes===1;
+      db.exec(globalAllowed?'COMMIT':'ROLLBACK');
+      return globalAllowed;
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
+  }
+  // Release the DB gate while the model runs and check the current authorization
+  // and original evidence again before any answer crosses the network.
+  function groundedContinuation(req,res,uid,initial,generate,refresh,changed) {
+    return async () => {
+      const disconnected=new AbortController();
+      const cancel=()=>{if(!res.writableEnded)disconnected.abort();};
+      res.once('close',cancel);
+      try {
+        if(res.destroyed) return;
+        const result=await generate(disconnected.signal);
+        const finalize=()=>{
+          if(res.destroyed) return;
+          check(auth.actor(req)?.id===uid,401,'ACCOUNT_CHANGED');
+          const latest=refresh();
+          const safe=JSON.stringify(latest)===JSON.stringify(initial) ? result : changed(latest);
+          res.end(JSON.stringify(safe));
+        };
+        if(cloud) await serial(finalize); else finalize();
+      } finally { res.off('close',cancel); }
+    };
+  }
   async function serve(req,res) {
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Cache-Control','private, no-store');
@@ -304,7 +363,41 @@ export function createLocalApi(options={}) {
       else res.once('close',()=>streams.delete(s));
       return;
     }
+    if(path==='/api/rag/preferences') {
+      consume('rag-preference:'+uid,60); consume('rag-preference-ip:'+peer,120);
+      let result;
+      if(post) {
+        const input=await bodyOf(req,4096);
+        check(auth.actor(req)?.id===uid,401,'ACCOUNT_CHANGED');
+        result=venueEvidence.writePreference(uid,input);
+      } else result=venueEvidence.readPreferences(uid);
+      res.end(JSON.stringify(result)); return;
+    }
+    if(path==='/api/rag/assessment') {
+      consume('rag-assessment:'+uid,30); consume('rag-assessment-ip:'+peer,90);
+      let result;
+      if(post) {
+        const input=await bodyOf(req,16384);
+        check(auth.actor(req)?.id===uid,401,'ACCOUNT_CHANGED');
+        result=venueEvidence.writeAssessment(uid,input);
+        refreshVectors(()=>indexSources.afterAssessment(uid,input,result));
+      } else result=venueEvidence.readAssessment(uid,{groupId:url.searchParams.get('groupId'),activityId:url.searchParams.get('activityId') || '',placeId:url.searchParams.get('placeId')});
+      res.end(JSON.stringify(result));return;
+    }
     check(post,405);
+    if(path==='/api/rag/places/recommend') {
+      consume('rag-places:'+uid,12); consume('rag-places-ip:'+peer,36);
+      const input=await bodyOf(req,16384);
+      check(auth.actor(req)?.id===uid,401,'ACCOUNT_CHANGED');
+      check(input.mode===undefined || ['retrieve','answer'].includes(input.mode),400,'INVALID_VENUE_KNOWLEDGE_MODE');
+      const ranked=venueKnowledge.recommend(uid,input);
+      if(input.mode!=='answer' || !venueAnswer.modelAvailable || !venueAnswer.canAnswer(ranked)) {
+        res.end(JSON.stringify(input.mode==='answer'?venueAnswer.fallback(ranked,!venueAnswer.modelAvailable?'MODEL_NOT_CONFIGURED':'INSUFFICIENT_EVIDENCE'):ranked)); return;
+      }
+      if(!reserveGroundedAnswer(uid)) {res.end(JSON.stringify(venueAnswer.fallback(ranked,'DAILY_AI_LIMIT')));return;}
+      return groundedContinuation(req,res,uid,ranked,signal=>venueAnswer.answer(ranked,signal),
+        ()=>venueKnowledge.recommend(uid,input),latest=>venueAnswer.fallback(latest,'SOURCE_CHANGED'));
+    }
     if (path === '/api/room-knowledge') {
       consume('room-knowledge:'+uid,6); consume('room-knowledge-ip:'+peer,24);
       const input=normalizeRoomKnowledgeRequest(await bodyOf(req,4096));
@@ -314,37 +407,9 @@ export function createLocalApi(options={}) {
         res.end(JSON.stringify(roomKnowledge.result(evidence,input.mode==='answer' && !roomKnowledge.modelAvailable ? 'MODEL_NOT_CONFIGURED' : undefined)));
         return;
       }
-      const kstDay=Math.floor(((options.now ?? Date.now)()+9*3600000)/86400000);
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        const userAllowed=takeRoomAiDaily.run(uid,kstDay).changes===1;
-        const globalAllowed=userAllowed && takeRoomAiGlobal.run(kstDay).changes===1;
-        if(!globalAllowed) {
-          db.exec('ROLLBACK');
-          res.end(JSON.stringify(roomKnowledge.result(evidence,'DAILY_AI_LIMIT')));
-          return;
-        }
-        db.exec('COMMIT');
-      } catch (error) { db.exec('ROLLBACK'); throw error; }
-      // Release the cloud database gate during model inference. On return,
-      // recheck the active session, exact room authorization and selected sources.
-      return async () => {
-        const disconnected=new AbortController();
-        const cancel=()=>{if(!res.writableEnded)disconnected.abort();};
-        res.once('close',cancel);
-        try {
-          if(res.destroyed) return;
-          const result=await roomKnowledge.answer(input.question,evidence,disconnected.signal);
-          const finalize=()=>{
-            if(res.destroyed) return;
-            check(auth.actor(req)?.id===uid,401,'ACCOUNT_CHANGED');
-            const latest=roomKnowledge.retrieve(uid,input);
-            const safe=JSON.stringify(latest)===JSON.stringify(evidence) ? result : roomKnowledge.result(latest,'SOURCE_CHANGED');
-            res.end(JSON.stringify(safe));
-          };
-          if(cloud) await serial(finalize); else finalize();
-        } finally { res.off('close',cancel); }
-      };
+      if(!reserveGroundedAnswer(uid)) {res.end(JSON.stringify(roomKnowledge.result(evidence,'DAILY_AI_LIMIT')));return;}
+      return groundedContinuation(req,res,uid,evidence,signal=>roomKnowledge.answer(input.question,evidence,signal),
+        ()=>roomKnowledge.retrieve(uid,input),latest=>roomKnowledge.result(latest,'SOURCE_CHANGED'));
     }
     if (path === '/api/planning-ai' || path === '/api/chat-ai') {
       check(ai && (path !== '/api/chat-ai' || ai.chatEnabled), 503, 'AI_NOT_CONFIGURED');
@@ -381,6 +446,7 @@ export function createLocalApi(options={}) {
         if(cloud && input.groupId) runtime.record({groupId:input.groupId,kind:'business-place'});
         db.exec('COMMIT');
       } catch(error) { db.exec('ROLLBACK'); throw error; }
+      refreshVectors(()=>[venuePlaceDocument(place)].filter(Boolean));
       if(input.groupId && !cloud) broadcast({groupId:input.groupId,kind:'business-place'});
       res.end(JSON.stringify({place})); return;
     }
@@ -429,6 +495,13 @@ export function createLocalApi(options={}) {
     }
     if(write) {
       const change=await groups.command(user,data);
+      refreshVectors(()=>indexSources.afterCommand(change,data.p_data));
+      if (data.p_action === 'arrival') {
+        // A confirmed arrival is optional recommendation evidence. A failure in
+        // recording it must not roll back or misreport the successful arrival.
+        try { venueEvidence.recordArrival(uid,data.p_group_id,data.p_data?.activityId); }
+        catch (error) { options.onError?.(error); }
+      }
       if (!cloud && change.kind !== 'mark-read') broadcast(change);
       if (change.kind === 'send' || change.kind === 'post') notify();
       if(cloud && change.kind!=='mark-read')deferTask(()=>groups.collect());
@@ -462,7 +535,7 @@ export function createLocalApi(options={}) {
     await new Promise(done=>server.close(done));
     await closed;
   }
-  return {server,db,auth,groups,close,handle};
+  return {server,db,auth,groups,close,handle,vectorIndex};
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href) {
   const api=createLocalApi();

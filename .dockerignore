@@ -31,5 +31,6 @@
 android-native/*
 !android-native/export.mjs
 web/tests
-scripts
+scripts/*
+!scripts/rebuild-rag-index.mjs
 docs

@@ -35,14 +35,14 @@ Android 1.1.11에는 공유 정산의 월별 목록·달력과 항목별 예상 
 | 로그인·보안 | 이메일 인증·세션, 카카오·네이버·구글·애플 OAuth 연동 구조, Android Keystore, 서버 측 권한 검사. 인증 메일 및 소셜 로그인은 운영 제공사 설정이 필요합니다. |
 | 실시간·알림 | Server-Sent Events(SSE), 커서 페이지네이션, 태그·답장·공지 알림. Vercel에서는 DB 변경 이력과 만료되는 요청 제한을 인스턴스 간 공유합니다. 웹 VAPID 푸시 및 Android FCM 연동 구조가 있습니다. |
 | 지도·위치 | Android 위치 권한 및 위치 조회, 카카오 지도·모빌리티 경로, MapLibre GL 6.5.0 웹 지도, Android 네이티브 지도 렌더링 및 OSM 미리보기. 공급자 키와 이용 권한은 운영 서버에서 설정합니다. |
-| AI | 기기·브라우저의 한국어 임베딩 모델(kor-static-embedding-64)로 모임과 장소를 검색합니다. 추가 일정 생성 및 대화 요약은 [OpenAI 호환 모델 게이트웨이](web/server/planningAiGateway.mjs)로 연결할 수 있습니다. [모델 출처](assets/semantic-search/NOTICE.md). 모임 질문·기록 검색은 [AI·RAG 인수인계](docs/AI_RAG_HANDOFF.md)를 참조합니다. |
+| AI·RAG | 한국어 64차원 임베딩(`kor-static-embedding-64`), SQLite 영속 벡터 색인(`rag_vector_documents`), 권한 필터와 코사인 유사도, 후기·메뉴·정산 근거 기반 추천, Qwen3-4B-Instruct-2507 로컬 llama.cpp 추론 서버. [모델 출처](assets/semantic-search/NOTICE.md) · [AI·RAG 설치·실행 매뉴얼](docs/AI_RAG_HANDOFF.md) · [추천 설계](docs/AI_RECOMMENDATION_KNOWLEDGE.md) |
 | 정산·영수증 | SQLite 공유 정산, N분의 1 분담·예치금·최종 송금 내역, 영수증 파일 등록. 웹 Tesseract.js 7.0.0 한국어·영어 OCR. [공유 정산 API](web/server/local/settlements.mjs) |
 | 컨테이너 | Docker Compose, Node.js 24 Bookworm Slim 이미지, 데이터·사진 볼륨, HTTP 상태 검사. [실행](docs/DOCKER.md) |
 | 소스·배포 | GitHub main, Actions Pages 워크플로 및 APK 릴리스. [Pages 설정](.github/workflows/deploy-pages.yml)은 공개 웹 호환 모드를 사용합니다. 자체 SQLite API는 서버 운영 환경에서 구동합니다. |
 
 ## 로컬 실행과 검증
 
-저장소 루트에서 실행합니다. Windows에서는 `npm run setup` 다음 `npm run dev`로 웹 5217과 API 8793을 시작합니다. AI와 카카오를 제외하고 검수하려면 `npm run dev -- -WithoutAi -WithoutDirections`를 사용합니다. [웹 열기](http://127.0.0.1:5217/)
+저장소 루트에서 실행합니다. AI 모델과 영속 벡터 색인을 포함한 백엔드는 [전용 설치·실행 매뉴얼](docs/AI_RAG_HANDOFF.md)을 따릅니다. 기존 웹 개발 환경은 Windows에서 `npm run setup` 다음 `npm run dev`로 웹 5217과 API 8793을 시작합니다. AI와 카카오를 제외하고 검수하려면 `npm run dev -- -WithoutAi -WithoutDirections`를 사용합니다. [웹 열기](http://127.0.0.1:5217/)
 
 다른 환경에서는 `npm ci` 후 두 터미널에서 각각 `npm run serve:local`과 `npm run dev:web`을 실행합니다. 빌드 결과를 확인할 때도 API를 실행하고 `npm run build`와 `npm run preview`를 사용합니다. 원격 서버가 필요한 설정을 생략해도 외부 계정으로 자동 접속하지 않습니다.
 

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { createLocalApi } from '../server/local/server.mjs';
+import { groundedMoneyClaims } from '../server/local/venue-answer.mjs';
 
 const origin = 'http://127.0.0.1:5217';
 const groupId = 'private-knowledge';
@@ -19,7 +20,9 @@ async function fixture(t, ai, cloud = false) {
   const directory = mkdtempSync(join(tmpdir(), 'moimin-room-knowledge-'));
   const publicCatalogFile = join(directory, 'seed.json');
   writeFileSync(publicCatalogFile, JSON.stringify({ places: [{ id: 'library', name: '도서관', area: '서울', address: '서울', kind: 'LANDMARK',
-    image: 'media/catalog/places/library.jpg', description: '공개 장소 설명', tags: ['독서'] }] }));
+    image: 'media/catalog/places/library.jpg', description: '공개 장소 설명', tags: ['독서'] },
+    { id: 'bbq-seoul', name: '서울 삼겹살 식당', area: '서울 마포구', address: '서울 마포구', kind: 'FOOD', image: '', description: '삼겹살', tags: ['고기'], lat: 37.55, lng: 126.91, locationVerified: true },
+    { id: 'bbq-busan', name: '부산 삼겹살 식당', area: '부산 해운대구', address: '부산 해운대구', kind: 'FOOD', image: '', description: '삼겹살', tags: ['고기'] }] }));
   const api = createLocalApi({ directory, origin, publicCatalogFile, ai, ...(cloud && {
     cloud: true, db: new DatabaseSync(join(directory, 'data.sqlite')),
     mediaStorage: { async put() {}, async read() { return null; }, async remove() {} },
@@ -233,4 +236,85 @@ test('Gemini without explicit development opt-in or in cloud mode has no provide
     await command(owner, 'publish', group);
     assert.equal((await read(owner, '삼각대')).modelAvailable, false);
   }
+});
+
+
+test('place and cost RAG share the same authenticated recommendation with the exact room', async t => {
+  const { account, command, call, read } = await fixture(t, { modelUrl: '' });
+  const owner = await account('venue-owner'), guest = await account('venue-guest');
+  await command(owner, 'publish', group);
+  const aid = 'venue-activity';
+  await command(owner, 'create-appointment', { id: aid, title: '저녁 회식', kind: 'MEETUP' });
+  await command(owner, 'send', { id: randomUUID(), body: '서울에서 회식은 삼겹살이 좋겠어요.', activityId: aid });
+  const question = '서울 마포구에서 8명 삼겹살 회식 장소 추천, 1인당 4만원 예상 비용';
+  const input = { groupId, activityId: aid, question, limit: 3 };
+  const response = await call('rag/places/recommend', input, owner);
+  assert.equal(response.status, 200, await response.clone().text());
+  const ranked = await response.json();
+  assert.deepEqual(ranked.candidates.map(row => row.place.id), ['bbq-seoul']);
+  assert.equal(ranked.criteria.people, 8);
+  assert.equal(ranked.criteria.budgetPerPerson, 40_000);
+  const result = await read(owner, question, aid, 'retrieve');
+  assert(result.evidence.some(source => source.kind === 'place' && source.id === 'bbq-seoul' && source.groupId === groupId && source.activityId === aid));
+  assert(result.evidence.some(source => source.kind === 'budget' && source.excerpt.includes('8명') && !source.excerpt.includes('NaN')));
+  assert(!result.evidence.some(source => source.id === 'bbq-busan'));
+  assert.equal((await call('rag/places/recommend', input, guest)).status, 403);
+  assert.equal((await call('rag/places/recommend', input)).status, 401);
+  assert.equal((await call('rag/places/recommend', { ...input, activityId: 'not-an-activity' }, owner)).status, 403);
+  const ordinary = await read(owner, '대화 요약해줘', aid, 'retrieve');
+  assert(ordinary.evidence.every(source => !['place','budget'].includes(source.kind)));
+});
+
+
+test('tagged member questions retrieve only their authorized room records using their visible nickname', async t => {
+  const { account, command, read } = await fixture(t, { modelUrl: '' });
+  const owner = await account('speaker-owner'), member = await account('speaker-member');
+  await command(owner, 'publish', group);
+  await command(member, 'join', { revision: 1, joinMode: 'APPROVAL', nickname: '민수' });
+  await command(owner, 'approve', { userId: member.id });
+  await command(owner, 'create-appointment', { id: 'another-room', title: '별도 일정', kind: 'MEETUP' });
+  const id = randomUUID();
+  await command(member, 'send', { id, body: '준비물은 물병' });
+  await command(owner, 'send', { id: randomUUID(), body: '준비물은 우산' });
+  await command(member, 'send', { id: randomUUID(), body: '준비물은 별도 약속 가방', activityId: 'another-room' });
+  const result = await read(owner, '@민수 준비물 요약', '', 'retrieve');
+  assert.deepEqual(result.evidence.map(source => source.id), [id]);
+  assert.equal(result.evidence[0].authorName, '민수');
+  assert.doesNotMatch(JSON.stringify(result.evidence), /우산|별도 약속 가방/);
+});
+
+
+test('venue generation consumes scoped ranked evidence, never changes the result facts, rejects invented citations or prices', async t => {
+  let reply={answer:'첫 번째 후보의 모임 후기와 예약 조건을 확인하세요.',refs:[1]};
+  const {account,command,call,db}=await fixture(t, {modelUrl:'https://trusted-model.example.test/v1/chat/completions',enableRoom:true,
+    fetchImpl:async (url,init)=>{
+      const request=JSON.parse(init.body),data=JSON.parse(request.messages[1].content);
+      assert.equal(request.response_format.json_schema.name,'venue_knowledge');
+      assert(data.sources.every(row=>!('placeId' in row)));
+      assert.doesNotMatch(JSON.stringify(data),/bbq-busan|회원 비밀 메모/u);
+      return completion(reply);
+    }});
+  const owner=await account('venue-generation-owner'),outsider=await account('venue-generation-outsider');
+  await command(owner,'publish',group);
+  const input={groupId,question:'서울 마포구에서 8명 삼겹살 회식 장소 추천, 1인당 4만원 예상 비용',limit:3};
+  const raw=await call('rag/places/recommend',input,owner);assert.equal(raw.status,200);const ranked=await raw.json();
+  const request=()=>call('rag/places/recommend',{...input,mode:'answer'},owner);
+  assert.equal((await call('rag/places/recommend',{...input,mode:'answer'},outsider)).status,403);
+  const response=await request();assert.equal(response.status,200);const result=await response.json();
+  assert.equal(result.ai.mode,'generated');assert.equal(result.ai.references[0].placeId,'bbq-seoul');
+  const {ai,...same}=result;assert.deepEqual(same,ranked);
+  reply={answer:'근거 없는 장소입니다.',refs:[99]};
+  assert.equal((await (await request()).json()).ai.reason,'INVALID_MODEL_RESULT');
+  reply={answer:'실제 가격은 999,999원입니다.',refs:[1]};
+  assert.equal((await (await request()).json()).ai.reason,'INVALID_MODEL_RESULT');
+  db.prepare('UPDATE room_ai_daily SET requests=30 WHERE uid=?').run(owner.id);
+  assert.equal((await (await request()).json()).ai.reason,'DAILY_AI_LIMIT');
+});
+
+
+test('grounded won claims accept common Korean compound units and reject unknown amounts',()=>{
+  assert(groundedMoneyClaims('1인 2만5000원, 2만5천원, 25,000원',['1인 25,000원']));
+  assert(groundedMoneyClaims('2~3만원',['20,000원~30,000원']));
+  assert(!groundedMoneyClaims('1인 2만6000원',['1인 25,000원']));
+  assert(!groundedMoneyClaims('99,000원~100,000원',['100,000원']));
 });

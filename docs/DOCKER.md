@@ -85,6 +85,17 @@ services:
 - 장소 추천과 모임·일정 초안을 웹에서 연결하려면 빌드할 때 `VITE_PLANNING_AI_ENDPOINT=/api/planning-ai`를 지정합니다.
 - 대화 요약·검색과 후기 초안 도우미를 켜려면 `MOIMIN_CHAT_AI_ENABLED=1`과 `VITE_CHAT_AI_ENDPOINT=/api/chat-ai`를 함께 지정합니다. 요청한 사용자의 세션, 모임 가입 상태, 선택한 원문을 서버에서 검사합니다. 원문 요청을 보낼 모델의 운영 정책을 확인한 뒤 활성화합니다.
 - 모임 질문·기록 검색은 모델 설정 없이 사용할 수 있습니다. 승인된 모델의 근거 기반 생성 답변은 `MOIMIN_ROOM_AI_ENABLED=1`로 설정합니다. Gemini 합성 데이터 개발 검수는 `MOIMIN_AI_PROVIDER=gemini`, `MOIMIN_AI_GEMINI_DEVELOPMENT_ENABLED=1`, 공식 호환 주소, 발급한 모델명과 서버 키를 로컬 환경에 설정합니다. [AI·RAG 인수인계](AI_RAG_HANDOFF.md)
+- `MOIMIN_RAG_SEMANTIC_ENABLED=1`은 한국어 임베딩 및 SQLite 영속 벡터 색인을 사용합니다. 기본 Compose 설정은 켜져 있으며 원본과 색인은 같은 `moimin-data` 볼륨에 저장됩니다. 생성 모델 없이 근거 검색과 비용 계산을 사용할 수 있습니다.
+- 기존 DB의 초기 적재 또는 재색인은 서버를 중지하고 아래 유지 관리 명령으로 수행합니다. 지정된 볼륨의 원본 데이터를 변경하지 않습니다.
+
+```sh
+docker compose stop moimin
+docker compose run --rm --no-deps moimin node scripts/rebuild-rag-index.mjs --data /var/lib/moimin --stats
+docker compose run --rm --no-deps moimin node scripts/rebuild-rag-index.mjs --data /var/lib/moimin --batch 128
+docker compose up -d --wait
+```
+
+파생 벡터를 초기화해 완전히 다시 계산하려면 DB 백업 후 정지 상태에서 위 두 번째 유지 관리 호출의 `--batch 128` 대신 `--reset`을 지정합니다. 초기화는 벡터 테이블에만 적용됩니다. 생성 모델 서버는 별도 운영하며 승인된 HTTPS OpenAI 호환 API를 연결합니다. [로컬 Qwen 설치 및 RAG 실행](AI_RAG_HANDOFF.md)
 - 모델 키는 런타임의 서버 환경에만 설정합니다. 모델 공급자가 정해지지 않은 환경에서는 브라우저·기기의 기본 도구를 사용할 수 있습니다.
 
 ## 팀에서 HTTPS로 연결

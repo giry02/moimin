@@ -45,6 +45,12 @@ final class NativePlaceDistance {
 
     boolean hasOrigin() { return Double.isFinite(lat) && Double.isFinite(lng); }
 
+    void inherit(PlaceRecommendation.Criteria criteria) {
+        if(criteria==null||!criteria.hasOrigin())return;
+        lat=criteria.originLat;lng=criteria.originLng;radiusKm=criteria.radiusKm;
+        originName="선택한 기준 위치";updateControls();
+    }
+
     PlaceRecommendation.Criteria apply(PlaceRecommendation.Criteria criteria) {
         if(!automaticHint.isEmpty()&&!automaticHint.equals(criteria.originHint)){
             originName=automaticHint="";lat=lng=Double.NaN;radiusKm=0;updateControls();

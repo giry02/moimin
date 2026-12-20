@@ -204,9 +204,12 @@ public final class MainActivity extends NativeUi {
         updated.put(place);
         catalogRevision++;
         put(state,"places",updated);
-        if(bookmark && !has(bookmarks(),id))bookmarks().put(id);
+        if(bookmark && !has(bookmarks(),id)) {
+            bookmarks().put(id);venueKnowledge().preference("SAVE",id);
+        }
         save();
     }
+    NativeVenueKnowledge venueKnowledge() { return new NativeVenueKnowledge(this,account,io); }
     NativeBusinessSearch businessSearch() { return new NativeBusinessSearch(this,account,io); }
     boolean canSearchBusinesses() { return account!=null && account==NativeAccount.current; }
     PlaceRecommendation.Criteria placeCriteria(String query,String kind) { return PlaceRecommendation.parse(query,kind,rows("places")); }
@@ -1164,6 +1167,10 @@ public final class MainActivity extends NativeUi {
                 page.addView(txt(!criteria.issue.isEmpty()?criteria.issue:(criteria.originHint.isEmpty()?"거리 조건에 사용할 현재 위치나 기준 장소를 선택해 주세요.":"거리 기준 장소를 골라 주세요. 요청한 위치: "+criteria.originHint),14,GRAY,false));return;
             }
             if(!criteria.unverifiedNote().isEmpty()){page.addView(txt(criteria.unverifiedNote(),12,GRAY,false));gap(page,8);}
+            if(canSearchBusinesses()) {
+                page.addView(btn("후기·예산 근거로 추천",true,()->venueKnowledge().show(field.getText().toString(),placeKind,"","",criteria,null)),MATCH,WRAP);
+                gap(page,8);
+            }
             list=recommendedPlaces(criteria);
         }else{criteria=null;list=ranked(search,false,"");list.removeIf(x->!matchesGroupFilter(x));}
         boolean liveBusinesses=places && canSearchBusinesses() && (!placeSearch.isEmpty()||!placeKind.isEmpty()) && !criteria.searchQuery().isEmpty();
@@ -1465,7 +1472,7 @@ public final class MainActivity extends NativeUi {
         JSONArray saved=bookmarks();boolean exists=has(saved,id);
         if(exists){for(int i=0;i<saved.length();i++)if(id.equals(saved.optString(i))){saved.remove(i);break;}}
         else saved.put(id);
-        save();toast(exists?"저장 목록에서 뺐어요.":"마이의 저장한 장소에 담았어요.");
+        save();venueKnowledge().preference(exists?"UNSAVE":"SAVE",id);toast(exists?"저장 목록에서 뺐어요.":"마이의 저장한 장소에 담았어요.");
     }
     private void placeRow(LinearLayout page,JSONObject p){placeRow(page,p,null);}
     private void placeRow(LinearLayout page,JSONObject p,PlaceRecommendation.Criteria criteria){
@@ -1509,6 +1516,7 @@ public final class MainActivity extends NativeUi {
         TextView b=btn(saved?"저장됨":"장소 저장",false,()->{togglePlace(id);refresh();});withIcon(b,saved?"circlecheck":"bookmark",saved?RED:INK,17);
         actions.addView(b,fill());gap(actions,8);TextView nav=btn("길찾기",true,()->map(p,p.optString("name")));withIcon(nav,"navigation",WHITE,17);actions.addView(nav,fill());page.addView(actions,MATCH,WRAP);
         gap(page,8);page.addView(btn("약속에 사용하기",false,()->chooseAppointment(p)),MATCH,WRAP);
+        if(canSearchBusinesses()){gap(page,8);page.addView(btn("방문 기록",false,()->venueKnowledge().visit(id)),MATCH,WRAP);}
         gap(page,16);
         for(JSONObject post:rows("posts"))for(JSONObject rating:rows(post.optJSONArray("placeRatings")))if(rating.optString("placeId").equals(id)&&joined(find("groups",post.optString("groupId")))){
             option(page,"star",rating.optInt("rating")+"점  ·  "+post.optString("title"),clean(post.optString("body").split("\n")[0]),()->go("board:"+post.optString("groupId")));
@@ -1557,6 +1565,7 @@ public final class MainActivity extends NativeUi {
         option(page,"users","가입 신청 관리","받은 신청과 내 신청 내역",()->go(signedIn()?"requests":"login"));
         line(page);
         option(page,"bookmark","저장한 장소",null,()->go(signedIn()?"saved":"login"));
+        if(canSearchBusinesses())option(page,"sparkles","개인 추천 활용 설정","검색·방문 기록 사용 및 공개 평가 관리",()->venueKnowledge().settings());
         line(page);
         option(page,"sparkles","AI 장소 추천",null,()->go("places"));
         line(page);
@@ -1567,7 +1576,7 @@ public final class MainActivity extends NativeUi {
         if(signedIn()){line(page);option(page,"logout","로그아웃","이 기기에 저장한 내용은 유지돼요.",this::signOut);}
         if (!signedIn()) return;
         gap(page,16);page.addView(txt(review?"체험 계정으로 이용 중이에요. 모임 가입, 대화, 글과 약속은 이 기기에만 저장돼요."
-            :"서버 계정으로 로그인했어요. 저장한 장소와 내 동네 설정은 이 기기에만 남아요.",13,GRAY,false));
+            :"서버 계정으로 로그인했어요. 이 기기의 보관함과 내 동네 설정을 사용할 수 있어요.",13,GRAY,false));
     }
     private void accountRequests() {
         LinearLayout page = scroll(screen("가입 신청 관리", true));

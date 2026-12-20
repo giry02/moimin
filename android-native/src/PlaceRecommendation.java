@@ -188,7 +188,9 @@ final class PlaceRecommendation {
         }
         if(radiusCount>1)issue="거리 조건은 한 가지로 입력해 주세요.";
         boolean near=radiusCount>0||NEAR.matcher(text).find();
-        String cleaned=RADIUS.matcher(text).replaceAll(" ").replaceAll("\\d+\\s*박\\s*\\d+\\s*일", " ").replaceAll("\\d+(?:[.]\\d+)?\\s*(?:만원|천원|원|명|인|개|곳|군데|분|시|일|차|박)(?=$|[\\s.,!?]|이내|이상|정도)"," ");
+        String localityText=text.replaceAll("(?:1\\s*인(?:당)?|인당|총)\\s*예산(?=\\s|$)"," ")
+            .replaceAll("예산\\s*(?:은|이|을|으로)?(?=\\s*[\\d,]+(?:[.]\\d+)?\\s*(?:만|천)?\\s*원)"," ");
+        String cleaned=RADIUS.matcher(localityText).replaceAll(" ").replaceAll("\\d+\\s*박\\s*\\d+\\s*일", " ").replaceAll("\\d+(?:[.]\\d+)?\\s*(?:만원|천원|원|명|인|개|곳|군데|분|시|일|차|박)(?=$|[\\s.,!?]|이내|이상|정도)"," ");
         List<String> raw=tokens(cleaned);List<String> words=new ArrayList<>();for(String token:raw)words.add(stripParticle(token));
         boolean[] used=new boolean[words.size()];
         LinkedHashSet<String> regions=new LinkedHashSet<>();

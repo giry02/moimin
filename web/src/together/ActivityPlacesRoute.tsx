@@ -127,6 +127,7 @@ function ActivityPlacesBody({ state, userId, groupId, activityId, places, onActi
       <fieldset disabled={assistantStale || busy}>
         <Suspense fallback={<p className="activity-venue-search-note" role="status">장소 추천을 여는 중…</p>}><MeetingPlaceAssistant inline active={!assistantStale && !detail} places={catalog}
           initialRegion={meetingSearch.region} initialDistrict={meetingSearch.district} initialOriginId={meetingSearch.originId} initialPrompt="함께 만날 장소를 찾아줘"
+          ragScope={{groupId,activityId,server:group.sourceKind==='SERVER',people:Object.values(activity.participants).filter(status=>status==='JOINED').length || undefined,purpose:activity.kind==='TRIP'?'GROUP_TRIP':group.kind==='FAMILY'?'FAMILY':group.kind==='FRIENDS'?'FRIENDS':undefined}}
           onOpenPlace={openPlace} onClose={() => setAssistantRevision(null)}
           selection={{ scopeKey: `${userId}:${groupId}:${activityId}:${assistantRevision}:${canEdit ? 'confirm' : 'propose'}`, contextLabel: canEdit ? '이 약속 · 만나는 장소' : '이 약속 · 장소 제안', label: canEdit ? '이곳으로 정하기' : '장소 제안하기',
             selectedIds: canEdit ? activity.venuePlaceId ? [activity.venuePlaceId] : [] : [...(activity.placeCandidateIds ?? []), ...(activity.venuePlaceId ? [activity.venuePlaceId] : [])], reasonLabel: '추천 근거',

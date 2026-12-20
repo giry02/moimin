@@ -808,6 +808,7 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
     };
     const props: RoomBusinessWorkspaceProps = {
       state, userId: uid, groupId: selectedGroup.id, activityId: selectedActivity?.id, places, onSavePlace, initialTab,
+      serverAssessment:Boolean(serverRoomTools(selectedGroup.id) && (!selectedActivity || cloudGroups?.isSharedActivity(selectedActivity.id))),
       onAddCandidate: writable ? (placeId, revision) => addScopedPlace(selectedScope, placeId, revision, '이 공간의 장소 후보로 담았어요.') : undefined,
       onUseBusiness: writable ? async registered => {
         if (selectedActivity) {
@@ -950,6 +951,7 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
     const samplePrompt = reportSampleMode && route === 'together-plan-group' ? '부산에서 바다 사진을 찍고 산책하는 모임을 만들고 싶어요. 처음 참여하는 분도 환영해요.'
       : reportSampleMode && route === TRIP_DRAFT_ROUTE ? '부산 해운대구에서 가족 4명이 1박 2일 여행을 해요. 산책하고 점심 먹은 뒤 카페에 가고 싶어요.' : '';
     return <CreationPlannerPanel key={`${uid}:${currentCreationScope}:${creationRequestId}`} places={places} initial={initial} initialVenue={creationInitialVenue}
+      ragScope={creationGroupId ? {groupId:creationGroupId,server:Boolean(serverRoomTools(creationGroupId)),purpose:group?.kind==='FAMILY'?'FAMILY':group?.kind==='FRIENDS'?'FRIENDS':undefined}:undefined}
       initialName={backToTripStart || directTripEntry ? tripStartTitle : undefined} initialPrompt={samplePrompt || (backToTripStart || directTripEntry ? tripStartTitle : '')} initialSampleDraft={Boolean(samplePrompt)}
       onCreateEmptyTrip={directTripEntry && onStartPersonalPlan ? request => {
         const ok = onStartPersonalPlan(request);
@@ -2145,6 +2147,12 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
         const currentGroup = latest.groups.find(item=>item.id===group.id);
         if (!currentGroup || !isMember(latest, uid, group.id) || currentGroup.blockedMemberIds?.includes(uid)
             || !knowledgeEvidenceInScope(evidence, knowledgeScope)) return false;
+        if (evidence.kind === 'place') {
+          const canonical = places.find(item=>item.id===evidence.id && !item.personal);
+          if(!canonical)return false;
+          openPlaceDetail(canonical); return true;
+        }
+        if (evidence.kind === 'budget') return false;
         if (evidence.kind === 'message') {
           if (!messages.some(item=>item.id===evidence.id && !item.deleted)) return false;
           jumpToMessage(evidence.id); return true;

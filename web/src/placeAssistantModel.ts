@@ -75,6 +75,10 @@ export function preparePlaceAssistant(input: PlaceAssistantInput, places: Readon
   const districtMentions = new Map<string, Set<string>>();
   const recordDistrict = (label: string, region: string) => {
     const district = trimDistrictSuffix(label);
+    // 예산 can refer to a money budget or to Yesan County. A price request
+    // must not change the inferred province unless the county is explicit.
+    if (district === '예산' && /(?:1\s*인(?:당)?|인당|총)\s*예산|예산\s*(?:은|이|을|으로|을\s*기준으로)?\s*[\d,]+(?:\.\d+)?\s*(?:만|천)?\s*원/u.test(prompt)
+      && !/예산군|예산(?:에서|근처|주변)/u.test(prompt)) return;
     if (!mentioned(prompt, label) && !mentioned(prompt, district) && !['시', '구', '군', '읍', '면', '동'].some(suffix => mentioned(prompt, district + suffix))) return;
     const owners = districtMentions.get(district) ?? new Set<string>();
     owners.add(region); districtMentions.set(district, owners);

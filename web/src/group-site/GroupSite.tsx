@@ -33,6 +33,7 @@ import GroupNotificationsView from './GroupNotificationsView';
 import HomeAppointments, { initialHomeAppointmentView } from './HomeAppointments';
 import KakaoBusinessSearch from './KakaoBusinessSearch';
 import { KakaoBusinessRegistrationContext, isKakaoPlaceUrl } from './kakaoBusinessRegistration';
+import VenuePreferenceControls, { VenueVisitControl, VenuePreferenceContext, useAccountVenuePreference } from '../venuePreference';
 import SavedPlaceAppointmentPicker from './SavedPlaceAppointmentPicker';
 import { selectHomeAppointments } from './homeAppointmentModel';
 import { disableGroupBrowserNotifications, enableGroupBrowserNotifications, readGroupBrowserNotificationStatus, refreshGroupBrowserNotificationStatus, showGroupBrowserNotification, subscribeGroupBrowserNotificationClicks } from './groupBrowserNotifications';
@@ -162,6 +163,7 @@ export default function GroupSite() {
   }, [bundledPlaces, serverPlaces]);
   const viewer = member ? { id: uid, name: member.displayName } : null;
   const regionOwner = uid || 'guest-device';
+  const ragPreference = useAccountVenuePreference(isLocalBackend() && account.status === 'READY' ? uid : '');
   const localRepository = useMemo(() => createTogetherRepository(uid, member?.displayName ?? '', places, undefined, {
     window, document, receiveBackgroundUpdates: () => readGroupBrowserNotificationStatus(uid).enabled,
   }), [uid, member?.displayName]);
@@ -533,6 +535,7 @@ export default function GroupSite() {
       const next = remove ? saved.filter(id => id !== placeId) : [...new Set([...saved, placeId])];
       currentStorage.setItem(bookmarkKey(regionOwner), JSON.stringify(next));
       setBookmarks(next); setToast(remove ? '저장한 장소에서 뺐어요.' : '마이의 저장한 장소에 담았어요.');
+      ragPreference?.track({action:remove ? 'UNSAVE' : 'SAVE', placeId});
     } catch { setToast('저장 상태를 바꾸지 못했어요.'); }
   }
   function saveRegisteredBusiness(place: Place) {
@@ -540,6 +543,7 @@ export default function GroupSite() {
     const next = [...new Set([...readBookmarks(regionOwner), place.id])];
     storage()?.setItem(bookmarkKey(regionOwner), JSON.stringify(next));
     setBookmarks(next); setToast('마이의 저장한 장소에 담았어요.');
+    ragPreference?.track({action:'SAVE',placeId:place.id});
   }
   function useSavedPlace(place: Place) {
     if (!account.requireMember('로그인한 뒤 약속에 장소를 사용할 수 있어요.')) return;
@@ -585,7 +589,7 @@ export default function GroupSite() {
     : '사이트가 열린 상태에서 받은 새 알림을 이 기기에 표시해요.';
 
   return <KakaoBusinessRegistrationContext.Provider value={isLocalBackend() && uid ? { userId: uid, register: registerBusiness, save: saveRegisteredBusiness } : null}>
-  <AppMenuContext.Provider value={() => setMenu(true)}>
+  <VenuePreferenceContext.Provider value={ragPreference}><AppMenuContext.Provider value={() => setMenu(true)}>
     <main className={`app-shell group-site group-site-shell${showTabs ? '' : ' detail-open'}`}>
       <section className="content" ref={content}>
         {route === 'home' && <div className="group-site-home">
@@ -617,6 +621,7 @@ export default function GroupSite() {
             upgrade: backgroundAvailable && browserSettings.enabled && !browserSettings.remotePushConnected ? () => void changeBrowserNotifications(true) : undefined }}/>}
         {route === 'profile' && <><ScreenHeader title="마이" actions={<AppMenuButton/>}/><div className="group-site-profile">
           <div className="group-site-member"><CircleUserRound size={28}/><div><strong>{member?.displayName || '내 계정'}</strong>{regionLabel && <small>{regionLabel}</small>}</div><button type="button" onClick={viewer ? () => account.openAccount('manage') : login}>{viewer ? '계정 관리' : '로그인'}</button></div>
+          <VenuePreferenceControls places={places}/>
           <div className="group-site-link-list"><button type="button" onClick={manageRegion}><MapPin size={19}/><span>내 동네 설정</span><ChevronRight size={17}/></button>{shortcuts.map(({ route, label, Icon }) => <button type="button" key={route} onClick={() => route === 'ai-places' ? navigate(route) : signedInAction(route)}><Icon size={19}/><span>{label}</span><ChevronRight size={17}/></button>)}</div>
         </div></>}
         {route === 'saved' && <><ScreenHeader title="저장한 장소" variant="detail" leading={<button type="button" aria-label="뒤로" onClick={() => back('profile')}><ArrowLeft size={20}/></button>}/><div className="group-site-saved">
@@ -696,7 +701,8 @@ export default function GroupSite() {
           <Bookmark size={17} aria-hidden="true"/>{bookmarks.includes(detail.id) ? '저장 해제' : '저장한 장소에 담기'}
         </button>
         {bookmarks.includes(detail.id) && <button type="button" onClick={() => useSavedPlace(detail)}>약속에 사용</button>}
+        <VenueVisitControl placeId={detail.id}/>
       </div>
     </Suspense></BottomSheet>}
-  </AppMenuContext.Provider></KakaoBusinessRegistrationContext.Provider>;
+  </AppMenuContext.Provider></VenuePreferenceContext.Provider></KakaoBusinessRegistrationContext.Provider>;
 }

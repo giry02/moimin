@@ -8,7 +8,7 @@
   "functions": {
     "api/moimin-handler.mjs": {
       "maxDuration": 60,
-      "includeFiles": "{node_modules/@libsql/linux-*/**,web/src/**/*.ts,shared/**/*.ts,supabase/functions/**/*.ts}"
+      "includeFiles": "{node_modules/@libsql/linux-*/**,web/src/**/*.ts,shared/**/*.ts,supabase/functions/**/*.ts,assets/semantic-search/**}"
     }
   },
   "rewrites": [

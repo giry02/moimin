@@ -4,7 +4,7 @@ export type RoomKnowledgeMode = 'retrieve' | 'answer';
 export interface RoomKnowledgeScope { groupId: string; activityId?: string }
 export interface RoomKnowledgeEvidence {
   id: string;
-  kind: 'message' | 'notice' | 'post' | 'appointment';
+  kind: 'message' | 'notice' | 'post' | 'appointment' | 'place' | 'budget';
   groupId: string;
   activityId: string;
   roomId: string;
@@ -20,7 +20,7 @@ export interface RoomKnowledgeResult {
   reason?: string;
 }
 export const ROOM_KNOWLEDGE_QUESTION_LIMIT = 500;
-const evidenceKinds = ['message', 'notice', 'post', 'appointment'];
+const evidenceKinds = ['message', 'notice', 'post', 'appointment','place','budget'];
 const evidenceLimit = 12;
 
 export function knowledgeEvidenceInScope(evidence: RoomKnowledgeEvidence, scope: RoomKnowledgeScope) {
