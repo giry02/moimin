@@ -2,6 +2,8 @@ import type { Place, PlaceKind } from './data';
 import { publicPlaceRegion, type HomeRegionReference } from './homeDiscovery.ts';
 import { PLANNING_AI_CANDIDATE_LIMIT } from './planningAiService.ts';
 import { isInPlanningLocality, requestedPlanningLocality, requestedPlanningPlaceCount, unverifiedPlanningConditions } from './planningConditions.ts';
+import { groupDistrictOptions } from './together/groupRegions.ts';
+import { requestedPlaceDistance, searchDistanceMeters, specificPlaceMatches, specificPlaceTerms, validSearchPosition, type PlaceRecommendationConstraints, type PlaceSearchPosition } from './placeRecommendationCriteria.ts';
 
 export const placeAssistantPromptLimit = 240;
 export type PlaceAssistantKind = PlaceKind | 'ALL';
@@ -10,6 +12,10 @@ export interface PlaceAssistantInput {
   region?: string;
   initialRegion?: string;
   initialDistrict?: string;
+  district?: string;
+  neighborhood?: string;
+  origin?: PlaceSearchPosition;
+  radiusMeters?: number;
   kind?: PlaceAssistantKind;
 }
 
@@ -55,7 +61,7 @@ function publicPlaces(places: ReadonlyArray<Place>) {
 }
 
 export function placeAssistantRegions(places: ReadonlyArray<Place>, references: ReadonlyArray<HomeRegionReference> = []): string[] {
-  return [...new Set(publicPlaces(places).map(place => publicPlaceRegion(place, references)).filter(region => region && region !== '지역 미정'))].sort((a, b) => a.localeCompare(b, 'ko-KR'));
+  return [...new Set([...Object.keys(knownRegions).filter(region => knownRegions[region].length > 0), ...publicPlaces(places).map(place => publicPlaceRegion(place, references)).filter(region => region && region !== '지역 미정')])].sort((a, b) => a.localeCompare(b, 'ko-KR'));
 }
 
 /** Scope selection never falls back across regions or asserts unverified amenities. */
@@ -67,38 +73,57 @@ export function preparePlaceAssistant(input: PlaceAssistantInput, places: Readon
   const searchableRegions = [...new Set([...Object.keys(knownRegions), ...regions])];
   const regionMentions = searchableRegions.filter(region => [region, ...(knownRegions[region] ?? [])].some(label => mentioned(prompt, label)));
   const districtMentions = new Map<string, Set<string>>();
-  indexed.forEach(({ place, region }) => districtTokens(place, region).forEach(district => {
-    if (!mentioned(prompt, district) && !['시', '구', '군', '읍', '면', '동'].some(suffix => mentioned(prompt, district + suffix))) return;
+  const recordDistrict = (label: string, region: string) => {
+    const district = trimDistrictSuffix(label);
+    if (!mentioned(prompt, label) && !mentioned(prompt, district) && !['시', '구', '군', '읍', '면', '동'].some(suffix => mentioned(prompt, district + suffix))) return;
     const owners = districtMentions.get(district) ?? new Set<string>();
     owners.add(region); districtMentions.set(district, owners);
-  }));
+  };
+  // Infer known districts even before the catalogue has loaded or contains none in that district.
+  for (const city of searchableRegions) for (const district of groupDistrictOptions(city)) recordDistrict(district, city);
+  indexed.forEach(({ place, region }) => districtTokens(place, region).forEach(district => recordDistrict(district, region)));
   const districtRegions = [...new Set([...districtMentions.values()].flatMap(owners => [...owners]))];
   const manual = input.region?.trim() || '';
   const defaultRegion = input.initialRegion?.trim() || '';
+  const origin = validSearchPosition(input.origin) ? input.origin : undefined;
+  const distance = requestedPlaceDistance(prompt);
+  const radiusMeters = distance.radiusMeters ?? input.radiusMeters ?? (distance.nearby ? 3000 : undefined);
+  const distanceRequested = distance.nearby || input.radiusMeters !== undefined;
   const region = manual || (regionMentions.length === 1 ? regionMentions[0] : '')
-    || (districtRegions.length === 1 ? districtRegions[0] : '') || defaultRegion;
+    || (districtRegions.length === 1 ? districtRegions[0] : '') || (distanceRequested && origin ? '' : defaultRegion);
   const matchingDistricts = [...districtMentions].filter(([, owners]) => owners.has(region)).map(([district]) => district);
-  const defaultDistrict = !manual && defaultRegion === region ? trimDistrictSuffix(input.initialDistrict?.trim() || '') : '';
+  const manualDistrict = input.district?.trim() || '', manualNeighborhood = input.neighborhood?.trim() || '';
+  const defaultDistrict = !manual && defaultRegion === region && !distanceRequested ? input.initialDistrict?.trim() || '' : '';
   const locality = requestedPlanningLocality(prompt, region);
-  const district = locality.labels.map(trimDistrictSuffix).join(' ') || (matchingDistricts.length === 1 ? matchingDistricts[0] : defaultDistrict);
+  const namedNeighborhoods = region ? [...new Set([...prompt.matchAll(/(?:^|[^가-힣a-z0-9])([가-힣0-9·.]{1,15}(?:동\d+가|동|읍))(?=$|[^가-힣a-z0-9]|(?:에서|으로|근처|주변|에|의)(?=$|[^가-힣a-z0-9]))/gu)].map(match=>match[1]).filter(word=>!/운동|활동|공동|이동|감동|행동|작동|동시/u.test(word)))]:[];
+  const labels = [...new Set([manualDistrict, manualNeighborhood, ...namedNeighborhoods, ...(locality.labels.length ? locality.labels
+    : matchingDistricts.length === 1 ? matchingDistricts : defaultDistrict.split(/\s+/u))].filter(Boolean))];
+  const district = labels.map(trimDistrictSuffix).join(' ');
   const unverified = unverifiedPlanningConditions(prompt, unverifiedRules.filter(([test]) => test.test(prompt)).map(([, label]) => label), true);
+  if (/바다가\s*보|오션뷰|전망|야경/u.test(prompt) && !unverified.includes('전망·풍경')) unverified.push('전망·풍경');
+  if (/단풍|벚꽃/u.test(prompt)) unverified.push('계절 현황');
   const count = requestedPlanningPlaceCount(prompt);
   const excluded = kinds.filter(({ words }) => excludeWord(prompt, words)).map(({ kind }) => kind);
-  const inferred = kinds.filter(({ kind, words }) => !excluded.includes(kind) && new RegExp(words).test(prompt)).map(({ kind }) => kind);
+  const locationWords = [region, ...knownRegions[region] ?? [], ...labels, ...labels.map(trimDistrictSuffix)];
+  const terms = specificPlaceTerms(prompt, locationWords, !distanceRequested);
+  const inferred = [...new Set([...kinds.filter(({ kind, words }) => !excluded.includes(kind) && new RegExp(words).test(prompt)).map(({ kind }) => kind), ...terms.flatMap(term => term.kind && !excluded.includes(term.kind) ? [term.kind] : [])])];
   const requestedKinds: PlaceKind[] = input.kind && input.kind !== 'ALL' ? [input.kind] : inferred;
   const appliedKinds = requestedKinds.length ? requestedKinds : kinds.map(({ kind }) => kind).filter(kind => !excluded.includes(kind));
   const issue = !prompt ? '찾고 싶은 장소를 문장으로 입력해 주세요.'
     : regionMentions.length > 1 ? '문장에 나온 지역이 여러 곳이에요. 이번에 찾을 지역을 한 곳만 적어 주세요.'
       : manual && regionMentions.length && !regionMentions.includes(manual) ? '선택한 지역과 문장에 적은 지역이 달라요. 한 곳으로 맞춰 주세요.'
-        : !region ? '검색할 지역을 선택하거나 지역 이름을 문장에 적어 주세요.'
+        : !region && !origin ? (distanceRequested ? '거리 기준 장소나 현재 위치를 먼저 선택해 주세요.' : '검색할 지역을 선택하거나 지역 이름을 문장에 적어 주세요.')
           : districtRegions.length && !districtRegions.includes(region) ? '적은 동네가 선택한 지역에 없어요. 지역을 다시 확인해 주세요.'
             : locality.issue || (!locality.labels.length && matchingDistricts.length > 1 ? '문장에 나온 동네가 여러 곳이에요. 찾을 동네를 한 곳으로 좁혀 주세요.'
-              : requestedKinds.some(kind => excluded.includes(kind)) ? '선택한 종류가 문장에서는 제외됐어요. 종류를 다시 확인해 주세요.' : count.issue);
-  const eligiblePlaces = issue ? [] : indexed.filter(item => item.region === region
-    && (locality.labels.length ? isInPlanningLocality(item.place, locality.labels)
-      : !district || districtTokens(item.place, item.region).includes(district))
-    && appliedKinds.includes(item.place.kind)).map(item => item.place);
-  const descriptionTerms = descriptorTerms.filter(word => mentioned(prompt, word) && !excludeWord(prompt, escapeRegExp(word)));
+              : manualDistrict && locality.labels.length && !isInPlanningLocality({area:manualDistrict+' '+manualNeighborhood,address:''}, locality.labels) && !locality.labels.some(label => isInPlanningLocality({area:manualDistrict,address:''},[label])) ? '선택한 시·군·구와 입력한 지역을 확인해 주세요.'
+                : requestedKinds.some(kind => excluded.includes(kind)) || input.kind && input.kind !== 'ALL' && inferred.length && !inferred.includes(input.kind) ? '입력 문장과 선택한 장소 종류가 달라요. 종류를 확인해 주세요.'
+                  : distance.issue || (distanceRequested && !origin ? '거리 기준 장소나 현재 위치를 먼저 선택해 주세요.' : count.issue));
+  const constraints: PlaceRecommendationConstraints = { region, localityLabels: labels, kinds: appliedKinds, terms, origin, radiusMeters };
+  const eligiblePlaces = issue ? [] : indexed.filter(item => (!region || item.region === region)
+    && isInPlanningLocality(item.place, labels) && appliedKinds.includes(item.place.kind) && specificPlaceMatches(item.place, terms)
+    && (!origin || item.place.locationVerified !== false && (() => { const meters=searchDistanceMeters(origin,item.place); return meters!==null&&(radiusMeters===undefined||meters<=radiusMeters); })())).map(item => item.place);
+  const descriptionTerms = descriptorTerms.filter(word => mentioned(prompt, word) && !excludeWord(prompt, escapeRegExp(word))
+    && !terms.some(term=>term.aliases.includes(word)));
   const matches = eligiblePlaces.map((place, index) => {
     const fields = normalize([place.name, place.hook, place.description, ...(place.tags ?? [])].filter(Boolean).join(' '));
     const terms = descriptionTerms.filter(word => fields.includes(word));
@@ -108,10 +133,10 @@ export function preparePlaceAssistant(input: PlaceAssistantInput, places: Readon
   const best = matches.filter(match => match.exactName || descriptionTerms.length > 0 && match.terms.length === descriptionTerms.length);
   const exact = best.filter(match => match.exactName);
   const localMatches = exact.length ? exact : descriptionTerms.length ? best : matches;
-  return { prompt, region, district, localityLabels: locality.labels, requestedKinds, excluded, unverified, issue,
-    broadCatalog: !requestedKinds.length && !descriptionTerms.length && !exact.length && !excluded.length,
+  return { prompt, region, district, localityLabels: labels, requestedKinds, excluded, unverified, issue, constraints, specificTerms: terms, distanceRequested, radiusMeters,
+    broadCatalog: !requestedKinds.length && !descriptionTerms.length && !exact.length && !excluded.length && !terms.length,
     missingDescriptions: !issue && eligiblePlaces.length > 0 && descriptionTerms.length > 0 && localMatches.length === 0,
-    candidateIds: matches.sort((a, b) => Number(b.exactName) - Number(a.exactName) || b.terms.length - a.terms.length || a.index - b.index)
+    candidateIds: [...localMatches].sort((a, b) => Number(b.exactName) - Number(a.exactName) || b.terms.length - a.terms.length || a.index - b.index)
       .slice(0, PLANNING_AI_CANDIDATE_LIMIT).map(({ place }) => place.id),
     localPlaceIds: localMatches.map(({ place }) => place.id),
     eligiblePlaces,

@@ -465,7 +465,6 @@ final class Planner {
             if (initial.isEmpty() && group != null) initial = group.optString("region");
             final String suggestion = initial;
             List<JSONObject> rows = new ArrayList<>(a.ranked(suggestion, true));
-            if (rows.isEmpty()) rows.addAll(a.ranked("", true));
             BaseAdapter adapter = new BaseAdapter() {
                 public int getCount() { return rows.size(); }
                 public JSONObject getItem(int index) { return rows.get(index); }
@@ -484,8 +483,7 @@ final class Planner {
             list.setAdapter(adapter);
             Runnable search = () -> {
                 String text = value(query);
-                rows.clear(); rows.addAll(a.ranked(text.isEmpty() ? suggestion : text, true));
-                if (text.isEmpty() && rows.isEmpty()) rows.addAll(a.ranked("", true));
+                rows.clear(); rows.addAll(a.ranked(text, true));
                 adapter.notifyDataSetChanged(); list.setSelection(0);
             };
             watch(query, () -> { query.removeCallbacks(search); query.postDelayed(search, 170); });

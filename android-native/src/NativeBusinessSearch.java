@@ -13,10 +13,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.LinkedHashSet;
-import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 
@@ -292,81 +290,91 @@ final class NativeBusinessSearch {
     private static int categoryIndex(String kind) {
         switch(kind){case "FOOD":return 1;case "CAFE":return 2;case "STAY":return 3;case "LANDMARK":return 4;case "LEISURE":return 5;case "SHOP":return 7;default:return 0;}
     }
-    private static String kindOf(String code) {
-        switch(code){case "FD6":return "FOOD";case "CE7":return "CAFE";case "AD5":return "STAY";case "AT4":return "LANDMARK";case "CT1":return "LEISURE";case "MT1":case "CS2":return "SHOP";default:return "LANDMARK";}
-    }
-    private static String searchWords(String prompt) {
-        String words=prompt.trim().replaceAll("(에서|으로|근처에서)(?=\\s|$)"," ")
-            .replaceAll("(?:찾아\\s*줘|추천\\s*해\\s*줘|알려\\s*줘|가고\\s*싶어|가고\\s*싶은|갈\\s*만한|좋은\\s*곳|추천|찾기)(?=\\s|$)"," ")
-            .replaceAll("[?!.,]+"," ").replaceAll("\\s+"," ").trim();
-        if(words.isEmpty())words=prompt.trim();
-        return words.length()>100?words.substring(0,100):words;
+    private static String providerCategory(String kind){
+        if("SHOP".equals(kind)||"LEISURE".equals(kind))return "";
+        return CODES[categoryIndex(kind)];
     }
 
-    private String compactSearchWords(String prompt,String kind) {
-        if(kind.isEmpty())return "";
-        Set<String> known=new LinkedHashSet<>();
-        for(JSONObject place:app.rows("places"))for(String word:place.optString("area").split("\\s+"))
-            if(word.length()>=2)known.add(word);
-        Set<String> locality=new LinkedHashSet<>();
-        for(String word:prompt.split("[\\s,·]+")){
-            String token=word.replaceFirst("(근처에서|에서|으로|근처|의)$", "");
-            if(known.contains(token) || token.matches("[가-힣]{2,}(?:시|구|동|읍|면|군|역)"))locality.add(token);
+    private JSONObject searchPage(PlaceRecommendation.Criteria criteria,String kind,int page) throws Exception {
+        JSONObject request=new JSONObject().put("query",criteria.searchQuery(kind)).put("category",providerCategory(kind)).put("page",page);
+        if(criteria.hasOrigin()){
+            request.put("lat",criteria.originLat).put("lng",criteria.originLng).put("sort","distance");
+            if(criteria.radiusKm>0 && criteria.radiusKm<=20)request.put("radius",Math.max(1,(int)Math.round(criteria.radiusKm*1000)));
         }
-        if(locality.isEmpty())return "";
-        Matcher cuisine=Pattern.compile("국밥|갈비|횟집|고깃집|삼겹살|한정식|브런치|초밥|파스타|치킨|중식|한식|일식|베이커리|디저트").matcher(prompt);
-        locality.add(cuisine.find()?cuisine.group():app.placeLabel(kind));
-        return String.join(" ",locality);
+        return (JSONObject)session.request("/api/business/search",request);
     }
 
-    /** Live candidates remain transient until a user explicitly selects one. */
-    void recommend(LinearLayout target,String prompt,String kind,String group,Consumer<JSONObject> callback) {
-        if(session==null || session!=NativeAccount.current || prompt.trim().length()<2)return;
+    private void collectCandidates(JSONObject data,Map<String,JSONObject> candidates) throws Exception {
+        for(JSONObject item:MainActivity.rows(data.optJSONArray("results"))){
+            item.put("kind",PlaceRecommendation.kindOfProvider(item.optString("categoryCode"),item.optString("category")))
+                .put("area",item.optString("area",item.optString("address")))
+                .put("description",item.optString("category")).put("tags",item.optString("category"));
+            String id=item.optString("providerId"); if(!id.isEmpty())candidates.put(id,item);
+        }
+    }
+
+    /** Live results use the same constraints and scoring as the registered catalog. */
+    void recommend(LinearLayout target,PlaceRecommendation.Criteria criteria,String group,Consumer<JSONObject> callback) {
+        if(session==null || session!=NativeAccount.current || !criteria.issue.isEmpty() || criteria.needsOrigin())return;
         this.groupId=group; this.selected=callback; this.selectLabel=callback==null?"약속에 사용하기":"이 장소 선택";
         results=target;
         target.removeAllViews(); app.section(target,"카카오 실제 업체",null,null);
         LinearLayout body=app.col();target.addView(body,MATCH,WRAP);
-        String keyword=searchWords(prompt),compact=compactSearchWords(prompt,kind);
-        String code="SHOP".equals(kind)||"LEISURE".equals(kind)?"":CODES[categoryIndex(kind)];
-        body.addView(loadingRow(app,"실제 업체를 찾고 있어요…"),MATCH,WRAP);
+        if(criteria.searchQuery().isEmpty()){
+            body.addView(app.txt("찾고 싶은 업종이나 업체명을 입력해 주세요.",13,GRAY,false));return;
+        }
+        body.addView(loadingRow(app,"조건에 맞는 실제 업체를 찾고 있어요…"),MATCH,WRAP);
         io.execute(()->{
-            List<JSONObject> candidates=new ArrayList<>();
+            Map<String,JSONObject> candidates=new LinkedHashMap<>();
             try {
-                JSONObject data=(JSONObject)session.request("/api/business/search",new JSONObject().put("query",keyword).put("category",code).put("page",1));
-                if(MainActivity.rows(data.optJSONArray("results")).isEmpty()&&!compact.isEmpty()&&!compact.equals(keyword))
-                    data=(JSONObject)session.request("/api/business/search",new JSONObject().put("query",compact).put("category",code).put("page",1));
-                for(JSONObject item:MainActivity.rows(data.optJSONArray("results"))){
-                    item.put("kind",kindOf(item.optString("categoryCode"))).put("area",item.optString("area",item.optString("address")))
-                        .put("description",item.optString("category")).put("tags",item.optString("category"));
-                    candidates.add(item);
+                List<String> kinds=new ArrayList<>(criteria.kinds);
+                if(kinds.isEmpty())kinds.add("");
+                List<String> extraPages=new ArrayList<>();
+                for(String kind:kinds){
+                    if(criteria.searchQuery(kind).isEmpty())continue;
+                    JSONObject data=searchPage(criteria,kind,1);collectCandidates(data,candidates);
+                    if(data.optBoolean("hasMore"))extraPages.add(kind);
                 }
-                List<JSONObject> ranked=app.rankBusinesses(prompt,candidates);
-                // Keep real results even when the semantic model has no confident match.
-                for(JSONObject item:candidates)if(!ranked.contains(item))ranked.add(item);
+                List<JSONObject> ranked=app.rankBusinesses(criteria,new ArrayList<>(candidates.values()));
+                // Inspect a second genuine page if the first page did not contain enough matching places.
+                for(int i=0;i<Math.min(extraPages.size(),2)&&ranked.size()<5;i++){
+                    collectCandidates(searchPage(criteria,extraPages.get(i),2),candidates);
+                    ranked=app.rankBusinesses(criteria,new ArrayList<>(candidates.values()));
+                }
+                final List<JSONObject> matches=ranked;
                 app.runOnUiThread(()->{
                     if(!current())return;
                     body.removeAllViews();
-                    if(ranked.isEmpty())body.addView(app.txt("실제 업체 결과가 없어요. 검색어를 간단히 바꿔 보세요.",13,GRAY,false));
+                    if(matches.isEmpty())body.addView(app.txt("조건에 맞는 실제 업체가 없어요. 지역·업종·거리 조건을 바꿔 보세요.",13,GRAY,false));
                     else {
-                        body.addView(app.txt("카카오맵 검색 · 가격과 시설 조건은 상세에서 확인",12,GRAY,false));app.gap(body,8);
-                        for(int i=0;i<Math.min(5,ranked.size());i++){
-                            JSONObject item=ranked.get(i);String name=item.optString("name");
-                            LinearLayout row=app.row();app.pad(row,0,8);row.addView(app.photo("",48,10));app.gap(row,10);
-                            LinearLayout info=app.col();info.addView(app.txt(name,15,INK,true));
-                            info.addView(app.txt(item.optString("category"),12,GRAY,false));info.addView(app.txt(item.optString("address"),12,GRAY,false));
-                            row.addView(info,app.fill());row.addView(app.action("navigation",name+" 길찾기",()->openDirections(item)));
-                            app.tappable(info,()->details(item));body.addView(row,MATCH,WRAP);renderActions(body,item);app.line(body);
-                        }
+                        body.addView(app.txt("조건에 맞는 업체 "+matches.size()+"곳 · "+(criteria.hasOrigin()?"직선거리순":"관련도순"),12,GRAY,false));
+                        app.gap(body,8);renderRecommendations(body,matches,0,criteria);
                     }
-                    app.gap(body,8);body.addView(app.btn("카카오 업체 더 찾기",false,()->{
-                        NativeBusinessSearch next=new NativeBusinessSearch(app,session,io);
-                        next.pick(keyword,groupId,selectLabel,selected==null?app::chooseAppointment:selected);
-                    }),MATCH,WRAP);
                 });
             }catch(Exception unavailable){
-                app.runOnUiThread(()->{if(current()){body.removeAllViews();body.addView(app.txt("실제 업체를 불러오지 못했어요.",13,GRAY,false));body.addView(app.btn("다시 조회",false,()->recommend(target,prompt,kind,group,callback)),MATCH,WRAP);}});
+                app.runOnUiThread(()->{if(current()){body.removeAllViews();body.addView(app.txt("실제 업체를 불러오지 못했어요.",13,GRAY,false));body.addView(app.btn("다시 조회",false,()->recommend(target,criteria,group,callback)),MATCH,WRAP);}});
             }
         });
+    }
+
+    private void renderRecommendations(LinearLayout body,List<JSONObject> matches,int offset,PlaceRecommendation.Criteria criteria){
+        int end=Math.min(offset+5,matches.size());
+        for(int i=offset;i<end;i++){
+            JSONObject item=matches.get(i);String name=item.optString("name");
+            LinearLayout row=app.row();app.pad(row,0,8);row.addView(app.photo("",48,10));app.gap(row,10);
+            LinearLayout info=app.col();info.addView(app.txt(name,15,INK,true));
+            String category=item.optString("category"), area=item.optString("area");
+            info.addView(app.txt(area.isEmpty()?category:category+" · "+area,12,GRAY,false));
+            info.addView(app.txt(item.optString("address"),12,GRAY,false));
+            String distance=criteria.distanceLabel(item);if(!distance.isEmpty())info.addView(app.txt(distance,12,RED,true));
+            row.addView(info,app.fill());row.addView(app.action("navigation",name+" 길찾기",()->openDirections(item)));
+            app.tappable(info,()->details(item));body.addView(row,MATCH,WRAP);renderActions(body,item);app.line(body);
+        }
+        if(end<matches.size()){
+            TextView more=app.btn("조건에 맞는 업체 더 보기",false,()->{});
+            more.setOnClickListener(view->{body.removeView(more);renderRecommendations(body,matches,end,criteria);});
+            body.addView(more,MATCH,WRAP);
+        }
     }
 
     private void openDirections(JSONObject place) {

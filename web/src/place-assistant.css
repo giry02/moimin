@@ -91,3 +91,8 @@ body.spotlog-consumer .phase-sheet .place-assistant :is(select,textarea,input), 
 .phase-sheet .place-assistant__compare-bar { top:0; }
 .place-assistant__context{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:10px 0;border-bottom:1px solid var(--line);font-size:14px;font-weight:600}.place-assistant__context small{font-size:12px;font-weight:400;color:var(--muted)}
 .place-assistant .place-assistant__card-actions>.place-assistant__select { padding-inline:8px; border-color:var(--line); background:var(--surface,#fff); font-size:14px; }
+.place-assistant__distance-panel { display:grid; gap:8px; min-width:0; }
+.place-assistant__distance-panel .place-assistant__origin-toggle { border:1px solid var(--line); }
+.place-assistant__distance-panel .place-assistant__origin-toggle>span { min-width:0; flex:1; text-align:left; overflow-wrap:anywhere; }
+.place-assistant__distance-panel .place-assistant__origin { min-width:0; }
+.place-assistant__distance-panel .kakao-business-search { padding-inline:0; }

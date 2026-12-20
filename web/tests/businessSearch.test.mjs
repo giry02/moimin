@@ -45,7 +45,7 @@ test('Kakao keyword search authenticates, forwards bounded filters and returns o
   assert.match(body.results[0].selectionToken, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/u);
   const { selectionToken, ...selected } = body.results[0];
   assert.deepEqual({ ...body, results: [selected] }, { source: 'KAKAO', results: [{ providerId: '12345', name: '서면 카페', category: '음식점 > 카페', categoryCode: 'CE7',
-    address: '부산진구 중앙대로 100', area: '부산 부산진구 부전동', phone: '051-111-2222', lat: 35.15, lng: 129.06, url: 'https://place.map.kakao.com/12345', distanceMeters: 220 }],
+    address: '부산진구 중앙대로 100', area: '부산 부산진구 부전동', phone: '051-111-2222', lat: 35.15, lng: 129.06, url: 'https://place.map.kakao.com/12345', distanceMeters: 0 }],
     page: 2, hasMore: true, totalCount: 53 });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url.origin, 'https://dapi.kakao.com');
@@ -194,4 +194,31 @@ test('real Kakao legal dong survives registration and matches subsequent local A
   assert.ok(isInPlanningLocality(saved,exact.labels));
   assert.equal(isInPlanningLocality(saved,['성수동2가']),false);
   assert.equal(isInPlanningLocality(saved,['역삼동']),false);
+});
+
+
+test('category and distance filters corroborate Kakao coordinates and avoid unrelated provider results without breaking pagination', async t => {
+  const wrongKind={...place,id:'22345',place_name:'다른 종류',category_name:'음식점 > 한식',category_group_code:'FD6'};
+  const far={...place,id:'32345',place_name:'반경 밖 카페',y:'35.20',distance:'10'};
+  const farther={...place,id:'42345',place_name:'가까운 카페',y:'35.151',distance:'1'};
+  const nearest={...place,id:'52345',place_name:'가장 가까운 카페',y:'35.1502',distance:'99999'};
+  const api=await fixture(t,{fetcher:async url=>Number(url.searchParams.get('page'))===2
+    ? result([wrongKind,far], {total_count:53,pageable_count:45,is_end:false})
+    : result([farther,wrongKind,far,nearest])});
+  const user=await api.account();
+  const query={query:'카페',category:'CE7',lat:35.15,lng:129.06,radius:1000,sort:'distance'};
+  const response=await api.call('business/search',query,user.cookie);
+  assert.equal(response.status,200,await response.clone().text());
+  const body=await response.json();
+  assert.deepEqual(body.results.map(item=>item.providerId),['52345','42345']);
+  assert.deepEqual(body.results.map(item=>item.distanceMeters),[22,111]);
+  assert.ok(body.results.every(item=>typeof item.selectionToken==='string'));
+  assert.equal(body.hasMore,true); assert.equal(body.totalCount,53);
+  const second=await api.call('business/search',{...query,page:2},user.cookie);
+  assert.equal(second.status,200); assert.deepEqual(await second.json(),{source:'KAKAO',results:[],page:2,hasMore:true,totalCount:53});
+  // Generic lookup without an explicit category must continue to return both real types.
+  const unfiltered=await (await api.call('business/search',{query:'업체'},user.cookie)).json();
+  assert.equal(unfiltered.results.length,4);
+  assert.ok(unfiltered.results.some(item=>item.categoryCode==='FD6'));
+  assert.ok(unfiltered.results.every(item=>item.distanceMeters===undefined));
 });

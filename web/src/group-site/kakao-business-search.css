@@ -33,3 +33,7 @@
 .business-scope-title h4 { margin:0; font-size:16px; }
 .business-scope-title p { margin:0; font-size:13px; color:var(--muted,#6f6f69); line-height:1.45; }
 .business-ai-live { border-top:1px solid var(--line,#e5e5e1); padding-top:14px; margin-top:16px; }
+.business-applied { display:grid; gap:4px; margin:0; padding:10px 12px; border:1px solid var(--line,#e5e5e1); border-radius:10px; }
+.business-applied small { color:var(--muted,#6f6f69); font-size:12px; }
+.business-applied strong { font-size:14px; font-weight:650; overflow-wrap:anywhere; }
+.business-facts .business-distance { color:var(--ink,#171716); font-weight:650; }

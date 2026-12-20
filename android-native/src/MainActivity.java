@@ -2,6 +2,7 @@ package kr.moimin.android;
 
 import android.app.*;
 import android.content.*;
+import android.content.pm.PackageManager;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -40,6 +41,7 @@ public final class MainActivity extends NativeUi {
     private String route="home", topic="", region="", district="", search="", placeSearch="", placeKind="", mineKind="";
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private volatile KoreanSearch model;
+    private NativePlaceDistance placeDistance, recommendationLocation;
     private long catalogRevision;
     private SharedPreferences prefs;
     private NativeAccount.Session account;
@@ -207,7 +209,9 @@ public final class MainActivity extends NativeUi {
     }
     NativeBusinessSearch businessSearch() { return new NativeBusinessSearch(this,account,io); }
     boolean canSearchBusinesses() { return account!=null && account==NativeAccount.current; }
-    List<JSONObject> rankBusinesses(String query,List<JSONObject> candidates) { return rankCandidates(query,true,"",candidates); }
+    PlaceRecommendation.Criteria placeCriteria(String query,String kind) { return PlaceRecommendation.parse(query,kind,rows("places")); }
+    List<JSONObject> recommendedPlaces(PlaceRecommendation.Criteria criteria) { return PlaceRecommendation.rank(criteria,rows("places"),model); }
+    List<JSONObject> rankBusinesses(PlaceRecommendation.Criteria criteria,List<JSONObject> candidates) { return PlaceRecommendation.rank(criteria,candidates,model); }
     private JSONObject read(String name)throws Exception{return new JSONObject(new String(KoreanSearch.read(getAssets().open(name)),StandardCharsets.UTF_8));}
     private void shiftReviewDates(){
         long delta=ChronoUnit.DAYS.between(LocalDate.parse(state.optString("today")),today());
@@ -276,6 +280,14 @@ public final class MainActivity extends NativeUi {
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
         if (NativePush.permissionResult(this, requestCode)) return;
+        if(requestCode==NativePlaceDistance.REQUEST_PERMISSION && recommendationLocation!=null)recommendationLocation.locate();
+    }
+    void requestRecommendationLocation(NativePlaceDistance target){
+        if(recommendationLocation!=null&&recommendationLocation!=target)recommendationLocation.cancelLookup();
+        recommendationLocation=target;
+        if(checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED)target.locate();
+        else requestPermissions(new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION,android.Manifest.permission.ACCESS_COARSE_LOCATION},NativePlaceDistance.REQUEST_PERMISSION);
     }
     void openPushDestination(JSONObject source) {
         if (shared != null && !processingAccount) shared.openPushDestination(source);
@@ -289,10 +301,11 @@ public final class MainActivity extends NativeUi {
             runOnUiThread(() -> toast("이 기기에서 로그인 상태를 저장하지 못했어요."));
         }
     }
-    @Override protected void onStop(){started=false;if(shared!=null)shared.stop();super.onStop();}
+    @Override protected void onStop(){started=false;if(shared!=null)shared.stop();if(recommendationLocation!=null)recommendationLocation.cancelLookup();super.onStop();}
     @Override protected void onDestroy(){
         if (accountPending != null) accountPending.dismiss();
         if (regionPending != null) regionPending.dismiss();
+        if (recommendationLocation != null) recommendationLocation.cancelLookup();
         if (oauth != null) oauth.destroy();
         if (shared != null) shared.destroy();
         io.shutdown();
@@ -1026,15 +1039,7 @@ public final class MainActivity extends NativeUi {
         }
         return text.toString();
     }
-    String requestedKind(String query){
-        String[] terms={"명소|관광지|랜드마크|산책|공원","음식점|식당|맛집|한식|일식|중식|양식","카페|커피|찻집|베이커리","숙소|숙박|호텔|리조트|펜션","쇼핑|백화점|아울렛","레저|액티비티"};
-        String found="";
-        for(int i=0;i<terms.length;i++)if(Pattern.compile(terms[i]).matcher(query).find()){
-            if(!found.isEmpty())return "";
-            found=kinds[i];
-        }
-        return found;
-    }
+    String requestedKind(String query){return placeCriteria(query,"").singleKind();}
     int costSuggestion(String prompt, String[] labels){
         KoreanSearch semantic = model;
         if (semantic == null || prompt == null || prompt.trim().length() < 2) return -1;
@@ -1055,10 +1060,11 @@ public final class MainActivity extends NativeUi {
     }
     boolean placeSearchUsesAI(){return model!=null;}
     private List<JSONObject> ranked(String query,boolean places,String kind){
-        List<JSONObject> candidates=rows(places?"places":"groups");
-        if(!places)candidates.removeIf(item->!"PUBLIC".equals(item.optString("visibility"))||!item.optBoolean("promotionPublished")
+        if(places)return recommendedPlaces(placeCriteria(query,kind));
+        List<JSONObject> candidates=rows("groups");
+        candidates.removeIf(item->!"PUBLIC".equals(item.optString("visibility"))||!item.optBoolean("promotionPublished")
                 ||item.optBoolean("archived")||has(item.optJSONArray("blockedMemberIds"),uid));
-        return rankCandidates(query,places,kind,candidates);
+        return rankCandidates(query,false,"",candidates);
     }
     List<JSONObject> rankPublicGroups(String query,List<JSONObject> groups){
         if(model==null)throw new IllegalStateException("Local semantic search unavailable");
@@ -1118,7 +1124,7 @@ public final class MainActivity extends NativeUi {
         Runnable run=()->{dismissKeys();if(places){placeSearch=field.getText().toString().trim();placeKind=requestedKind(placeSearch);}else search=field.getText().toString().trim();refresh();};
         bar.addView(action("search","검색",run));page.addView(bar,MATCH,WRAP);
         field.setOnEditorActionListener((v,id,key)->{if(id==EditorInfo.IME_ACTION_SEARCH||key!=null&&key.getKeyCode()==KeyEvent.KEYCODE_ENTER&&key.getAction()==KeyEvent.ACTION_DOWN){run.run();return true;}return false;});
-        gap(page,8);page.addView(txt(model==null?"이름이나 지역을 입력해 보세요.":"기기 내 AI가 문장의 뜻을 비교해 가까운 결과부터 보여줘요.",12,GRAY,false));
+        gap(page,8);page.addView(txt(places?"지역·업종·업체명에 맞는 장소를 찾고, 거리 기준도 선택할 수 있어요.":model==null?"이름이나 지역을 입력해 보세요.":"기기 내 AI가 문장의 뜻을 비교해 가까운 결과부터 보여줘요.",12,GRAY,false));
         gap(page,12);
         if((places?placeSearch:search).isEmpty()){
             LinearLayout prompts=strip(page);
@@ -1145,28 +1151,38 @@ public final class MainActivity extends NativeUi {
             String tid=t.optString("id");if(tid.equals("ALL"))continue;gap(chips,7);chips.addView(chip(t.optString("label"),tid.equals(topic),()->{topic=tid;subtopic="";search=field.getText().toString().trim();refresh();}));
         }
         gap(page,12);
-        List<JSONObject> list=ranked(places?placeSearch:search,places,places?placeKind:"");
-        list.removeIf(x->places?!placeKind.isEmpty()&&!placeKind.equals(x.optString("kind")):
-                !matchesGroupFilter(x));
-        boolean liveBusinesses=places && canSearchBusinesses() && !placeSearch.isEmpty();
+        final PlaceRecommendation.Criteria criteria;
+        final List<JSONObject> list;
+        if(places){
+            if(placeDistance==null)placeDistance=new NativePlaceDistance(this);
+            placeDistance.addControls(page,()->{placeSearch=field.getText().toString().trim();refresh();});
+            gap(page,12);criteria=placeDistance.apply(placeCriteria(placeSearch,placeKind));
+            if(!placeSearch.isEmpty()||!placeKind.isEmpty()||criteria.hasOrigin()){page.addView(txt(criteria.summary(),13,INK,true));gap(page,8);}
+            if(!criteria.issue.isEmpty() || criteria.needsOrigin()){
+                page.addView(txt(!criteria.issue.isEmpty()?criteria.issue:(criteria.originHint.isEmpty()?"거리 조건에 사용할 현재 위치나 기준 장소를 선택해 주세요.":"거리 기준 장소를 골라 주세요. 요청한 위치: "+criteria.originHint),14,GRAY,false));return;
+            }
+            if(!criteria.unverifiedNote().isEmpty()){page.addView(txt(criteria.unverifiedNote(),12,GRAY,false));gap(page,8);}
+            list=recommendedPlaces(criteria);
+        }else{criteria=null;list=ranked(search,false,"");list.removeIf(x->!matchesGroupFilter(x));}
+        boolean liveBusinesses=places && canSearchBusinesses() && (!placeSearch.isEmpty()||!placeKind.isEmpty()) && !criteria.searchQuery().isEmpty();
         if(liveBusinesses) {
             LinearLayout live=col();page.addView(live,MATCH,WRAP);
-            businessSearch().recommend(live,placeSearch,placeKind,null,null);
+            businessSearch().recommend(live,criteria,null,null);
             gap(page,14);line(page);gap(page,10);
         }
         LinearLayout resultHeader=section(page,(places?(liveBusinesses?"등록·저장 장소 ":"장소 "):"공개 모임 ")+list.size()+(places?"곳":"개"),"초기화",()->{
-            if(places){placeSearch="";placeKind="";}else{topic="";subtopic="";region="";district="";search="";}refresh();
+            if(places){placeSearch="";placeKind="";placeDistance=null;}else{topic="";subtopic="";region="";district="";search="";}refresh();
         });
         resultHeader.setMinimumHeight(dp(44));
-        if(list.isEmpty()){gap(page,16);page.addView(txt(liveBusinesses?"등록된 추천 장소가 없어요.":"조건에 맞는 결과가 없어요.\n지역이나 검색어를 바꿔보세요.",15,GRAY,false));return;}
-        more(page,list,0,places);
+        if(list.isEmpty()){gap(page,16);page.addView(txt(liveBusinesses?"조건에 맞는 등록·저장 장소가 없어요.":"조건에 맞는 결과가 없어요.\n지역이나 검색어를 바꿔보세요.",15,GRAY,false));return;}
+        more(page,list,0,places,criteria);
     }
-    private void more(LinearLayout page,List<JSONObject> list,int offset,boolean places){
+    private void more(LinearLayout page,List<JSONObject> list,int offset,boolean places,PlaceRecommendation.Criteria criteria){
         int end=Math.min(list.size(),offset+12);
-        for(int i=offset;i<end;i++){if(places)placeRow(page,list.get(i));else groupRow(page,list.get(i),true);line(page);}
+        for(int i=offset;i<end;i++){if(places)placeRow(page,list.get(i),criteria);else groupRow(page,list.get(i),true);line(page);}
         if(end<list.size()){
             TextView next=btn("더 보기  ("+end+"/"+list.size()+")",false,()->{});
-            next.setOnClickListener(v->{page.removeView(next);more(page,list,end,places);});gap(page,12);page.addView(next,MATCH,WRAP);
+            next.setOnClickListener(v->{page.removeView(next);more(page,list,end,places,criteria);});gap(page,12);page.addView(next,MATCH,WRAP);
         }
     }
     private boolean paused(JSONObject g){return "PAUSED".equals(obj(g,"discovery").optString("recruitment"));}
@@ -1449,11 +1465,13 @@ public final class MainActivity extends NativeUi {
         else saved.put(id);
         save();toast(exists?"저장 목록에서 뺐어요.":"마이의 저장한 장소에 담았어요.");
     }
-    private void placeRow(LinearLayout page,JSONObject p){
+    private void placeRow(LinearLayout page,JSONObject p){placeRow(page,p,null);}
+    private void placeRow(LinearLayout page,JSONObject p,PlaceRecommendation.Criteria criteria){
         String id=p.optString("id");LinearLayout r=row();pad(r,0,12);
         r.addView(photo(p.optString("image"),70,13));gap(r,12);
         LinearLayout text=col();text.addView(txt(placeLabel(p.optString("kind"))+"  ·  "+p.optString("area"),12,GRAY,false));gap(text,4);
         text.addView(limit(txt(p.optString("name"),16,INK,true),2));gap(text,4);
+        if(criteria!=null&&!criteria.distanceLabel(p).isEmpty())text.addView(txt(criteria.distanceLabel(p),12,RED,true));
         text.addView(limit(txt(p.optString("description"),13,GRAY,false),1));
         r.addView(text,fill());gap(r,4);
         ImageView b=action(has(bookmarks(),id)?"circlecheck":"bookmark",has(bookmarks(),id)?"저장 취소":"장소 저장",()->{});

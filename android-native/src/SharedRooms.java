@@ -2242,10 +2242,21 @@ final class SharedRooms {
         if(ai&&!club.optString("region").isEmpty()){
             query.setText(club.optString("region")+" ");query.setSelection(query.length());
         }
+        String[] selectedKind={""}; int[] generation={0};
+        TextView category=a.btn("업종 자동 선택",false,()->{});category.setTextSize(13);fields.addView(category,MATCH,WRAP);a.gap(fields,8);
+        NativePlaceDistance distance=new NativePlaceDistance(a);
+        Runnable[] conditionChanged={()->{}};
+        distance.addControls(fields,()->conditionChanged[0].run());a.gap(fields,8);
         TextView search=a.btn(ai?"장소 추천받기":"검색",true,()->{});fields.addView(search,MATCH,WRAP);
         a.gap(fields,8);
         TextView kakao=a.btn("카카오 업체 검색",false,()->{});fields.addView(kakao,MATCH,WRAP);
         LinearLayout results=a.col();fields.addView(results,MATCH,WRAP);
+        conditionChanged[0]=()->{generation[0]++;search.setEnabled(true);results.removeAllViews();note(results,"변경한 조건으로 다시 검색해 주세요.");};
+        String[] categoryCodes={"","FOOD","CAFE","STAY","LANDMARK","LEISURE","SHOP"};
+        String[] categoryLabels={"업종 자동 선택","음식점","카페","숙소","명소","레저","쇼핑"};
+        category.setOnClickListener(view->new AlertDialog.Builder(a).setTitle("추천할 업종").setItems(categoryLabels,(sheet,index)->{
+            selectedKind[0]=categoryCodes[index];category.setText(categoryLabels[index]);conditionChanged[0].run();
+        }).setNegativeButton("닫기",null).show());
         ScrollView scroll=new ScrollView(a);scroll.addView(fields,MATCH,WRAP);
         AlertDialog dialog=new AlertDialog.Builder(a).setTitle(ai?"AI로 만날 장소 찾기":"이 약속에 장소 담기")
             .setView(scroll).setNegativeButton("닫기",null).show();
@@ -2258,17 +2269,24 @@ final class SharedRooms {
             if(ai&&term.length()<2){query.setError("원하는 장소를 입력해 주세요.");return;}
             if(term.isEmpty())term=club.optString("region").trim();
             final String sentence=term;
+            final PlaceRecommendation.Criteria criteria=distance.apply(a.placeCriteria(sentence,selectedKind[0]));
             ((android.view.inputmethod.InputMethodManager)a.getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(query.getWindowToken(),0);
-            search.setEnabled(false);results.removeAllViews();loading(results,"장소를 찾고 있어요…");
-            run(()->a.ranked(sentence,true),places->{
-                if(!dialog.isShowing())return;
+            final int request=++generation[0];results.removeAllViews();
+            if(!criteria.issue.isEmpty()||criteria.needsOrigin()){
+                note(results,!criteria.issue.isEmpty()?criteria.issue:(criteria.originHint.isEmpty()?"거리 조건에 사용할 현재 위치나 기준 장소를 선택해 주세요.":"거리 기준 장소를 골라 주세요. 요청한 위치: "+criteria.originHint));return;
+            }
+            search.setEnabled(false);loading(results,"조건에 맞는 장소를 찾고 있어요…");
+            run(()->a.recommendedPlaces(criteria),places->{
+                if(!dialog.isShowing()||generation[0]!=request)return;
                 search.setEnabled(true);results.removeAllViews();places.removeIf(place->place.optBoolean("personal")||place.optString("id").isEmpty());
-                if(!sentence.isEmpty() && a.canSearchBusinesses()) {
+                if(!criteria.summary().isEmpty()){results.addView(a.txt(criteria.summary(),13,INK,true));a.gap(results,6);}
+                if(!criteria.unverifiedNote().isEmpty())note(results,criteria.unverifiedNote());
+                if(!criteria.searchQuery().isEmpty() && a.canSearchBusinesses()) {
                     LinearLayout live=a.col();results.addView(live,MATCH,WRAP);
-                    a.businessSearch().recommend(live,sentence,a.requestedKind(sentence),groupId,choose);
+                    a.businessSearch().recommend(live,criteria,groupId,choose);
                 }
-                a.section(results,"등록·저장 장소",null,null);
-                if(places.isEmpty()){note(results,"등록된 장소 결과가 없어요. 카카오 업체에서도 찾아보세요.");return;}
+                a.section(results,"등록·저장 장소 "+places.size()+"곳",null,null);
+                if(places.isEmpty()){note(results,"조건에 맞는 등록·저장 장소가 없어요.");return;}
                 for(int i=0;i<Math.min(12,places.size());i++){
                     JSONObject place=places.get(i);String id=place.optString("id");
                     String name=place.optString("name");
@@ -2280,6 +2298,7 @@ final class SharedRooms {
                     String area=place.optString("area");String context=a.placeLabel(place.optString("kind"))+(area.isEmpty()?"":" · "+area);
                     text.addView(a.txt(context,12,GRAY,false),MATCH,WRAP);
                     if(!place.optString("address").isEmpty())text.addView(a.txt(place.optString("address"),12,GRAY,false),MATCH,WRAP);
+                    String measuredDistance=criteria.distanceLabel(place);if(!measuredDistance.isEmpty())text.addView(a.txt(measuredDistance,12,RED,true),MATCH,WRAP);
                     item.addView(text,a.fill());results.addView(item,MATCH,WRAP);
                     a.gap(results,8);LinearLayout choices=a.row();
                     boolean added=has(event.optJSONArray("placeCandidateIds"),id);
@@ -2294,7 +2313,7 @@ final class SharedRooms {
                     }
                     results.addView(choices,MATCH,WRAP);a.gap(results,8);a.line(results);
                 }
-            },failure->{if(dialog.isShowing()){search.setEnabled(true);results.removeAllViews();note(results,"장소를 검색하지 못했어요. 다시 시도해 주세요.");}error(failure);});
+            },failure->{if(dialog.isShowing()&&generation[0]==request){search.setEnabled(true);results.removeAllViews();note(results,"장소를 검색하지 못했어요. 다시 시도해 주세요.");error(failure);}});
         };
         search.setOnClickListener(view->find.run());
         query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);query.setOnEditorActionListener((v,action,key)->{

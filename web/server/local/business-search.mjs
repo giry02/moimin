@@ -31,7 +31,14 @@ function coordinate(value, limit) {
   return Number.isFinite(number) && Math.abs(number) <= limit ? number : null;
 }
 
-function normalizeResult(row, hasLocation) {
+function distanceMeters(fromLat, fromLng, toLat, toLng) {
+  const radians = value => value * Math.PI / 180;
+  const arc = Math.sin(radians(toLat - fromLat) / 2) ** 2
+    + Math.cos(radians(fromLat)) * Math.cos(radians(toLat)) * Math.sin(radians(toLng - fromLng) / 2) ** 2;
+  return Math.round(6371000 * 2 * Math.asin(Math.min(1, Math.sqrt(Math.max(0, arc)))));
+}
+
+function normalizeResult(row, origin) {
   if (!row || typeof row !== 'object' || !/^\d{1,30}$/u.test(row.id ?? '')) return null;
   const providerId = String(row.id);
   const name = cleanField(row.place_name, 150);
@@ -43,9 +50,9 @@ function normalizeResult(row, hasLocation) {
   const area = businessArea(cleanField(row.address_name, 220) || address);
   const rawPhone = cleanField(row.phone, 40);
   const phone = /^[+\d()\-\s]+$/u.test(rawPhone) ? rawPhone : '';
-  const distanceMeters = hasLocation && typeof row.distance === 'string' && /^\d{1,8}$/u.test(row.distance) ? Number(row.distance) : undefined;
+  const distance = origin.hasLocation ? distanceMeters(origin.lat, origin.lng, lat, lng) : undefined;
   return { providerId, name, category, categoryCode, address, area, phone, lat, lng,
-    url: `https://place.map.kakao.com/${providerId}`, ...(distanceMeters === undefined ? {} : { distanceMeters }) };
+    url: `https://place.map.kakao.com/${providerId}`, ...(distance === undefined ? {} : { distanceMeters: distance }) };
 }
 
 async function boundedJson(response, signal) {
@@ -105,12 +112,17 @@ export function createBusinessSearch({ apiKey, fetcher = fetch }) {
       && Number.isSafeInteger(meta.pageable_count) && meta.pageable_count >= 0 && meta.pageable_count <= 45
       && typeof meta.is_end === 'boolean', 502, 'INVALID_BUSINESS_RESPONSE');
     const seen = new Set();
-    const results = [];
+    const normalized = [];
     for (const row of payload.documents) {
-      const result = normalizeResult(row, hasLocation);
-      if (result && !seen.has(result.providerId)) { seen.add(result.providerId); results.push(result); }
+      const result = normalizeResult(row, input);
+      if (result && !seen.has(result.providerId)) { seen.add(result.providerId); normalized.push(result); }
     }
-    check(!payload.documents.length || results.length > 0, 502, 'INVALID_BUSINESS_RESPONSE');
+    check(!payload.documents.length || normalized.length > 0, 502, 'INVALID_BUSINESS_RESPONSE');
+    // Corroborate provider filters against actual category codes and coordinates. A valid page
+    // may become empty after filtering; keep the upstream cursor and count for pagination.
+    const results = normalized.filter(place => (!category || place.categoryCode === category)
+      && (radius === undefined || place.distanceMeters <= radius));
+    if (sort === 'distance') results.sort((a, b) => a.distanceMeters - b.distanceMeters);
     return { source: 'KAKAO', results, page, hasMore: !meta.is_end && page < 45 && page * pageSize < meta.pageable_count, totalCount: meta.total_count };
   };
 }

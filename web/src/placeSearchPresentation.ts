@@ -3,6 +3,7 @@ import type { HomeRegionReference } from './homeDiscovery';
 import { interestKindLabels } from './interestCollectionStore.ts';
 import { preparePlaceAssistant, type PlaceAssistantInput } from './placeAssistantModel.ts';
 import { requestedPlanningPlaceCount } from './planningConditions.ts';
+import { searchDistanceMeters, validSearchPosition, type PlaceSearchPosition } from './placeRecommendationCriteria.ts';
 
 export type PlaceSearchSort = 'RECOMMENDED' | 'MATCH' | 'DISTANCE' | 'NAME';
 export interface PlaceSearchRow {
@@ -20,6 +21,7 @@ export interface PlaceSearchPresentationInput {
   resultIds: ReadonlyArray<string>;
   sort?: PlaceSearchSort;
   originId?: string;
+  origin?: PlaceSearchPosition;
   mode?: 'model' | 'catalog';
 }
 
@@ -34,10 +36,7 @@ const descriptors = ['오션뷰', '전망', '야경', '바다', '갈비', '국�
 const knownSorts: PlaceSearchSort[] = ['RECOMMENDED', 'MATCH', 'DISTANCE', 'NAME'];
 
 /** Coordinate distance uses registered public positions only, never a guessed city center or GPS. */
-const hasPublicPosition = (place: Place) => !place.personal && place.locationVerified !== false
-  && Number.isFinite(place.lat) && Number.isFinite(place.lng)
-  && Math.abs(place.lat) <= 90 && Math.abs(place.lng) <= 180
-  && !(place.lat === 0 && place.lng === 0);
+const hasPublicPosition = (place: Place) => !place.personal && place.locationVerified !== false && validSearchPosition(place);
 
 /** Pass the desired public region catalogue. Origin kinds intentionally do not depend on result kinds. */
 export function placeSearchOriginOptions(places: ReadonlyArray<Place>): Place[] {
@@ -50,12 +49,10 @@ export function placeSearchOriginOptions(places: ReadonlyArray<Place>): Place[] 
     || left.name.localeCompare(right.name, 'ko-KR') || left.id.localeCompare(right.id));
 }
 
-function straightDistance(from: Place, to: Place): number | null {
-  if (!hasPublicPosition(from) || !hasPublicPosition(to)) return null;
-  const radians = (value: number) => value * Math.PI / 180;
-  const latitude = radians(to.lat - from.lat), longitude = radians(to.lng - from.lng);
-  const a = Math.sin(latitude / 2) ** 2 + Math.cos(radians(from.lat)) * Math.cos(radians(to.lat)) * Math.sin(longitude / 2) ** 2;
-  return 6371 * 2 * Math.asin(Math.sqrt(Math.min(1, Math.max(0, a))));
+function straightDistance(from: PlaceSearchPosition, to: Place): number | null {
+  if (!hasPublicPosition(to)) return null;
+  const meters=searchDistanceMeters(from,to);
+  return meters===null?null:meters/1000;
 }
 
 export function formatPlaceSearchDistance(distanceKm: number | null | undefined): string {
@@ -71,11 +68,11 @@ export function placeSearchRequestedCount(prompt: string): number | undefined {
 
 /** Public evidence only. Private notes, ratings, saves and inferred amenities do not affect order. */
 export function buildPlaceSearchPresentation(options: PlaceSearchPresentationInput) {
-  const prepared = preparePlaceAssistant(options.input, options.places, options.references);
+  const origins = placeSearchOriginOptions(options.places);
+  const origin = validSearchPosition(options.origin) ? options.origin! : options.originId ? origins.find(place => place.id === options.originId) ?? null : options.input.origin ?? null;
+  const prepared = preparePlaceAssistant({ ...options.input, origin:origin ?? undefined }, options.places, options.references);
   const requestedCount = placeSearchRequestedCount(options.input.prompt);
   const eligible = new Map(prepared.eligiblePlaces.map(place => [place.id, place]));
-  const origins = placeSearchOriginOptions(options.places);
-  const origin = options.originId ? origins.find(place => place.id === options.originId) ?? null : null;
   const requestedSort = knownSorts.includes(options.sort as PlaceSearchSort) ? options.sort! : 'RECOMMENDED';
   const originIssue = options.originId && !origin
     ? '거리 기준 장소가 공개 목록에서 변경됐거나 위치를 확인할 수 없어요. 다시 선택해 주세요.'
@@ -92,6 +89,7 @@ export function buildPlaceSearchPresentation(options: PlaceSearchPresentationInp
     const publicFields = [place.hook, place.description, ...(place.tags ?? [])].filter((value): value is string => typeof value === 'string').map(normalize);
     const matchedConditions = [
       ...(prepared.requestedKinds.includes(place.kind) ? [interestKindLabels[place.kind]] : []),
+      ...prepared.specificTerms.filter(term=>!term.kind||term.kind===place.kind).map(term=>term.label),
       ...requestedDescriptors.filter(value => !publicFields.some(field => denies(field, value)) && publicFields.some(field => mentions(field, value))),
     ];
     const exactName = mentions(prepared.prompt, place.name) && !excludes(prepared.prompt, place.name);
@@ -103,11 +101,11 @@ export function buildPlaceSearchPresentation(options: PlaceSearchPresentationInp
         : uniqueConditions.length ? `등록 정보에서 ${uniqueConditions.slice(0, 3).join(' · ')} 조건을 확인했어요.`
           : options.mode === 'model' ? 'AI가 현재 공개 후보에서 추천한 장소예요.' : '선택한 지역·종류에 등록된 장소예요.',
     });
-    if (requestedCount && rows.length >= requestedCount) break;
+
   }
   const recommendationOrder = (left: PlaceSearchRow, right: PlaceSearchRow) => left.recommendationRank - right.recommendationRank;
   if (sort === 'MATCH') rows.sort((left, right) => right.matchedConditions.length - left.matchedConditions.length || recommendationOrder(left, right));
   if (sort === 'DISTANCE') rows.sort((left, right) => (left.distanceKm ?? Infinity) - (right.distanceKm ?? Infinity) || recommendationOrder(left, right));
   if (sort === 'NAME') rows.sort((left, right) => left.place.name.localeCompare(right.place.name, 'ko-KR') || recommendationOrder(left, right));
-  return { rows, sort, requestedSort, origin, originIssue, requestedCount, matchingConditionCount: requestedDescriptors.length + Number(prepared.requestedKinds.length > 0) };
+  return { rows: requestedCount ? rows.slice(0,requestedCount) : rows, sort, requestedSort, origin, originIssue, requestedCount, matchingConditionCount: requestedDescriptors.length + Number(prepared.requestedKinds.length > 0) };
 }

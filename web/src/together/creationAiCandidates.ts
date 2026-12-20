@@ -21,6 +21,7 @@ export function selectCreationAiCandidates(brief: CreationBrief, places: Place[]
   const requested = new Set<Place['kind']>(), excluded = new Set<Place['kind']>(), districts = new Set<string>();
   let hasFocusedSearch = false;
   const namedLodging = new Set<string>();
+  const specificScopes: Array<Set<string>> = [];
   // The place assistant bounds a search phrase. Overlap keeps normal district/exclusion phrases
   // intact, and combines constraints across the full authored request instead of dropping its end.
   const windows = prompt ? Array.from({ length: Math.ceil(prompt.length / (placeAssistantPromptLimit - 40)) }, (_, index) =>
@@ -31,6 +32,7 @@ export function selectCreationAiCandidates(brief: CreationBrief, places: Place[]
     scope.requestedKinds.forEach(kind => requested.add(kind));
     scope.excluded.forEach(kind => excluded.add(kind));
     if (scope.district) districts.add(scope.district);
+    if (scope.specificTerms.length) specificScopes.push(new Set(scope.eligiblePlaces.map(place=>place.id)));
     const named = scope.eligiblePlaces.filter(place => namedPlace(phrase, place.name));
     if (named.length || !scope.broadCatalog && !scope.excluded.length) hasFocusedSearch = true;
     named.filter(place => place.kind === 'STAY').forEach(place => namedLodging.add(place.id));
@@ -40,7 +42,7 @@ export function selectCreationAiCandidates(brief: CreationBrief, places: Place[]
   const districtIds = district ? new Set(preparePlaceAssistant({ prompt: `${district}에서 만날 장소`, region: locality.region }, city).eligiblePlaces.map(place => place.id)) : null;
   const filtered = base.filter(place => !excluded.has(place.kind) && (!requested.size || requested.has(place.kind))
     && (place.kind !== 'STAY' || requested.has('STAY') || namedLodging.has(place.id))
-    && (!districtIds || districtIds.has(place.id)));
+    && (!districtIds || districtIds.has(place.id)) && specificScopes.every(scope=>scope.has(place.id)));
   const specificInterest = creationBriefTopics(brief).some(topic => !['FAMILY', 'SOCIAL'].includes(topic));
   if (brief.purpose === 'MEETUP' && !requested.size && !hasFocusedSearch && !specificInterest) {
     const casual = filtered.filter(place => place.kind === 'FOOD' || place.kind === 'CAFE');
