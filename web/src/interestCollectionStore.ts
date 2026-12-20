@@ -1,4 +1,5 @@
 import type { Place, PlaceKind } from './data';
+import { placeDisplayKind, type PlaceDisplayKind } from './placeDisplayKind.ts';
 
 /** Personal folders are independent of legacy SavedCollection/trip stores. */
 export interface InterestCollection {
@@ -101,12 +102,12 @@ export function interestPlaceRegion(place: Pick<Place, 'area' | 'address'>): str
   return aliases[first] ?? first;
 }
 /** Search is display-only: each literal word must occur in a saved name, address or area. */
-export function filterInterestPlaces(places: Place[], collection: InterestCollection | undefined, region = '', kind: PlaceKind | '' = '', query = ''): Place[] {
+export function filterInterestPlaces(places: Place[], collection: InterestCollection | undefined, region = '', kind: PlaceDisplayKind | '' = '', query = ''): Place[] {
   const ids = collection ? new Set(collection.placeIds) : null;
   const normalize = (value: string) => value.normalize('NFKC').toLocaleLowerCase('ko-KR');
   const words = normalize(query).trim().split(/\s+/u).filter(Boolean);
   return places.filter(place => {
-    if ((ids && !ids.has(place.id)) || (region && interestPlaceRegion(place) !== region) || (kind && place.kind !== kind)) return false;
+    if ((ids && !ids.has(place.id)) || (region && interestPlaceRegion(place) !== region) || (kind && placeDisplayKind(place) !== kind)) return false;
     const text = normalize([place.name, place.address, place.area].filter(Boolean).join(' '));
     return words.every(word => text.includes(word));
   });

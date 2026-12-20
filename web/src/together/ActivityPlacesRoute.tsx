@@ -1,6 +1,7 @@
+import { placeDisplayLabel, type PlaceDisplayKind, placeDisplayKind } from '../placeDisplayKind';
 import { lazy, Suspense, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Map as MapIcon, MapPin, MapPinCheck, MapPinPlus, MoreHorizontal, Plus, Route, Search, Sparkles, Trash2, X } from 'lucide-react';
-import type { Place, PlaceKind } from '../data';
+import type { Place } from '../data';
 import GoogleDirectionsButton from '../GoogleDirectionsButton';
 import { LazyInterestPlacesMap as InterestPlacesMap, LazyRouteMap as RouteMap } from '../LazyMaps';
 import { BottomSheet } from '../BottomSheet';
@@ -15,7 +16,7 @@ import { isKakaoPlaceUrl, useKakaoBusinessRegistration } from '../group-site/kak
 import './activity-places-route.css';
 
 const MeetingPlaceAssistant = lazy(() => import('../PlaceAssistantSheet'));
-const kindNames: Record<PlaceKind, string> = { LANDMARK: '명소', FOOD: '음식점', CAFE: '카페', STAY: '숙소', SHOP: '쇼핑', LEISURE: '레저' };
+const kindNames: Record<PlaceDisplayKind, string> = { LANDMARK: '명소', FOOD: '음식점', CAFE: '카페', STAY: '숙소', SHOP: '쇼핑', LEISURE: '레저', CULTURE: '문화시설' };
 // The family sample meets at the railway exit, distinct from Busan Metro Exit 2.
 // https://place.map.kakao.com/17491868
 const familyMeetingExit = { name: '부산역 2번 출구', address: '부산 동구 중앙대로 206', lat: 35.11500762086877, lng: 129.0410821453515 };
@@ -38,7 +39,7 @@ export function ActivityPlaceDetail({ place, onSavePlace }: { place: Place; onSa
   const illustrative = !source || source.placeId !== place.id;
   return <article className="activity-place-detail" data-place-id={place.id}>
     {photo && <><img src={photo.image} alt={illustrative ? `${place.name} 설명용 참고 사진` : photo.alt || place.name} loading="lazy"/>{illustrative ? <p className="activity-place-muted">설명용 사진 · 해당 장소의 실제 모습과 다를 수 있어요.</p> : photo.caption && <p className="activity-place-muted">{photo.caption}</p>}<PhotoCredit image={photo.image} sourceId={photo.sourceId}/></>}
-    <small>{kindNames[place.kind]} · {place.area}</small><h3>{place.name}</h3>
+    <small>{placeDisplayLabel(place, '명소')} · {place.area}</small><h3>{place.name}</h3>
     <p className="activity-place-address"><MapPin size={16}/><span>{place.address || '주소 확인 전'}</span></p>
     {place.description && <p>{place.description}</p>}
     {place.source === 'KAKAO' && isKakaoPlaceUrl(place.url) && <p className="activity-place-muted">카카오맵 제공 · <a href={place.url} target="_blank" rel="noopener noreferrer">업체 상세·후기 확인</a>{place.phone && <> · <a href={`tel:${place.phone}`}>{place.phone}</a></>}</p>}
@@ -56,7 +57,7 @@ function ActivityPlacesBody({ state, userId, groupId, activityId, places, onActi
   const [showCandidateMap, setShowCandidateMap] = useState(false);
   const registration = useKakaoBusinessRegistration();
   const [businessPicker, setBusinessPicker] = useState(false);
-  const [picker, setPicker] = useState(false), [query, setQuery] = useState(''), [kind, setKind] = useState<PlaceKind | 'ALL'>('ALL');
+  const [picker, setPicker] = useState(false), [query, setQuery] = useState(''), [kind, setKind] = useState<PlaceDisplayKind | 'ALL'>('ALL');
   const [dayId, setDayId] = useState(''), [detail, setDetail] = useState<Place | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [status, setStatus] = useState('');
   const [assistantRevision, setAssistantRevision] = useState<number | null>(null);
@@ -96,7 +97,7 @@ function ActivityPlacesBody({ state, userId, groupId, activityId, places, onActi
   const currentDayId = days.some((day, index) => activityDayKey(day, index) === dayId) ? dayId : days[0] ? activityDayKey(days[0], 0) : undefined;
   const catalog = [...new Map(places.filter(place => !place.personal).map(place => [place.id, place])).values()];
   const search = query.trim().toLocaleLowerCase('ko-KR');
-  const matching = catalog.filter(place => (kind === 'ALL' || place.kind === kind) && (!search || [place.name, place.address, place.area].join(' ').toLocaleLowerCase('ko-KR').includes(search)));
+  const matching = catalog.filter(place => (kind === 'ALL' || placeDisplayKind(place) === kind) && (!search || [place.name, place.address, place.area].join(' ').toLocaleLowerCase('ko-KR').includes(search)));
   const region = group.region.trim().split(/\s+/)[0];
   const results = [...matching].sort((a, b) => Number(Boolean(region && `${b.area} ${b.address}`.includes(region))) - Number(Boolean(region && `${a.area} ${a.address}`.includes(region)))).slice(0, 12);
   const pins = [...new Map([...(venue ? [venue] : []), ...candidates].map(place => [place.id, place])).values()];
@@ -139,9 +140,9 @@ function ActivityPlacesBody({ state, userId, groupId, activityId, places, onActi
     {picker && writable && onAction && <section className="activity-place-picker" aria-label="이 약속에 장소 담기">
       <div className="activity-picker-title"><h3>어디에 갈까요?</h3><button type="button" aria-label="장소 찾기 닫기" onClick={() => setPicker(false)}><X size={18}/></button></div>
       <label className="activity-place-search"><Search size={17}/><input autoFocus value={query} onChange={event => setQuery(event.target.value)} placeholder="장소 이름·지역·주소 검색" aria-label="장소 검색"/></label>
-      <div className="activity-kind-filter" role="group" aria-label="장소 종류">{(['ALL', 'FOOD', 'CAFE', 'STAY', 'LANDMARK', 'SHOP', 'LEISURE'] as const).map(value => <button type="button" key={value} aria-pressed={kind === value} onClick={() => setKind(value)}>{value === 'ALL' ? '전체' : kindNames[value]}</button>)}</div>
+      <div className="activity-kind-filter" role="group" aria-label="장소 종류">{(['ALL', 'FOOD', 'CAFE', 'STAY', 'LANDMARK', 'CULTURE', 'SHOP', 'LEISURE'] as const).map(value => <button type="button" key={value} aria-pressed={kind === value} onClick={() => setKind(value)}>{value === 'ALL' ? '전체' : kindNames[value]}</button>)}</div>
       <p className="activity-place-muted">음식점·카페·숙소만으로도 약속을 만들 수 있어요.</p>{registration && <button type="button" className="activity-venue-select" onClick={() => { setBusinessPicker(true); setPicker(false); }}><Search size={16}/>카카오에서 실제 업체 찾기</button>}
-      <div className="activity-picker-results">{results.map(place => { const added = activity.placeCandidateIds?.includes(place.id), isVenue = activity.venuePlaceId === place.id; return <div className="activity-picker-result" key={place.id}><button type="button" className="activity-result-info" onClick={() => openPlace(place)}><small>{kindNames[place.kind]}</small><strong>{place.name}</strong><span>{place.address || place.area}</span></button><div className="activity-result-controls">{canEdit && <button type="button" className="activity-venue-select" disabled={busy || isVenue} onClick={() => void run({ ...base, type: 'SET_VENUE', placeId: place.id }, `${place.name}을 만나는 장소로 정했어요.`)} aria-label={`${place.name} ${isVenue ? '만나는 장소' : '만날 곳으로'}`}><MapPinCheck size={16}/>{isVenue ? '만나는 장소' : '만날 곳으로'}</button>}<button type="button" className={canEdit ? 'activity-result-add' : 'activity-venue-select'} disabled={busy || added} onClick={() => void run({ ...base, type: 'ADD_CANDIDATE', placeId: place.id }, `${place.name}을 이 약속의 후보에 제안했어요.`)} aria-label={`${place.name} ${added ? '담은 후보' : canEdit ? '후보에 담기' : '장소 제안하기'}`}>{added ? <Check size={18}/> : <Plus size={18}/>}<span>{added ? '제안됨' : canEdit ? '후보 담기' : '장소 제안하기'}</span></button></div></div>; })}</div>
+      <div className="activity-picker-results">{results.map(place => { const added = activity.placeCandidateIds?.includes(place.id), isVenue = activity.venuePlaceId === place.id; return <div className="activity-picker-result" key={place.id}><button type="button" className="activity-result-info" onClick={() => openPlace(place)}><small>{placeDisplayLabel(place, '명소')}</small><strong>{place.name}</strong><span>{place.address || place.area}</span></button><div className="activity-result-controls">{canEdit && <button type="button" className="activity-venue-select" disabled={busy || isVenue} onClick={() => void run({ ...base, type: 'SET_VENUE', placeId: place.id }, `${place.name}을 만나는 장소로 정했어요.`)} aria-label={`${place.name} ${isVenue ? '만나는 장소' : '만날 곳으로'}`}><MapPinCheck size={16}/>{isVenue ? '만나는 장소' : '만날 곳으로'}</button>}<button type="button" className={canEdit ? 'activity-result-add' : 'activity-venue-select'} disabled={busy || added} onClick={() => void run({ ...base, type: 'ADD_CANDIDATE', placeId: place.id }, `${place.name}을 이 약속의 후보에 제안했어요.`)} aria-label={`${place.name} ${added ? '담은 후보' : canEdit ? '후보에 담기' : '장소 제안하기'}`}>{added ? <Check size={18}/> : <Plus size={18}/>}<span>{added ? '제안됨' : canEdit ? '후보 담기' : '장소 제안하기'}</span></button></div></div>; })}</div>
       {!results.length && <p className="activity-place-muted">조건에 맞는 공개 장소가 없어요. 다른 이름이나 지역을 검색해 주세요.</p>}
       {matching.length > results.length && <p className="activity-place-muted">{matching.length}곳 중 12곳 · 지역이나 지점명으로 좁혀 주세요.</p>}
     </section>}
@@ -169,7 +170,7 @@ function ActivityPlacesBody({ state, userId, groupId, activityId, places, onActi
                 <span className="activity-stop-number">{placeIndex + 1}</span>
                 <div className="activity-stop-body">
                   <button type="button" className="activity-stop-info" onClick={() => openPlace(place)}>
-                    <small>{place.time || '시각 미정'} · {kindNames[place.kind]}{place.bookingFixed ? ' · 고정 방문' : ''}</small>
+                    <small>{place.time || '시각 미정'} · {placeDisplayLabel(place, '명소')}{place.bookingFixed ? ' · 고정 방문' : ''}</small>
                     <strong>{place.name}</strong><span>{place.address || place.area}</span>
                   </button>
                   <div className="activity-stop-actions">
@@ -208,7 +209,7 @@ function ActivityPlacesBody({ state, userId, groupId, activityId, places, onActi
           <div className="activity-candidate-row">
             <button type="button" className="activity-candidate-info" onClick={() => openPlace(place)}>
               {place.image && <img src={place.image} alt="" loading="lazy"/>}
-              <span><small>{kindNames[place.kind]}{isVenue && ' · 만나는 장소'}</small><strong>{place.name}</strong><span>{place.address || place.area}</span></span>
+              <span><small>{placeDisplayLabel(place, '명소')}{isVenue && ' · 만나는 장소'}</small><strong>{place.name}</strong><span>{place.address || place.area}</span></span>
               <ChevronRight size={16} aria-hidden="true"/>
             </button>
             <GoogleDirectionsButton place={place} className="activity-place-icon activity-directions" iconOnly/>

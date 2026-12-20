@@ -32,6 +32,7 @@
 .interest-map-pin[data-kind=FOOD] { --interest-map-pin-color: #b9442e; }
 .interest-map-pin[data-kind=CAFE] { --interest-map-pin-color: #825a3d; }
 .interest-map-pin[data-kind=STAY] { --interest-map-pin-color: #346a91; }
+.interest-map-pin[data-kind=CULTURE] { --interest-map-pin-color: #74539a; }
 .interest-map-pin[data-kind=LEISURE] { --interest-map-pin-color: #586b40; }
 .interest-map-canvas .interest-map-pin:focus-visible { z-index: 1; outline: 3px solid var(--accent); outline-offset: -2px; }
 .interest-map-fallback { min-height: 220px; padding: 24px 18px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: #f4f4ef; text-align: center; }

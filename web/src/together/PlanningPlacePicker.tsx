@@ -1,6 +1,7 @@
+import { placeDisplayLabel, type PlaceDisplayKind } from '../placeDisplayKind';
 import { useRef, useState } from 'react';
 import { ArrowLeft, Check, ChevronDown, Plus, Search } from 'lucide-react';
-import type { Place, PlaceKind } from '../data';
+import type { Place } from '../data';
 import type { TogetherState } from './model';
 import { selectAssistantPlaces } from './activityAssistant';
 import { getPlanningSupportContext } from './planningSupport';
@@ -13,14 +14,14 @@ export interface PlanningPlacePickerProps {
   onAdd: (placeId: string, expectedRevision?: number) => boolean | Promise<boolean>;
   onDone: () => void;
 }
-const kindNames: Record<PlaceKind, string> = { LANDMARK: '명소', FOOD: '음식점', CAFE: '카페', STAY: '숙소', SHOP: '쇼핑', LEISURE: '레저' };
+const kindNames: Record<PlaceDisplayKind, string> = { LANDMARK: '명소', FOOD: '음식점', CAFE: '카페', STAY: '숙소', SHOP: '쇼핑', LEISURE: '레저', CULTURE: '문화시설' };
 
 /** Remains in the host's original planning scope; the host preserves the hidden planning form. */
 export default function PlanningPlacePicker(props: PlanningPlacePickerProps) {
   return <PlanningPlacePickerBody key={`${props.userId}:${props.groupId}:${props.activityId ?? 'group'}`} {...props}/>;
 }
 function PlanningPlacePickerBody({ state, userId, groupId, activityId, places, onAdd, onDone }: PlanningPlacePickerProps) {
-  const [query, setQuery] = useState(''), [kind, setKind] = useState<PlaceKind | 'ALL'>('ALL'), [region, setRegion] = useState('');
+  const [query, setQuery] = useState(''), [kind, setKind] = useState<PlaceDisplayKind | 'ALL'>('ALL'), [region, setRegion] = useState('');
   const [limit, setLimit] = useState(12), [busy, setBusy] = useState(false), [error, setError] = useState(''), [status, setStatus] = useState('');
   const pending = useRef(false);
   const scope = { groupId, activityId };
@@ -45,10 +46,10 @@ function PlanningPlacePickerBody({ state, userId, groupId, activityId, places, o
     {!canWrite && <p role="status">지난 약속·취소·보관된 공간은 후보를 확인할 수만 있어요.</p>}
     <label className="planning-picker-search"><Search size={18} aria-hidden="true"/><input autoFocus type="search" value={query} onChange={event => { setQuery(event.target.value); setLimit(12); }} placeholder="장소 이름·지역·주소 검색" aria-label="후보 장소 검색"/></label>
     <label className="planning-picker-region">지역<select value={region} onChange={event => { setRegion(event.target.value); setLimit(12); }}><option value="">전체 지역{preferredRegion ? ` · ${preferredRegion} 우선` : ''}</option>{regions.map(item => <option key={item} value={item}>{item}</option>)}</select></label>
-    <div className="planning-picker-kinds" role="group" aria-label="후보 장소 종류">{(['ALL', 'FOOD', 'CAFE', 'STAY', 'LANDMARK', 'SHOP', 'LEISURE'] as const).map(value => <button key={value} type="button" aria-pressed={kind === value} onClick={() => { setKind(value); setLimit(12); }}>{value === 'ALL' ? '전체' : kindNames[value]}</button>)}</div>
+    <div className="planning-picker-kinds" role="group" aria-label="후보 장소 종류">{(['ALL', 'FOOD', 'CAFE', 'STAY', 'LANDMARK', 'CULTURE', 'SHOP', 'LEISURE'] as const).map(value => <button key={value} type="button" aria-pressed={kind === value} onClick={() => { setKind(value); setLimit(12); }}>{value === 'ALL' ? '전체' : kindNames[value]}</button>)}</div>
     <div className="planning-picker-results-count"><strong>검색 결과 {matching.length}곳</strong><span>현재 후보 {sharedIds.size}곳</span></div>
     <div className="planning-picker-results">{results.map(place => { const added = sharedIds.has(place.id); return <article className="planning-picker-result" key={place.id}>
-      <details><summary><span><small>{kindNames[place.kind]} · {place.area}</small><strong>{place.name}</strong><span>{place.address || '주소 확인 전'}</span></span><ChevronDown size={17} aria-hidden="true"/></summary><div className="planning-picker-detail"><ActivityPlaceDetail place={place}/></div></details>
+      <details><summary><span><small>{placeDisplayLabel(place, '명소')} · {place.area}</small><strong>{place.name}</strong><span>{place.address || '주소 확인 전'}</span></span><ChevronDown size={17} aria-hidden="true"/></summary><div className="planning-picker-detail"><ActivityPlaceDetail place={place}/></div></details>
       <button className="planning-picker-add" type="button" disabled={busy || !canWrite || added} aria-label={`${place.name} ${added ? '담은 후보' : '후보에 담기'}`} onClick={() => void add(place)}>{added ? <Check size={17} aria-hidden="true"/> : <Plus size={17} aria-hidden="true"/>}{added ? '담음' : '담기'}</button>
     </article>; })}</div>
     {!matching.length && <div className="planning-picker-empty"><strong>조건에 맞는 장소가 없어요</strong><p>다른 지역이나 종류를 선택하거나 검색어를 바꿔 보세요.</p><button type="button" onClick={() => { setQuery(''); setRegion(''); setKind('ALL'); setLimit(12); }}>검색 조건 지우기</button></div>}

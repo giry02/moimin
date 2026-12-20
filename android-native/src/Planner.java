@@ -474,7 +474,7 @@ final class Planner {
                     LinearLayout result = a.row(); a.pad(result, 0, 9);
                     result.addView(a.photo(row.optString("image"), 46, 10)); a.gap(result, 10);
                     LinearLayout text = a.col(); text.addView(a.txt(row.optString("name"), 15, INK, true));
-                    a.gap(text, 4); text.addView(a.txt(row.optString("area") + " · " + kind(row.optString("kind")), 13, GRAY, false));
+                    a.gap(text, 4); text.addView(a.txt(row.optString("area") + " · " + a.placeLabel(row), 13, GRAY, false));
                     result.addView(text, a.fill());
                     if (place != null && place.optString("id").equals(row.optString("id"))) result.addView(a.icon("check", 18, CORAL));
                     return result;
@@ -564,12 +564,6 @@ final class Planner {
         for (int i=0; i<days.length(); i++) {
             JSONObject day = days.optJSONObject(i);
             if (day != null) set(day, "date", start.isEmpty() ? "" : LocalDate.parse(start).plusDays(i).toString());
-        }
-    }
-    private static String kind(String code) {
-        switch (code) {
-            case "CAFE": return "카페"; case "FOOD": return "음식점"; case "STAY": return "숙소";
-            case "SHOP": return "쇼핑"; case "LEISURE": return "레저"; default: return "명소";
         }
     }
 }

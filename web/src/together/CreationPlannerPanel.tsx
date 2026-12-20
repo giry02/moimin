@@ -1,3 +1,4 @@
+import { placeDisplayLabel, placeDisplayKind, type PlaceDisplayKind } from '../placeDisplayKind';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, Check, ChevronDown, ImageOff, MapPin, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import type { Place } from '../data';
@@ -45,7 +46,7 @@ export interface CreationPlannerPanelProps {
 const purposes: { id: CreationPurpose; label: string }[] = [
   { id: 'MEETUP', label: '약속' }, { id: 'OUTING', label: '나들이' }, { id: 'TRIP', label: '여행' }, { id: 'GROUP', label: '모임' },
 ];
-const placeKinds: Record<Place['kind'], string> = { LANDMARK: '명소', FOOD: '음식점', CAFE: '카페', STAY: '숙소', SHOP: '쇼핑', LEISURE: '레저' };
+const placeKinds: Record<PlaceDisplayKind, string> = { LANDMARK: '명소', FOOD: '음식점', CAFE: '카페', STAY: '숙소', SHOP: '쇼핑', LEISURE: '레저', CULTURE: '문화시설' };
 const kindNames: Record<CreationGroupDraft['kind'], string> = { FAMILY: '가족', FRIENDS: '친구', HOBBY: '취미·지역', GUIDE: '가이드' };
 const numberValue = (value: string) => value.trim() === '' ? undefined : Number(value);
 const configuredEndpoint = configuredPlanningAiEndpoint(import.meta.env.VITE_PLANNING_AI_ENDPOINT);
@@ -97,7 +98,7 @@ export default function CreationPlannerPanel({ places, initial, initialPrompt = 
   const [venueAssistantOpen, setVenueAssistantOpen] = useState(false);
   const [businessPickerOpen, setBusinessPickerOpen] = useState(false);
   const [search, setSearch] = useState('');
-  const [placeKind, setPlaceKind] = useState<Place['kind'] | 'ALL'>('ALL');
+  const [placeKind, setPlaceKind] = useState<PlaceDisplayKind | 'ALL'>('ALL');
   const [error, setError] = useState(restored && !restored.ready ? `공개 자료나 조건이 바뀌었어요. ${restored.issues.join(' ')}` : '');
   const [busy, setBusy] = useState(false);
   const [completed, setCompleted] = useState(false);
@@ -438,7 +439,7 @@ export default function CreationPlannerPanel({ places, initial, initialPrompt = 
     finally { inFlight.current = false; setBusy(false); }
   };
 
-  const pickerPlaces = catalog.filter(place => (picker?.asVenue ? place.id !== venueId : !plan?.placeIds.includes(place.id)) && (placeKind === 'ALL' || place.kind === placeKind) && (!search.trim() || `${place.name} ${place.address} ${place.area}`.toLowerCase().includes(search.trim().toLowerCase())));
+  const pickerPlaces = catalog.filter(place => (picker?.asVenue ? place.id !== venueId : !plan?.placeIds.includes(place.id)) && (placeKind === 'ALL' || placeDisplayKind(place) === placeKind) && (!search.trim() || `${place.name} ${place.address} ${place.area}`.toLowerCase().includes(search.trim().toLowerCase())));
   const finalLabel = previewOnly ? '로그인하고 저장' : isGroup ? '모임 만들기' : submitLabel || (brief.purpose === 'TRIP' ? '여행 만들기' : '약속 만들기');
   const examples = isGroup ? ['주말에 함께 책 읽는 모임', '우리 가족', '동네 맛집 탐방 모임'] : brief.purpose === 'TRIP' ? ['가족과 2박 3일 여행, 음식점과 숙소도', '친구들과 당일 바다 여행'] : ['친구들과 저녁 식사', '주말에 산책하고 커피 한 잔', '회사 회식'];
   const appointmentPlaceActions = <div className="cplan-two cplan-venue-actions" role="group" aria-label="만나는 장소 정하기">
@@ -581,7 +582,7 @@ export default function CreationPlannerPanel({ places, initial, initialPrompt = 
           {picker && <section className="cplan-replace" aria-label="등록 장소 선택">
             <div className="cplan-replace-head"><div><h4>{picker.asVenue ? '만나는 장소 직접 선택' : picker.replaceId ? '바꿀 장소' : '함께 갈 장소'}</h4><small>{!picker.asVenue && `DAY ${picker.day} · `}{brief.region || '활동 지역을 먼저 선택해 주세요.'}</small></div><button type="button" className="cplan-icon" aria-label="장소 선택 닫기" onClick={() => setPicker(null)}><X size={18}/></button></div>
             {(picker.asVenue || !brief.region) && <label>찾아볼 지역<input list={regionId} value={brief.region} maxLength={80} placeholder="예: 부산" onChange={event => updateBrief({ region: event.target.value })}/></label>}
-            <div className="cplan-picker-search"><label>이름·주소 검색<input value={search} onChange={event => setSearch(event.target.value)} placeholder="장소 이름이나 주소"/></label><label>종류<select aria-label="담을 장소 종류" value={placeKind} onChange={event => setPlaceKind(event.target.value as Place['kind'] | 'ALL')}><option value="ALL">전체</option>{Object.entries(placeKinds).map(([id,label]) => <option key={id} value={id}>{label}</option>)}</select></label></div>
+            <div className="cplan-picker-search"><label>이름·주소 검색<input value={search} onChange={event => setSearch(event.target.value)} placeholder="장소 이름이나 주소"/></label><label>종류<select aria-label="담을 장소 종류" value={placeKind} onChange={event => setPlaceKind(event.target.value as PlaceDisplayKind | 'ALL')}><option value="ALL">전체</option>{Object.entries(placeKinds).map(([id,label]) => <option key={id} value={id}>{label}</option>)}</select></label></div>
             {pickerPlaces.length ? <>
               <small>바로 담거나, 카드를 눌러 상세 정보를 확인하세요.</small>
               <div className="cplan-catalog-list">{pickerPlaces.map(place => <PlannerCandidate key={place.id} place={place} label={picker.asVenue ? '이곳으로 정하기' : picker.replaceId ? '바꾸기' : '담기'} onPick={() => pickPlace(place.id)}/>)}</div>
@@ -613,7 +614,7 @@ function PlannerCandidate({ place, label, onPick }: { place: Place; label: strin
   const photo = getPlacePhotos(place, true)[0];
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [photo?.image]);
-  return <article className="cplan-candidate"><details><summary>{photo && !failed ? <img src={photo.image} alt="" loading="lazy" onError={() => setFailed(true)}/> : <span className="cplan-candidate-fallback"><ImageOff size={18}/></span>}<span><strong>{place.name}</strong><small>{placeKinds[place.kind]} · {place.area}</small></span><ChevronDown size={15}/></summary><div className="cplan-place-content">{photo && !failed && <><img src={photo.image} alt={photo.alt || place.name} loading="lazy" onError={() => setFailed(true)}/><small>{photo.sourceId ? '등록 장소 사진' : '참고 이미지 · 해당 장소의 실제 모습과 다를 수 있어요.'}</small><PhotoCredit image={photo.image} sourceId={photo.sourceId}/></>}<p>{place.description || '등록된 소개가 없어요.'}</p><small>{place.address}</small><GoogleDirectionsButton place={place}/></div></details><button type="button" onClick={onPick} aria-label={`${place.name} ${label}`}><Plus size={15}/>{label}</button></article>;
+  return <article className="cplan-candidate"><details><summary>{photo && !failed ? <img src={photo.image} alt="" loading="lazy" onError={() => setFailed(true)}/> : <span className="cplan-candidate-fallback"><ImageOff size={18}/></span>}<span><strong>{place.name}</strong><small>{placeDisplayLabel(place, '명소')} · {place.area}</small></span><ChevronDown size={15}/></summary><div className="cplan-place-content">{photo && !failed && <><img src={photo.image} alt={photo.alt || place.name} loading="lazy" onError={() => setFailed(true)}/><small>{photo.sourceId ? '등록 장소 사진' : '참고 이미지 · 해당 장소의 실제 모습과 다를 수 있어요.'}</small><PhotoCredit image={photo.image} sourceId={photo.sourceId}/></>}<p>{place.description || '등록된 소개가 없어요.'}</p><small>{place.address}</small><GoogleDirectionsButton place={place}/></div></details><button type="button" onClick={onPick} aria-label={`${place.name} ${label}`}><Plus size={15}/>{label}</button></article>;
 }
 
 function PlannerPlace({ place, tools, invalid, appointmentStep }: { place: Place; tools?: ReactNode; invalid?: boolean; appointmentStep?: number }) {
@@ -621,5 +622,5 @@ function PlannerPlace({ place, tools, invalid, appointmentStep }: { place: Place
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [photo?.image]);
   const placeTools = tools && <div className="cplan-place-tools">{tools}</div>;
-  return <article className={`cplan-place${invalid ? ' cplan-place--invalid' : ''}`}><details><summary>{photo && !failed ? <img className="cplan-place-thumb" src={photo.image} alt="" loading="lazy" onError={() => setFailed(true)}/> : <span className="cplan-place-thumb"><ImageOff size={21} aria-hidden="true"/></span>}<span className="cplan-place-title"><small>{appointmentStep === 1 ? '만나는 장소 · ' : appointmentStep ? `${appointmentStep}번째 · ` : ''}{placeKinds[place.kind]}</small><strong>{place.name}</strong><small>{invalid ? '현재 지역 조건 확인 필요' : place.area}</small></span><ChevronDown size={17}/></summary><div className="cplan-place-content">{photo && !failed && <><img src={photo.image} alt={photo.alt || place.name} loading="lazy" onError={() => setFailed(true)}/><small>{photo.sourceId ? '등록 장소 사진' : '참고 이미지 · 해당 장소의 실제 모습과 다를 수 있어요.'}</small><PhotoCredit image={photo.image} sourceId={photo.sourceId}/></>}{failed && <small>사진을 불러오지 못했어요.</small>}<p>{place.description || '등록된 소개가 없어요.'}</p><small>{place.address || '주소 확인 필요'}</small><GoogleDirectionsButton place={place}/>{appointmentStep && placeTools}</div></details>{!appointmentStep && placeTools}</article>;
+  return <article className={`cplan-place${invalid ? ' cplan-place--invalid' : ''}`}><details><summary>{photo && !failed ? <img className="cplan-place-thumb" src={photo.image} alt="" loading="lazy" onError={() => setFailed(true)}/> : <span className="cplan-place-thumb"><ImageOff size={21} aria-hidden="true"/></span>}<span className="cplan-place-title"><small>{appointmentStep === 1 ? '만나는 장소 · ' : appointmentStep ? `${appointmentStep}번째 · ` : ''}{placeDisplayLabel(place, '명소')}</small><strong>{place.name}</strong><small>{invalid ? '현재 지역 조건 확인 필요' : place.area}</small></span><ChevronDown size={17}/></summary><div className="cplan-place-content">{photo && !failed && <><img src={photo.image} alt={photo.alt || place.name} loading="lazy" onError={() => setFailed(true)}/><small>{photo.sourceId ? '등록 장소 사진' : '참고 이미지 · 해당 장소의 실제 모습과 다를 수 있어요.'}</small><PhotoCredit image={photo.image} sourceId={photo.sourceId}/></>}{failed && <small>사진을 불러오지 못했어요.</small>}<p>{place.description || '등록된 소개가 없어요.'}</p><small>{place.address || '주소 확인 필요'}</small><GoogleDirectionsButton place={place}/>{appointmentStep && placeTools}</div></details>{!appointmentStep && placeTools}</article>;
 }

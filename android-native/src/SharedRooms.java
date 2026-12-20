@@ -2218,7 +2218,7 @@ final class SharedRooms {
             row.addView(badge,a.dp(24),a.dp(24));
         } else row.addView(a.photo(place.optString("image"),56,8),a.dp(56),a.dp(56));
         a.gap(row,8);
-        LinearLayout text=a.col();String category=a.placeLabel(place.optString("kind"));
+        LinearLayout text=a.col();String category=a.placeLabel(place);
         String meta=visit==null?category:(visit.optString("time").isEmpty()?"시각 미정":visit.optString("time"))+" · "+category;
         text.addView(a.txt(meta,12,GRAY,false),MATCH,WRAP);a.gap(text,4);
         text.addView(a.txt(title,14,INK,true),MATCH,WRAP);
@@ -2295,7 +2295,7 @@ final class SharedRooms {
                     item.addView(a.photo(image,56,8),a.dp(56),a.dp(56));
                     a.gap(item,10);LinearLayout text=a.col();
                     text.addView(a.txt(name,14,INK,true),MATCH,WRAP);
-                    String area=place.optString("area");String context=a.placeLabel(place.optString("kind"))+(area.isEmpty()?"":" · "+area);
+                    String area=place.optString("area");String context=a.placeLabel(place)+(area.isEmpty()?"":" · "+area);
                     text.addView(a.txt(context,12,GRAY,false),MATCH,WRAP);
                     if(!place.optString("address").isEmpty())text.addView(a.txt(place.optString("address"),12,GRAY,false),MATCH,WRAP);
                     String measuredDistance=criteria.distanceLabel(place);if(!measuredDistance.isEmpty())text.addView(a.txt(measuredDistance,12,RED,true),MATCH,WRAP);

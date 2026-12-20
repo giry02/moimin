@@ -1,6 +1,7 @@
+import { placeDisplayLabel, placeDisplayKind, type PlaceDisplayKind } from '../placeDisplayKind';
 import { lazy, Suspense, useRef, useState } from 'react';
 import { ArrowLeft, Check, ChevronRight, List, Map, Plus, Search, Sparkles, Star, ThumbsUp, Trash2, Utensils, X } from 'lucide-react';
-import type { Place, PlaceKind } from '../data';
+import type { Place } from '../data';
 import { getPlacePhotos } from '../PhotoPlaceCard';
 import { placeSearchAiAvailable } from '../planningAiAvailability';
 import { ActivityPlaceDetail } from './ActivityPlacesRoute';
@@ -18,7 +19,7 @@ import './room-business-workspace.css';
 
 const BusinessMap = lazy(() => import('./GroupBusinessMap'));
 const MeetingPlaceAssistant = lazy(() => import('../PlaceAssistantSheet'));
-const kindNames: Record<PlaceKind, string> = { LANDMARK: '명소', FOOD: '음식점', CAFE: '카페', STAY: '숙소', SHOP: '쇼핑', LEISURE: '레저' };
+const kindNames: Record<PlaceDisplayKind, string> = { LANDMARK: '명소', FOOD: '음식점', CAFE: '카페', STAY: '숙소', SHOP: '쇼핑', LEISURE: '레저', CULTURE: '문화시설' };
 type ActionResult = boolean | Promise<boolean>;
 export type RoomBusinessDetailTab = 'INFO' | 'MENU' | 'REVIEWS';
 export interface RoomBusinessWorkspaceProps {
@@ -44,7 +45,7 @@ function BusinessWorkspaceBody(props: RoomBusinessWorkspaceProps) {
   const [selected, setSelected] = useState<Place | null>(initialPlace || null);
   const registration = useKakaoBusinessRegistration();
   const [assistant, setAssistant] = useState(false), [live, setLive] = useState(false);
-  const [query, setQuery] = useState(''), [kind, setKind] = useState<PlaceKind | 'ALL'>('ALL'), [region, setRegion] = useState('');
+  const [query, setQuery] = useState(''), [kind, setKind] = useState<PlaceDisplayKind | 'ALL'>('ALL'), [region, setRegion] = useState('');
   const [sort, setSort] = useState<'REGION' | 'RECOMMENDED' | 'RATING'>('REGION'), [map, setMap] = useState(false), [limit, setLimit] = useState(12), [purpose, setPurpose] = useState<BusinessPurpose | ''>('');
   const group = state.groups.find(item => item.id === groupId), activity = activityId ? state.activities.find(item => item.id === activityId && item.groupId === groupId) : undefined;
   let shared: ReturnType<typeof selectAssistantPlaces>;
@@ -85,8 +86,8 @@ function BusinessWorkspaceBody(props: RoomBusinessWorkspaceProps) {
   } catch { return <section className="room-business"><p role="alert">현재 이 공간의 업체 정보를 볼 수 없어요.</p></section>; }
   const results = selectPlanningPlaceCatalogue(places, query, kind, region, preferredRegion, shared.map(place => place.id)).filter(place => !purpose || summaries.get(place.id)?.purposeCounts.some(item => item.purpose === purpose && item.count > 0)).sort((a, b) => {
     if (sort === 'REGION') {
-      const businessOrder: Record<PlaceKind, number> = { FOOD: 0, CAFE: 1, STAY: 2, LEISURE: 3, SHOP: 4, LANDMARK: 5 };
-      return Number(Boolean(preferredRegion && planningPlaceRegion(b) === preferredRegion)) - Number(Boolean(preferredRegion && planningPlaceRegion(a) === preferredRegion)) || businessOrder[a.kind] - businessOrder[b.kind];
+      const businessOrder: Record<PlaceDisplayKind, number> = { FOOD: 0, CAFE: 1, STAY: 2, LEISURE: 3, SHOP: 4, LANDMARK: 5, CULTURE: 6 };
+      return Number(Boolean(preferredRegion && planningPlaceRegion(b) === preferredRegion)) - Number(Boolean(preferredRegion && planningPlaceRegion(a) === preferredRegion)) || businessOrder[placeDisplayKind(a)] - businessOrder[placeDisplayKind(b)];
     }
     const left = summaries.get(a.id)!, right = summaries.get(b.id)!;
     return sort === 'RECOMMENDED' ? right.recommendationCount - left.recommendationCount || right.reviewCount - left.reviewCount : (right.averageRating || 0) - (left.averageRating || 0) || right.reviewCount - left.reviewCount;
@@ -101,13 +102,13 @@ function BusinessWorkspaceBody(props: RoomBusinessWorkspaceProps) {
     {registration && <button className="room-business-secondary" type="button" onClick={() => setLive(true)}><Search size={17}/>카카오 실제 업체 검색<ChevronRight size={16}/></button>}
     <label className="room-business-search"><Search size={18} aria-hidden="true"/><input type="search" value={query} onChange={event => { setQuery(event.target.value); setLimit(12); }} placeholder="이름·지역·주소 검색" aria-label="업체 검색"/></label>
     <div className="room-business-condition"><label>지역<select value={region} onChange={event => { setRegion(event.target.value); setLimit(12); }}><option value="">전체{preferredRegion ? ` · ${preferredRegion} 우선` : ''}</option>{regions.map(value => <option key={value}>{value}</option>)}</select></label><button type="button" aria-pressed={map} onClick={() => setMap(value => !value)}>{map ? <List size={17}/> : <Map size={17}/>} {map ? '목록 보기' : '지도 보기'}</button></div>
-    <div className="room-business-kinds" role="group" aria-label="업체 종류">{(['ALL', 'FOOD', 'CAFE', 'STAY', 'LANDMARK', 'SHOP', 'LEISURE'] as const).map(value => <button type="button" key={value} aria-pressed={kind === value} onClick={() => { setKind(value); setLimit(12); }}>{value === 'ALL' ? '전체' : kindNames[value]}</button>)}</div>
+    <div className="room-business-kinds" role="group" aria-label="업체 종류">{(['ALL', 'FOOD', 'CAFE', 'STAY', 'LANDMARK', 'CULTURE', 'SHOP', 'LEISURE'] as const).map(value => <button type="button" key={value} aria-pressed={kind === value} onClick={() => { setKind(value); setLimit(12); }}>{value === 'ALL' ? '전체' : kindNames[value]}</button>)}</div>
     <label className="room-business-purpose-filter">어울리는 만남<select value={purpose} onChange={event => { setPurpose(event.target.value as BusinessPurpose | ''); setLimit(12); }}><option value="">전체 · 직접 남긴 추천 기준</option>{businessPurposes.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label><div className="room-business-results-head"><strong>{results.length}곳</strong><label>정렬<select value={sort} onChange={event => setSort(event.target.value as typeof sort)}><option value="REGION">지역 우선</option><option value="RECOMMENDED">우리 추천 많은 순</option><option value="RATING">우리 평가 높은 순</option></select></label></div>
     <p className="room-business-muted">평가·추천 수는 {activity ? '이 약속' : '이 모임'}에 직접 남긴 기록만 집계해요.</p>
     {map && results.length > 0 && <Suspense fallback={<p role="status">업체 지도를 불러오는 중…</p>}><BusinessMap places={results.slice(0, 60)} onSelectPlace={setSelected} heading="업체 위치" ariaLabel="업체 위치 지도" mapLabel="현재 조건의 업체 위치 지도"/>{results.length > 60 && <p className="room-business-muted">현재 조건의 앞 60곳을 표시해요. 지역을 선택하면 더 쉽게 찾을 수 있어요.</p>}</Suspense>}
     <div className="room-business-results">{results.slice(0, limit).map(place => { const score = summaries.get(place.id)!, photo = getPlacePhotos(place, place.source !== 'KAKAO')[0]; return <button className="room-business-result" type="button" key={place.id} onClick={() => setSelected(place)} aria-label={`${place.name} 정보·메뉴·평가 보기`}>
       {photo ? <img src={photo.image} alt="" loading="lazy"/> : <span className="room-business-photo-placeholder"><Utensils size={22}/></span>}
-      <span className="room-business-result-copy"><small>{kindNames[place.kind]} · {place.area}</small><strong>{place.name}</strong><span>{place.address || '주소 확인 전'}</span><span className="room-business-score"><Star size={13}/>{score.reviewCount ? `${score.averageRating?.toFixed(1)} · 우리 평가 ${score.reviewCount}` : '아직 우리 평가 없음'}{score.recommendationCount > 0 && <span> · 추천 {score.recommendationCount}</span>}</span></span><ChevronRight size={18}/>
+      <span className="room-business-result-copy"><small>{placeDisplayLabel(place, '명소')} · {place.area}</small><strong>{place.name}</strong><span>{place.address || '주소 확인 전'}</span><span className="room-business-score"><Star size={13}/>{score.reviewCount ? `${score.averageRating?.toFixed(1)} · 우리 평가 ${score.reviewCount}` : '아직 우리 평가 없음'}{score.recommendationCount > 0 && <span> · 추천 {score.recommendationCount}</span>}</span></span><ChevronRight size={18}/>
     </button>; })}</div>
     {!results.length && <div className="room-business-empty"><Search size={24}/><strong>{purpose ? '아직 이 만남에 맞는 우리 추천이 없어요' : '조건에 맞는 장소가 없어요'}</strong><p>{purpose ? '전체 업체를 확인하고 직접 경험한 곳을 추천해 보세요.' : '지역이나 종류를 바꿔 보세요.'}</p><button type="button" onClick={() => { if (purpose) setPurpose(''); else { setQuery(''); setKind('ALL'); setRegion(''); } }}>{purpose ? '전체 업체 보기' : '조건 지우기'}</button></div>}
     {results.length > limit && <button className="room-business-secondary" type="button" onClick={() => setLimit(value => value + 12)}>업체 더 보기 · {Math.min(limit, results.length)}/{results.length}</button>}
@@ -146,7 +147,7 @@ function BusinessDetailBody(props: DetailProps) {
   };
   return <section className="room-business room-business-detail" aria-label={`${place.name} 업체 상세`}>
     {onBack && <button className="room-business-back" type="button" disabled={busy} onClick={onBack}><ArrowLeft size={18}/>{backLabel}</button>}
-    <div className="room-business-detail-title"><span><small>{kindNames[place.kind]} · {place.area}</small><h3>{place.name}</h3></span><span className="room-business-detail-rating"><Star size={17}/><strong>{summary.reviewCount ? summary.averageRating?.toFixed(1) : '—'}</strong><small>우리 평가 {summary.reviewCount}개</small></span></div>
+    <div className="room-business-detail-title"><span><small>{placeDisplayLabel(place, '명소')} · {place.area}</small><h3>{place.name}</h3></span><span className="room-business-detail-rating"><Star size={17}/><strong>{summary.reviewCount ? summary.averageRating?.toFixed(1) : '—'}</strong><small>우리 평가 {summary.reviewCount}개</small></span></div>
     <nav className="room-business-tabs" aria-label="업체 상세 메뉴">{([{ id: 'INFO', text: '정보·지도' }, { id: 'MENU', text: `${place.kind === 'STAY' ? '객실·가격' : '메뉴·가격'} ${menus.length}` }, { id: 'REVIEWS', text: `우리 평가 ${summary.reviewCount}` }] as const).map(item => <button type="button" key={item.id} aria-current={tab === item.id ? 'page' : undefined} onClick={() => { setTab(item.id); setError(''); setStatus(''); }}>{item.text}</button>)}</nav>
     {!placeAvailable && <p className="room-business-muted">현재 장소 목록에서 확인되지 않는 업체예요. 남겨 둔 기록을 확인할 수 있어요.</p>}
     {tab === 'INFO' && <div className="room-business-tab-content"><ActivityPlaceDetail place={place} onSavePlace={onSavePlace}/><Suspense fallback={<p role="status">위치 지도를 불러오는 중…</p>}><BusinessMap places={[place]} onSelectPlace={() => setStatus('현재 보고 있는 업체의 위치예요. 길찾기로 이동 방법을 확인할 수 있어요.')} heading="이 업체 위치" ariaLabel={`${place.name} 위치`} mapLabel={`${place.name} 지도`}/></Suspense>{onAddCandidate && <button className="room-business-primary" type="button" disabled={busy || added || !canAdd} onClick={() => void run(() => onAddCandidate(place.id, activity?.revision), '이 공간의 장소 후보에 담았어요.')} aria-label={`${place.name} ${added ? '담은 후보' : '이 공간 후보로 담기'}`}>{added ? <Check size={18}/> : <Plus size={18}/>} {added ? '이 공간에 담은 장소' : '이 공간 후보로 담기'}</button>}<p className="room-business-muted">후보 담기와 업체 평가는 예약·만나는 장소·방문 동선을 자동으로 바꾸지 않아요.</p></div>}

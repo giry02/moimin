@@ -173,6 +173,8 @@
 .group-site .group-site-guest>button { border:1px solid var(--line); border-radius:10px; background:var(--surface); color:var(--ink); }
 .group-site .group-site-guest>.tg-primary { border-color:var(--ink); background:var(--ink); color:#fff; }
 .group-site .group-site-saved { display:grid; gap:16px; min-width:0; padding:16px 16px 28px; }
+.group-site .saved-place-kind { display:flex; align-items:center; justify-content:space-between; gap:12px; color:var(--ink); font-size:14px; font-weight:600; }
+.group-site .saved-place-kind select { min-width:0; max-width:72%; min-height:44px; border:1px solid var(--line); border-radius:10px; padding:8px 12px; background:var(--surface); color:var(--ink); font-size:14px; }
 .group-site .group-site-saved>p { margin:0; color:var(--muted); font-size:14px; line-height:21px; }
 .group-site .group-site-saved-explore {
   display:inline-flex; align-items:center; justify-self:start; gap:6px; min-height:44px; padding:8px 12px;

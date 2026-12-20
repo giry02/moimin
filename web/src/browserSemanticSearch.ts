@@ -1,3 +1,4 @@
+import { placeDisplayKind, placeDisplayLabel } from './placeDisplayKind.ts';
 import { loadBrowserSemanticModel } from './browserSemanticModel.ts';
 import type { Place } from './data';
 import { publicPlaceRegion } from './homeDiscovery.ts';
@@ -21,7 +22,7 @@ const cityAliases = new Map(Object.entries({
 }));
 const districtAliases = new Map(Object.entries({ 서면: '부산진구', 광안리: '수영구', 남포: '중구', 사직: '동래구', 연산: '연제구' }));
 const categoryLabels = new Map<string, string>(topicOptions.map(item => [item.id, item.label]));
-const placeKindLabels = { LANDMARK: '명소 전망대 공원', FOOD: '음식점 식당 식사', CAFE: '카페 커피 디저트', STAY: '숙소 호텔 숙박', SHOP: '쇼핑 시장', LEISURE: '레저 체험 액티비티' };
+const placeKindLabels = { LANDMARK: '명소 전망대 공원', FOOD: '음식점 식당 식사', CAFE: '카페 커피 디저트', STAY: '숙소 호텔 숙박', SHOP: '쇼핑 시장', LEISURE: '레저 체험 액티비티', CULTURE: '문화시설 문화예술' };
 const normalize = (value: string) => value.normalize('NFKC').toLocaleLowerCase('ko-KR').trim();
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 const start = '(?:^|[^\\p{L}\\p{N}])';
@@ -134,7 +135,7 @@ const seaViewRequest = /오션뷰|바다(?:가|를)?\s*(?:보이|보며|보는|�
 const seaViewEvidence = /오션뷰|바다\s*전망|바다\s*뷰|바다\s*풍경|바다를\s*바라보|해안(?:을\s*바라보|\s*전망)|해변\s*전망/u;
 
 function placeCandidate(place: Place): SemanticCandidate {
-  const summary = [place.name, placeKindLabels[place.kind], ...(place.tags ?? []), place.hook].filter(Boolean).join(' ');
+  const summary = [place.name, placeKindLabels[placeDisplayKind(place)], placeDisplayLabel(place), ...(place.tags ?? []), place.hook].filter(Boolean).join(' ');
   return { id: place.id, name: place.name, summary, description: [summary, place.description].filter(Boolean).join(' ') };
 }
 

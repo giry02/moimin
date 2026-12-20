@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { preparePlaceAssistant } from '../src/placeAssistantModel.ts';
 import { buildPlaceSearchPresentation } from '../src/placeSearchPresentation.ts';
 import { matchesRecommendationBusiness, requestedPlaceDistance } from '../src/placeRecommendationCriteria.ts';
+import { placeDisplayKind, placeDisplayLabel } from '../src/placeDisplayKind.ts';
+import { filterInterestPlaces } from '../src/interestCollectionStore.ts';
+import { selectPlanningPlaceCatalogue } from '../src/together/planningPlaces.ts';
 const place=(id,name,area,kind,description,lat=37.55,lng=127.05)=>({id,name,area,kind,description,lat,lng,address:area+' 1',image:'',note:'',duration:'',locationVerified:true});
 const rows=[
   place('ediya-seoul','이디야커피 성수점','서울 성동구 성수동1가','CAFE','음식점 > 카페 > 이디야커피'),
@@ -132,4 +135,32 @@ test('generic meal intent removes actual snack/bakery categories without narrowi
   assert.ok(matchesRecommendationBusiness(meal,c));
   assert.ok(!matchesRecommendationBusiness({...meal,name:'한식맛집 베이커리',category:'음식점 > 간식 > 베이커리'},c));
   assert.ok(matchesRecommendationBusiness({...meal,name:'버거',category:'음식점 > 패스트푸드 > 햄버거'},c));
+});
+
+
+test('saved and generic place displays preserve physical culture subtypes without changing persisted kinds',()=>{
+  const catalogue=[
+    {...place('museum','서울역사박물관','서울 종로구','LANDMARK','시립 박물관'),tags:['박물관']},
+    {...place('gallery','국립현대미술관 서울','서울 종로구','LEISURE','문화,예술 > 문화시설 > 미술관'),source:'KAKAO'},
+    {...place('theatre','문화역서울284 RTO','서울 중구','LEISURE','문화,예술 > 문화시설 > 공연장,연극극장'),source:'KAKAO'},
+    {...place('ambiguous','문화 공간','서울 종로구','LEISURE','문화,예술 > 문화시설'),source:'KAKAO'},
+    {...place('typedoverride','박물관 이름의 볼링장','서울 종로구','LEISURE','스포츠 > 스포츠시설 > 박물관'),source:'KAKAO'},
+    place('park','박물관앞공원','서울 성동구','LANDMARK','공원'),
+    place('trail','서울숲','서울 성동구','LANDMARK','미술관 근처 공원'),
+    place('sport','서울 볼링장','서울 종로구','LEISURE','운동시설'),
+    place('cafe','박물관카페','서울 종로구','CAFE','카페'),
+    {...place('missing','기타 장소','서울 종로구','LEISURE',''),description:undefined,source:'KAKAO'},
+  ];
+  const category=place=>[placeDisplayKind(place),placeDisplayLabel(place)];
+  assert.deepEqual(catalogue.map(category),[
+    ['CULTURE','문화시설 · 박물관'],['CULTURE','문화시설 · 미술관'],['CULTURE','문화시설 · 공연장'],['CULTURE','문화시설'],
+    ['LEISURE','레저'],['LANDMARK','랜드마크'],['LANDMARK','랜드마크'],['LEISURE','레저'],['CAFE','카페'],['LEISURE','레저'],
+  ]);
+  assert.deepEqual(filterInterestPlaces(catalogue,undefined,'','CULTURE').map(p=>p.id),['museum','gallery','theatre','ambiguous']);
+  assert.deepEqual(filterInterestPlaces(catalogue,undefined,'','LEISURE').map(p=>p.id),['typedoverride','sport','missing']);
+  assert.deepEqual(selectPlanningPlaceCatalogue(catalogue,'','CULTURE').map(p=>p.id),['museum','gallery','theatre','ambiguous']);
+  assert.deepEqual(selectPlanningPlaceCatalogue(catalogue,'','LANDMARK').map(p=>p.id),['park','trail']);
+  const prepared=preparePlaceAssistant({prompt:'서울 종로구 문화시설'},catalogue);
+  assert.deepEqual(prepared.localPlaceIds,['museum','gallery','ambiguous']);
+  assert.deepEqual(catalogue.slice(0,4).map(p=>p.kind),['LANDMARK','LEISURE','LEISURE','LEISURE']);
 });

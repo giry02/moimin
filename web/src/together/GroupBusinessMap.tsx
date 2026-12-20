@@ -4,7 +4,7 @@ import { loadKakaoMaps } from '../KakaoDirectionsMap';
 import type { InterestPlacesMapProps } from '../InterestPlacesMap';
 import { LazyInterestPlacesMap as FallbackMap } from '../LazyMaps';
 import { hasLocation } from '../tripPlan';
-import { interestKindLabels } from '../interestCollectionStore';
+import { placeDisplayLabel } from '../placeDisplayKind';
 import '../interest-places-map.css';
 
 const configuredKey = import.meta.env.VITE_KAKAO_MAP_JAVASCRIPT_KEY?.trim() || '';
@@ -12,13 +12,13 @@ const sdkKey = /^[a-f\d]{32}$/i.test(configuredKey) ? configuredKey : '';
 
 /** Catalogue positions only. No keyword API, route/GPS requests or implicit place selection. */
 export default function GroupBusinessMap(props: InterestPlacesMapProps) {
-  const identity = JSON.stringify(props.places.map(place => [place.id, place.name, place.kind, place.lat, place.lng, place.locationVerified]));
+  const identity = JSON.stringify(props.places.map(place => [place.id, place.name, placeDisplayLabel(place), place.lat, place.lng, place.locationVerified]));
   return <BusinessMapBody key={identity} {...props}/>;
 }
 function BusinessMapBody({ places, onSelectPlace, heading = '업체 위치', ariaLabel = '업체 위치 지도', mapLabel = '업체 위치 지도', interactiveMarkers = true }: InterestPlacesMapProps) {
   const container = useRef<HTMLDivElement>(null);
   const current = useRef({ places, onSelectPlace }); current.current = { places, onSelectPlace };
-  const mapKey = JSON.stringify(places.map(place => [place.id, place.name, place.kind, place.lat, place.lng, place.locationVerified]));
+  const mapKey = JSON.stringify(places.map(place => [place.id, place.name, placeDisplayLabel(place), place.lat, place.lng, place.locationVerified]));
   const unique = useMemo(() => [...new Map(places.map(place => [place.id, place])).values()], [mapKey]);
   const located = useMemo(() => unique.filter(hasLocation), [unique]);
   const unknown = unique.filter(place => !hasLocation(place));
@@ -77,8 +77,8 @@ function BusinessMapBody({ places, onSelectPlace, heading = '업체 위치', ari
     <Suspense fallback={<p role="status">업체 지도를 불러오는 중…</p>}><FallbackMap places={places} onSelectPlace={onSelectPlace} heading={heading} ariaLabel={ariaLabel} mapLabel={mapLabel} interactiveMarkers={interactiveMarkers}/></Suspense>
   </div>;
   const placeRow = (place: typeof places[number]) => interactiveMarkers
-    ? <button type="button" key={place.id} onClick={() => onSelectPlace(place)}><MapPin size={16} aria-hidden="true"/><span><strong>{place.name}</strong><small>{interestKindLabels[place.kind]} · {place.area}</small></span><ChevronRight size={16} className="interest-map-list-arrow" aria-hidden="true"/></button>
-    : <div className="interest-map-static-place" key={place.id}><MapPin size={16} aria-hidden="true"/><span><strong>{place.name}</strong><small>{interestKindLabels[place.kind]} · {place.area}</small></span></div>;
+    ? <button type="button" key={place.id} onClick={() => onSelectPlace(place)}><MapPin size={16} aria-hidden="true"/><span><strong>{place.name}</strong><small>{placeDisplayLabel(place)} · {place.area}</small></span><ChevronRight size={16} className="interest-map-list-arrow" aria-hidden="true"/></button>
+    : <div className="interest-map-static-place" key={place.id}><MapPin size={16} aria-hidden="true"/><span><strong>{place.name}</strong><small>{placeDisplayLabel(place)} · {place.area}</small></span></div>;
   return <section className="interest-places-map group-business-map" aria-label={ariaLabel}>
     <div className="interest-map-heading"><strong>{heading}</strong><span>{status === 'ready' ? `카카오맵 · ${located.length}곳` : '지도 연결 중'}</span></div>
     <p className="interest-map-note">{interactiveMarkers ? '핀이나 아래 장소 목록을 누르면 상세가 열려요.' : '등록된 장소의 위치예요.'}</p>

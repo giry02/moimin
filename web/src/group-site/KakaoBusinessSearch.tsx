@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Bookmark, Check, MapPin, Search } from 'lucide-react';
 import { isLocalBackend } from '../localBackend';
 import type { Place } from '../data';
+import { placeDisplayLabel } from '../placeDisplayKind';
 import GoogleDirectionsButton from '../GoogleDirectionsButton';
 import { useKakaoBusinessRegistration } from './kakaoBusinessRegistration';
 import { matchesRecommendationBusiness, searchDistanceMeters, type PlaceRecommendationConstraints, type PlaceSearchPosition } from '../placeRecommendationCriteria';
@@ -117,7 +118,7 @@ export default function KakaoBusinessSearch({ userId, onLogin, initialQuery = ''
       <header className="business-result-heading"><h3>{constraints?'조건에 맞는 업체':'검색 결과'} {result.results.length}곳</h3><small>카카오맵 · {constraints?.origin?'가까운순':'정확도순'}</small></header>
       {!result.results.length && <p className="business-status">{constraints ? result.hasMore ? '현재 페이지에 조건과 맞는 업체가 없어요. 다음 페이지 또는 검색 조건을 확인해 주세요.' : '조건을 확인할 수 있는 업체가 없어요. 지역·업종·업체명·반경을 확인해 주세요.' : '검색 결과가 없어요. 지역이나 업종을 바꿔 보세요.'}</p>}
       <ul className="business-results">{result.results.map(place => <li key={place.providerId}>
-        <div className="business-row"><span className="business-marker"><MapPin size={23} aria-hidden="true"/></span><div className="business-facts"><small>{place.category}</small><strong>{place.name}</strong><span>{place.address}</span>{constraints?.origin && <span className="business-distance">{formatPlaceSearchDistance((searchDistanceMeters(constraints.origin,place)??NaN)/1000)}</span>}{place.phone && <a href={`tel:${place.phone}`}>{place.phone}</a>}</div></div>
+        <div className="business-row"><span className="business-marker"><MapPin size={23} aria-hidden="true"/></span><div className="business-facts"><small>{place.categoryCode==='CT1' ? placeDisplayLabel({kind:'LEISURE',name:place.name,description:place.category,source:'KAKAO'}) : place.category}</small><strong>{place.name}</strong><span>{place.address}</span>{constraints?.origin && <span className="business-distance">{formatPlaceSearchDistance((searchDistanceMeters(constraints.origin,place)??NaN)/1000)}</span>}{place.phone && <a href={`tel:${place.phone}`}>{place.phone}</a>}</div></div>
         {onPickPosition && <div className="business-actions"><button type="button" className="business-primary" aria-label={`${place.name} 거리 기준으로 선택`} onClick={() => onPickPosition({name:place.name,lat:place.lat,lng:place.lng})}>거리 기준으로 선택</button></div>}
         {authenticated && place.selectionToken && (onUsePlace || allowSave) && <div className="business-actions business-actions--select">
           {onUsePlace && <button type="button" className="business-primary" disabled={Boolean(choosing)} aria-label={`${place.name} ${useLabel}`} onClick={() => void choose(place, 'use')}>{choosing === place.providerId ? '등록 중…' : useLabel}</button>}

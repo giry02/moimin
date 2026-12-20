@@ -11,6 +11,7 @@ import { useConsumerDensity } from '../consumerDensity';
 import { activeRegion, myRegionStorageKey, readMyRegions } from '../discoveryRegionStore';
 import { usePublicReview } from '../publicReview';
 import type { Journey, Place } from '../data';
+import { placeDisplayKind, placeDisplayKindLabels, placeDisplayKinds, placeDisplayLabel, type PlaceDisplayKind } from '../placeDisplayKind';
 import { applyActivityPlaceAction, getActivityPlacesContext } from '../together/activityPlaces';
 import { publicActivityTimeKey } from '../together/discovery';
 import { isMember, type TogetherActivity } from '../together/model';
@@ -271,6 +272,7 @@ export default function GroupSite() {
   const [usingSavedPlace, setUsingSavedPlace] = useState<Place | null>(null);
   const [venueCreationRequest, setVenueCreationRequest] = useState<{ id: string; actorId: string; groupId: string; place: Place } | null>(null);
   const [bookmarks, setBookmarks] = useState(() => readBookmarks(regionOwner));
+  const [savedKind, setSavedKind] = useState<PlaceDisplayKind | 'ALL'>('ALL');
   const [inbox, setInbox] = useState(() => createConversationInboxView(uid));
   const [alertRead, setAlertRead] = useState(() => ({ actor: uid, ids: readAlertIds(uid) }));
   const pendingAlertReads = useRef({ actor: uid, ids: new Set<string>(), sending:false });
@@ -303,6 +305,7 @@ export default function GroupSite() {
     setSavedRegion(readMyRegions(storage(), regionOwner).state);
     setHomeAppointmentView(initialHomeAppointmentView);
     setBookmarks(readBookmarks(regionOwner));
+    setSavedKind('ALL');
     setInbox(createConversationInboxView(uid));
     setAlertRead({ actor: uid, ids: readAlertIds(uid) });
     pendingAlertReads.current = { actor: uid, ids: new Set(), sending:false };
@@ -422,6 +425,7 @@ export default function GroupSite() {
   const effectiveFilters = filters.useMyRegion ? { ...filters, region: localRegion?.region, district: localRegion?.district, neighborhood: localRegion?.neighborhood } : filters;
   const homeAppointments = route === 'home' ? selectHomeAppointments(state, uid) : [];
   const savedPlaces = route === 'saved' && viewer ? places.filter(place => bookmarks.includes(place.id) && !place.personal) : [];
+  const visibleSavedPlaces = savedKind==='ALL'?savedPlaces:savedPlaces.filter(place=>placeDisplayKind(place)===savedKind);
   const savedPlaceOptions = usingSavedPlace ? state.activities.flatMap(activity => {
     try {
       const { group, canEdit } = getActivityPlacesContext(state, uid, { groupId: activity.groupId, activityId: activity.id });
@@ -616,10 +620,12 @@ export default function GroupSite() {
           <div className="group-site-link-list"><button type="button" onClick={manageRegion}><MapPin size={19}/><span>내 동네 설정</span><ChevronRight size={17}/></button>{shortcuts.map(({ route, label, Icon }) => <button type="button" key={route} onClick={() => route === 'ai-places' ? navigate(route) : signedInAction(route)}><Icon size={19}/><span>{label}</span><ChevronRight size={17}/></button>)}</div>
         </div></>}
         {route === 'saved' && <><ScreenHeader title="저장한 장소" variant="detail" leading={<button type="button" aria-label="뒤로" onClick={() => back('profile')}><ArrowLeft size={20}/></button>}/><div className="group-site-saved">
-          {savedPlaces.map(place => <div className="saved-place-row" key={place.id}>
-            <button type="button" className="saved-place-row-open" onClick={() => setDetail(place)}><MapPin size={19} aria-hidden="true"/><span>{place.name}<small>{place.area}</small></span></button>
+          {viewer && savedPlaces.length>0 && <label className="saved-place-kind">장소 종류<select aria-label="저장한 장소 종류" value={savedKind} onChange={event=>setSavedKind(event.target.value as PlaceDisplayKind|'ALL')}><option value="ALL">전체 · {savedPlaces.length}곳</option>{placeDisplayKinds.map(kind=><option key={kind} value={kind}>{placeDisplayKindLabels[kind]} · {savedPlaces.filter(place=>placeDisplayKind(place)===kind).length}곳</option>)}</select></label>}
+          {visibleSavedPlaces.map(place => <div className="saved-place-row" key={place.id}>
+            <button type="button" className="saved-place-row-open" onClick={() => setDetail(place)}><MapPin size={19} aria-hidden="true"/><span>{place.name}<small>{placeDisplayLabel(place)} · {place.area}</small></span></button>
             <button type="button" aria-label={`${place.name} 약속에 사용`} onClick={() => useSavedPlace(place)}>약속에 사용</button>
           </div>)}
+          {viewer && savedPlaces.length>0 && visibleSavedPlaces.length===0 && <p>이 종류로 저장한 장소가 아직 없어요.</p>}
           {!viewer ? <button type="button" onClick={login}>로그인하고 저장한 장소 보기</button> : savedPlaces.length === 0 && <>
             <p>약속에서 다시 보고 싶은 장소를 저장해 보세요.</p>
             <button type="button" className="group-site-saved-explore" onClick={() => navigate('ai-places')}><MapPin size={16} aria-hidden="true"/>장소 찾기</button>

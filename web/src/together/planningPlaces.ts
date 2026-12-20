@@ -1,4 +1,5 @@
 import type { Place } from '../data';
+import { placeDisplayKind, type PlaceDisplayKind } from '../placeDisplayKind.ts';
 import { applyActivityPlaceAction } from './activityPlaces.ts';
 import { selectAssistantPlaces, type ActivityAssistantScope } from './activityAssistant.ts';
 import { getPlanningSupportContext } from './planningSupport.ts';
@@ -16,7 +17,7 @@ const publicPlaces = (places: Place[]) => [...new Map(places.filter(place => !pl
 const hasActivePlaceGallery = (place: Place) => Boolean(place.photos?.some(photo => photo.placeId === place.id && photo.availability !== 'withdrawn' && photo.image.trim() && photo.sourceId?.trim()));
 
 /** Search the current public catalogue; personal saved records are never merged into it. */
-export function selectPlanningPlaceCatalogue(places: Place[], query = '', kind: Place['kind'] | 'ALL' = 'ALL', region = '', preferredRegion = '', preferredIds: ReadonlyArray<string> = []) {
+export function selectPlanningPlaceCatalogue(places: Place[], query = '', kind: PlaceDisplayKind | 'ALL' = 'ALL', region = '', preferredRegion = '', preferredIds: ReadonlyArray<string> = []) {
   const search = query.trim().toLocaleLowerCase('ko-KR');
   const preferredRanks = new Map(preferredIds.map((id, index) => [id, index]));
   const groups = new Map<string, Place[]>();
@@ -25,7 +26,7 @@ export function selectPlanningPlaceCatalogue(places: Place[], query = '', kind: 
   // Choose one intact record: do not combine gallery/source fields from different catalogue identities.
   const catalog = [...groups.values()].map(aliases => ({ aliases, place: [...aliases].sort((a, b) => (preferredRanks.get(a.id) ?? Infinity) - (preferredRanks.get(b.id) ?? Infinity)
     || Number(hasActivePlaceGallery(b)) - Number(hasActivePlaceGallery(a)))[0] }));
-  return catalog.filter(({ aliases, place }) => (kind === 'ALL' || place.kind === kind) && (!region || planningPlaceRegion(place) === region) && (!search || aliases.some(alias => [alias.name, alias.area, alias.address].join(' ').toLocaleLowerCase('ko-KR').includes(search))))
+  return catalog.filter(({ aliases, place }) => (kind === 'ALL' || placeDisplayKind(place) === kind) && (!region || planningPlaceRegion(place) === region) && (!search || aliases.some(alias => [alias.name, alias.area, alias.address].join(' ').toLocaleLowerCase('ko-KR').includes(search))))
     .map(item => item.place)
     .sort((a, b) => Number(Boolean(preferredRegion && planningPlaceRegion(b) === preferredRegion)) - Number(Boolean(preferredRegion && planningPlaceRegion(a) === preferredRegion)));
 }

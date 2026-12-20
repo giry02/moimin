@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import { hasLocation } from '../src/tripPlan.ts';
-import { interestKindLabels } from '../src/interestCollectionStore.ts';
+import { placeDisplayLabel } from '../src/placeDisplayKind.ts';
 
 const require=createRequire(import.meta.url),ts=require('typescript');
 const nodes=value=>Array.isArray(value)?value.flatMap(nodes):value&&typeof value==='object'?[value,...nodes(value.props?.children)]:[];
@@ -30,7 +30,7 @@ function fixture({key='a'.repeat(32),places=[place('카페')],load,onSelectPlace
  const jsx=(type,props)=>({type,props});const module={exports:{}};
  const source=readFileSync(new URL('../src/together/GroupBusinessMap.tsx',import.meta.url),'utf8').replaceAll('import.meta.env.VITE_KAKAO_MAP_JAVASCRIPT_KEY',JSON.stringify(key));
  const code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
- const deps={react,'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':{ChevronRight:'ChevronRight',MapPin:'MapPin'},'../KakaoDirectionsMap':{loadKakaoMaps:()=>{calls.loads++;return load?load():Promise.resolve(maps);}},'../LazyMaps':{LazyInterestPlacesMap:'FallbackMap'},'../tripPlan':{hasLocation},'../interestCollectionStore':{interestKindLabels}};
+ const deps={react,'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':{ChevronRight:'ChevronRight',MapPin:'MapPin'},'../KakaoDirectionsMap':{loadKakaoMaps:()=>{calls.loads++;return load?load():Promise.resolve(maps);}},'../LazyMaps':{LazyInterestPlacesMap:'FallbackMap'},'../tripPlan':{hasLocation},'../placeDisplayKind':{placeDisplayLabel}};
  vm.runInNewContext(`(function(require,module,exports){${code}\n})`,{window:new EventTarget(),requestAnimationFrame:callback=>{callback();return 1;},cancelAnimationFrame(){}})(name=>name.endsWith('.css')?{}:deps[name]??(()=>{throw Error('Unexpected dependency '+name);})(),module,module.exports);
  return{calls,render(patch={}){props={...props,...patch};stateCursor=refCursor=effectCursor=0;tree=module.exports.default(props);while(typeof tree.type==='function')tree=tree.type(tree.props);for(const node of nodes(tree))if(node.props?.ref&&!node.props.ref.current)node.props.ref.current={replaceChildren(){}};const pending=queued;queued=[];pending.forEach(run=>run());return tree;},all:predicate=>nodes(tree).filter(predicate),text:()=>text(tree),unmount:()=>effects.forEach(effect=>effect?.cleanup?.())};
 }
@@ -60,4 +60,11 @@ test('a late SDK response after closing cannot build a map and existing markers 
  let finish;const pending=new Promise(resolve=>{finish=resolve;});const closed=fixture({load:()=>pending});closed.render();closed.unmount();finish(mapsFixture().maps);await tick();assert.equal(closed.calls.maps.length,0);
  const previous=[],current=[],target=place('같은 장소'),app=fixture({places:[target],onSelectPlace:value=>previous.push(value)});
  app.render();await tick();app.render();const updated={...target,description:'새 등록 소개'};app.render({places:[updated],onSelectPlace:value=>current.push(value)});app.calls.markers[0].events.click();assert.deepEqual(previous,[]);assert.deepEqual(current,[updated]);assert.equal(app.calls.maps.length,1);app.unmount();
+});
+
+
+test('saved culture appears with its verified subtype in the map list',async()=>{
+ const target=place('문화 장소',{kind:'LEISURE',source:'KAKAO',description:'문화,예술 > 문화시설 > 공연장,연극극장'});
+ const app=fixture({places:[target]});app.render();await tick();app.render();
+ assert.match(app.text(),/문화시설 · 공연장/);assert.doesNotMatch(app.text(),/레저/);app.unmount();
 });

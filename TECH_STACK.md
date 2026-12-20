@@ -1,15 +1,15 @@
 # 스팟인모임 기술 목록과 백엔드 인수인계
 
-2026년 12월 20일 · 모임 전용 프로젝트 · Android 1.1.19
+2026년 12월 20일 · 모임 전용 프로젝트 · Android 1.1.20
 
 스팟인모임은 네이티브 Android 앱, React 웹, Node.js API, SQLite DB로 구성됩니다. 자체 서버용 웹과 서버 연결형 Android 앱은 계정과 모임 데이터를 공유합니다.
 
 - [전체 소스 저장소](https://github.com/giry02/moimin) (main)
-- [Android 1.1.19 클라우드 릴리스](https://github.com/giry02/moimin/releases/tag/android-v1.1.19) · [클라우드 계정 APK](https://github.com/giry02/moimin/releases/download/android-v1.1.19/spotinmoim-cloud-account-1.1.19.apk)
+- [Android 1.1.20 클라우드 릴리스](https://github.com/giry02/moimin/releases/tag/android-v1.1.20) · [클라우드 계정 APK](https://github.com/giry02/moimin/releases/download/android-v1.1.20/spotinmoim-cloud-account-1.1.20.apk)
 - [Android 1.1.11 릴리스](https://github.com/giry02/moimin/releases/tag/android-v1.1.11) · [로컬 계정 검수 APK 다운로드](https://github.com/giry02/moimin/releases/download/android-v1.1.11/spotinmoim-local-account-1.1.11.apk)
 - [Vercel 클라우드 검수판](https://spotinmoim-cloud.vercel.app/)은 네이티브 HTTPS 계정 앱과 동일한 계정 및 원격 DB를 사용합니다. [공개 GitHub Pages 웹](https://giry02.github.io/moimin/)은 기존 호환 모드입니다.
 
-Android 1.1.11에는 공유 정산의 월별 목록·달력과 항목별 예상 예산, DAY 동선의 이동 방향 화살표, 카카오맵 Android SDK 배경 지도가 포함됩니다. Android 1.1.13은 로그인, 서버 조회, 명시적 요청 및 지도 조회 중 원형 진행 표시를 제공하며 완료·오류 시 해제합니다. 자동 갱신 중 기존 화면은 유지합니다. Android 1.1.14는 소셜 로그인 연결 상태 및 조회 실패를 안내하고 다시 확인할 수 있게 합니다. Android 1.1.15는 기존 이메일 계정에 비밀번호 재확인과 카카오 OAuth 인증을 거쳐 카카오 계정을 연결할 수 있게 합니다. Android 1.1.16은 카카오 실제 업체 검색과 메시지 공감을 지원합니다. Android 1.1.17은 카카오 업체의 약속 등록·AI 장소 추천 연동과 GPS 최초 조회를 개선했습니다. Android 1.1.18은 지역·세부 행정구역·업종·업체/음식명·실제 좌표 기반 반경을 장소 추천에 적용하고 조건에 맞는 업체의 직선거리순 정렬을 제공합니다. Android 1.1.19는 카카오 문화시설과 세부 숙박 유형을 조건에 맞춰 검색합니다.
+Android 1.1.11에는 공유 정산의 월별 목록·달력과 항목별 예상 예산, DAY 동선의 이동 방향 화살표, 카카오맵 Android SDK 배경 지도가 포함됩니다. Android 1.1.13은 로그인, 서버 조회, 명시적 요청 및 지도 조회 중 원형 진행 표시를 제공하며 완료·오류 시 해제합니다. 자동 갱신 중 기존 화면은 유지합니다. Android 1.1.14는 소셜 로그인 연결 상태 및 조회 실패를 안내하고 다시 확인할 수 있게 합니다. Android 1.1.15는 기존 이메일 계정에 비밀번호 재확인과 카카오 OAuth 인증을 거쳐 카카오 계정을 연결할 수 있게 합니다. Android 1.1.16은 카카오 실제 업체 검색과 메시지 공감을 지원합니다. Android 1.1.17은 카카오 업체의 약속 등록·AI 장소 추천 연동과 GPS 최초 조회를 개선했습니다. Android 1.1.18은 지역·세부 행정구역·업종·업체/음식명·실제 좌표 기반 반경을 장소 추천에 적용하고 조건에 맞는 업체의 직선거리순 정렬을 제공합니다. Android 1.1.19는 카카오 문화시설과 세부 숙박 유형을 조건에 맞춰 검색합니다. Android 1.1.20은 기존 저장 장소의 문화시설 분류를 정확하게 표시합니다.
 
 ## 검토한 일곱 가지 결정
 

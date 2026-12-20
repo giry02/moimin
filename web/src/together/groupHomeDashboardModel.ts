@@ -1,3 +1,4 @@
+import { placeDisplayLabel } from '../placeDisplayKind.ts';
 import type { Place } from '../data';
 import { isSafeTogetherImageUrl } from './contentMedia.ts';
 import { selectGroupMembers } from './groupContent.ts';
@@ -44,7 +45,7 @@ export function selectGroupHomeDashboard(state: TogetherState, viewerId: string,
   const placeIds = new Set(group.interestPlaceIds || []);
   const publicPlaces = new Map(catalog.filter(place => !place.personal).map(place => [place.id, place]));
   const places = [...placeIds].flatMap(id => { const place = publicPlaces.get(id); return place ? [place] : []; })
-    .map(place => ({ id: place.id, name: place.name, kind: place.kind, area: place.area, image: image(place.image) }));
+    .map(place => ({ id: place.id, name: place.name, kind: place.kind, displayLabel: placeDisplayLabel(place, '명소'), area: place.area, image: image(place.image) }));
   const notices = state.notices.filter(item => item.groupId === groupId && !item.activityId).slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const polls = state.polls.filter(item => item.groupId === groupId && !item.activityId);
   const challenges = (state.challenges || []).filter(item => item.groupId === groupId && !item.activityId && !item.closed && item.endDate >= today);

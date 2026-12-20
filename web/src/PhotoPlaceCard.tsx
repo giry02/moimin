@@ -1,3 +1,4 @@
+import { placeDisplayKind, placeDisplayLabel } from './placeDisplayKind';
 import { Bookmark, Check, ChevronLeft, ChevronRight, ImageOff, MapPin, Share2 } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { Place } from './data';
@@ -52,7 +53,7 @@ export function PhotoPlaceCard({ place, saved, onToggle, onShare }: PhotoPlaceCa
 
   return <article className="photo-place-card" aria-labelledby={titleId} data-place-id={place.id}>
     <header className="photo-place-heading">
-      <div><span><MapPin size={13} aria-hidden="true" />{place.area}</span><h2 id={titleId}>{place.name}</h2></div>
+      <div><span><MapPin size={13} aria-hidden="true" />{placeDisplayKind(place)==='CULTURE' && placeDisplayLabel(place)+' · '}{place.area}</span><h2 id={titleId}>{place.name}</h2></div>
       <button type="button" className={`photo-place-bookmark ${saved ? 'is-saved' : ''}`} onClick={onToggle} aria-pressed={saved} aria-label={`${place.name} ${saved ? '저장 해제' : '빠른 저장'}`}><Bookmark size={22} fill={saved ? 'currentColor' : 'none'} aria-hidden="true" /></button>
     </header>
 

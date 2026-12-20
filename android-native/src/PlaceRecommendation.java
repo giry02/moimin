@@ -272,8 +272,15 @@ final class PlaceRecommendation {
         if(category.matches(".*(쇼핑|마트|편의점|백화점|아울렛).*"))return "SHOP";
         return "";
     }
-    /** Culture is a recommendation category. The catalog retains its existing LEISURE/LANDMARK values. */
-    private static String recommendationKind(JSONObject place){
+    /** The same virtual classification drives search, filters and labels. Stored LEISURE/LANDMARK values remain compatible. */
+    static String displayLabel(JSONObject place){
+        String kind=recommendationKind(place),label=KIND_LABELS.getOrDefault(kind,"장소");
+        if(!"CULTURE".equals(kind))return label;
+        String subtype=cultureSubtype(place);
+        return subtype.isEmpty()?label:label+" · "+subtype;
+    }
+
+    static String recommendationKind(JSONObject place){
         String kind=place.optString("kind");
         String code=place.optString("categoryCode");
         if(kind.isEmpty())kind=kindOfProvider(code,place.optString("category"));
@@ -281,12 +288,22 @@ final class PlaceRecommendation {
         if(!"LEISURE".equals(kind)&&!"LANDMARK".equals(kind))return kind;
         if(!code.isEmpty())return "CT1".equals(code)?"CULTURE":kind;
         String category=typedCategory(place);
-        if(hasCultureType(category))return "CULTURE";
+        if(hasTypedCulture(category))return "CULTURE";
         if(!category.isEmpty()&&(category.contains(">")||"KAKAO".equals(place.optString("source"))))return kind;
         String name=normalized(place.optString("name"));
-        // A landmark/culture area mentioned in a listing name is not sufficient for a nearby park or restaurant.
-        if(name.matches(".*(?:박물관|미술관|전시관|문화시설|문화공간|공연장)\\s*(?:앞|옆|인근|근처|주차장|공원|카페|식당).*"))return kind;
-        return hasCultureType(name)||hasCultureType(normalized(place.optString("tags")))?"CULTURE":kind;
+        if(cultureAdjacent(name))return kind;
+        if(hasCultureType(name))return "CULTURE";
+        org.json.JSONArray tags=place.optJSONArray("tags");
+        if(tags!=null){
+            for(int i=0;i<tags.length();i++){
+                String tag=normalized(tags.optString(i));
+                if(hasCultureType(tag)&&!cultureAdjacent(tag))return "CULTURE";
+            }
+        }else{
+            String tag=normalized(place.optString("tags"));
+            if(hasCultureType(tag)&&!cultureAdjacent(tag))return "CULTURE";
+        }
+        return kind;
     }
 
     private static String typedCategory(JSONObject place){
@@ -304,7 +321,57 @@ final class PlaceRecommendation {
     }
 
     private static boolean hasCultureType(String evidence){
-        return evidence.matches(".*(?:문화시설|문화공간|문화센터|문화원|복합문화시설|문화예술).*")||hasSubtype("CULTURE",evidence);
+        return evidence.matches(".*(?:문화시설|문화공간|문화센터|문화회관|문화원|아트센터|복합문화시설|문화예술|영화의전당|극장).*")||hasSubtype("CULTURE",evidence);
+    }
+
+    private static boolean cultureAdjacent(String evidence){
+        return evidence.matches(".*(?:박물관|미술관|갤러리|전시관|전시장|문화시설|문화공간|문화센터|문화회관|아트센터|공연장|극장|영화관|도서관)\\s*(?:앞|옆|인근|근처|주차장|공원|카페|식당).*");
+    }
+
+    private static String typedSubtype(String kind,String category){
+        String[] parts=category.split("\\s*>\\s*");
+        String rootPattern="STAY".equals(kind)?"숙박(?:시설)?":"문화\\s*시설";
+        for(int i=0;i<Math.min(parts.length,2);i++)if(parts[i].matches(rootPattern))return i+1<parts.length?parts[i+1]:"";
+        // Without the usual provider root, only the leading category parts can establish a subtype.
+        String subtypePattern="STAY".equals(kind)?"(?:일반|관광|특급|비즈니스)?호텔|(?:여관,)?모텔|여관|펜션|리조트|게스트하우스|호스텔|민박|hotel|motel"
+            :"박물관|미술관|갤러리|전시관|전시장|영화관|공연장(?:,연극극장)?|연극극장|도서관|문화센터|문화회관|아트센터|기념관|공연,행사";
+        for(int i=0;i<Math.min(parts.length,2);i++)if(parts[i].matches(subtypePattern))return parts[i];
+        return "";
+    }
+
+    private static boolean hasTypedCulture(String category){
+        String[] parts=category.split("\\s*>\\s*");
+        for(int i=0;i<Math.min(parts.length,2);i++)if(parts[i].matches("문화(?:,예술|시설|공간)"))return true;
+        return !typedSubtype("CULTURE",category).isEmpty();
+    }
+
+    private static String cultureSubtype(JSONObject place){
+        String category=typedCategory(place),typed=typedSubtype("CULTURE",category);
+        if(!typed.isEmpty())return uniqueCultureSubtype(typed);
+        if(!category.isEmpty()&&(category.contains(">")||"KAKAO".equals(place.optString("source"))))return "";
+        String name=normalized(place.optString("name")),subtype=uniqueCultureSubtype(name);
+        org.json.JSONArray tags=place.optJSONArray("tags");
+        if(tags!=null){
+            for(int i=0;i<tags.length();i++){
+                String tag=normalized(tags.optString(i));
+                if(cultureAdjacent(tag))continue;
+                String value=uniqueCultureSubtype(tag);
+                if(value.isEmpty())continue;
+                if(!subtype.isEmpty()&&!subtype.equals(value))return "";
+                subtype=value;
+            }
+        }
+        return subtype;
+    }
+
+    private static String uniqueCultureSubtype(String evidence){
+        String result="";
+        for(Term term:TERMS)if("CULTURE".equals(term.kind)&&term.matchesQuery(evidence))return term.label;
+        for(Term term:TERMS)if("CULTURE".equals(term.kind)&&term.matches("",evidence,"")){
+            if(!result.isEmpty())return "";
+            result=term.label;
+        }
+        return result;
     }
 
     private static boolean termMatchesPlace(Term term,JSONObject place,String name,String content,String category){
@@ -312,7 +379,9 @@ final class PlaceRecommendation {
         String typed=typedCategory(place);
         if("CULTURE".equals(term.kind)||"STAY".equals(term.kind)){
             // Where a provider identifies a precise subtype, an unrelated name/description must not override it.
-            if(!typed.isEmpty())return term.matches(name,typed,typed);
+            String subtype=typedSubtype(term.kind,typed);
+            if(!subtype.isEmpty())return term.matches(name,subtype,subtype);
+            if(typed.contains(">")||"KAKAO".equals(place.optString("source"))||!place.optString("categoryCode").isEmpty())return false;
             String evidence=name+" "+typed+" "+normalized(place.optString("tags"));
             return term.matches(name,evidence,typed);
         }

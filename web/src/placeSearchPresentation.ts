@@ -1,6 +1,6 @@
 import type { Place } from './data';
 import type { HomeRegionReference } from './homeDiscovery';
-import { interestKindLabels } from './interestCollectionStore.ts';
+import { placeDisplayKind, placeDisplayKindLabels } from './placeDisplayKind.ts';
 import { preparePlaceAssistant, type PlaceAssistantInput } from './placeAssistantModel.ts';
 import { requestedPlanningPlaceCount } from './planningConditions.ts';
 import { appliesSpecificTerm, isCulturePlace, searchDistanceMeters, validSearchPosition, type PlaceSearchPosition } from './placeRecommendationCriteria.ts';
@@ -88,7 +88,7 @@ export function buildPlaceSearchPresentation(options: PlaceSearchPresentationInp
     // A venue name such as “바다 카페” is an identity, not proof that it has a sea view.
     const publicFields = [place.hook, place.description, ...(place.tags ?? [])].filter((value): value is string => typeof value === 'string').map(normalize);
     const matchedConditions = [
-      ...(prepared.cultureRequested&&isCulturePlace(place)?['문화시설']:prepared.requestedKinds.includes(place.kind) ? [interestKindLabels[place.kind]] : []),
+      ...(prepared.cultureRequested&&isCulturePlace(place)?['문화시설']:prepared.requestedKinds.includes(place.kind) ? [placeDisplayKindLabels[placeDisplayKind(place)]] : []),
       ...prepared.specificTerms.filter(term=>appliesSpecificTerm(term,place.kind) && (term.type!=='CULTURE'||isCulturePlace(place))).map(term=>term.label),
       ...requestedDescriptors.filter(value => !publicFields.some(field => denies(field, value)) && publicFields.some(field => mentions(field, value))),
     ];

@@ -1,4 +1,5 @@
-import type { Place, PlaceKind } from '../data';
+import type { Place } from '../data';
+import { placeDisplayKind, type PlaceDisplayKind } from '../placeDisplayKind.ts';
 import { isMember, memberName, type TogetherActivity, type TogetherState } from './model.ts';
 import { businessPurposes, isTogetherPlaceFeedback, placeExperienceTags } from './businessAssessments.ts';
 import type { BusinessPurpose, PlaceExperienceTag, TogetherPlaceFeedback } from './businessAssessmentTypes';
@@ -7,7 +8,7 @@ import { koreaDay } from './discovery.ts';
 export type GroupTasteSource = { kind: 'ALL' } | { kind: 'GROUP' } | { kind: 'ACTIVITY'; activityId: string };
 export interface GroupTasteFilters {
   source?: GroupTasteSource;
-  kind?: PlaceKind | 'ALL';
+  kind?: PlaceDisplayKind | 'ALL';
   experienceTag?: PlaceExperienceTag | '';
   purpose?: BusinessPurpose | '';
   recommendedOnly?: boolean;
@@ -35,7 +36,7 @@ function checkedFilters(filters: GroupTasteFilters): Required<GroupTasteFilters>
   const source = filters.source ?? { kind: 'ALL' };
   if (!source || !['ALL', 'GROUP', 'ACTIVITY'].includes(source.kind) || source.kind === 'ACTIVITY' && (typeof source.activityId !== 'string' || !source.activityId.trim())) throw new Error('기록을 볼 공간을 다시 선택해 주세요.');
   const kind = filters.kind ?? 'ALL', experienceTag = filters.experienceTag ?? '', purpose = filters.purpose ?? '';
-  if (!['ALL', 'LANDMARK', 'FOOD', 'CAFE', 'STAY', 'SHOP', 'LEISURE'].includes(kind)
+  if (!['ALL', 'LANDMARK', 'FOOD', 'CAFE', 'STAY', 'SHOP', 'LEISURE', 'CULTURE'].includes(kind)
     || experienceTag && !placeExperienceTags.some(item => item.id === experienceTag)
     || purpose && !businessPurposes.some(item => item.id === purpose)
     || filters.recommendedOnly !== undefined && typeof filters.recommendedOnly !== 'boolean') throw new Error('취향 지도 조건을 다시 선택해 주세요.');
@@ -63,7 +64,7 @@ export function selectGroupTasteMemory(state: TogetherState, actorId: string, gr
   const scoped = eligible.filter(row => selected.source.kind === 'ALL'
     || selected.source.kind === 'GROUP' && !row.activityId
     || selected.source.kind === 'ACTIVITY' && row.activityId === selected.source.activityId);
-  const matched = scoped.filter(row => (selected.kind === 'ALL' || catalog.get(row.placeId)!.kind === selected.kind)
+  const matched = scoped.filter(row => (selected.kind === 'ALL' || placeDisplayKind(catalog.get(row.placeId)!) === selected.kind)
     && (!selected.experienceTag || row.experienceTags?.includes(selected.experienceTag))
     && (!selected.purpose || row.purposes.includes(selected.purpose)) && (!selected.recommendedOnly || row.recommended));
   const buckets = new Map<string, TogetherPlaceFeedback[]>();

@@ -4,10 +4,11 @@ import { BottomSheet } from './BottomSheet';
 import type { Place, PlaceKind } from './data';
 import { groupDistrictOptions } from './together/groupRegions';
 import { MY_REGION_OPTIONS } from './discoveryRegionStore';
-import { appliesSpecificTerm, isCulturePlace, validSearchPosition, type PlaceSearchPosition } from './placeRecommendationCriteria';
+import { appliesSpecificTerm, validSearchPosition, type PlaceSearchPosition } from './placeRecommendationCriteria';
 import { LazyInterestPlacesMap as PlacesMap } from './LazyMaps';
 import { publicPlaceRegion, type HomeRegionReference } from './homeDiscovery';
 import { interestKindLabels } from './interestCollectionStore';
+import { placeDisplayLabel, placeDisplayKind, placeDisplayKindLabels } from './placeDisplayKind';
 import { requestPlaceAi } from './planningAiService';
 import { publicSearchAiEndpoint as endpoint } from './planningAiAvailability';
 import { placeAssistantPromptLimit, placeAssistantRegions, preparePlaceAssistant, type PlaceAssistantKind } from './placeAssistantModel';
@@ -281,20 +282,20 @@ export default function PlaceAssistantSheet({ active, inline, autoSearch = false
             <div className="place-assistant__card-heading">
               <button type="button" className="place-assistant__open" data-place-open={place.id} aria-label={`${place.name} 상세 보기`} onClick={() => openPlace(place)}>
                 <span className="place-assistant__thumbnail"><MapPin size={24}/>{place.image && <img src={place.image} loading="lazy" alt="" onError={event => { event.currentTarget.hidden = true; }}/>}<span className="place-assistant__rank" aria-label={`결과 순서 ${index + 1}번째`}>{index + 1}</span></span>
-                <span className="place-assistant__copy"><small>{prepared.cultureRequested&&isCulturePlace(place)?'문화시설':interestKindLabels[place.kind]} · {place.area}{place.source === 'KAKAO' && ' · 카카오맵'}</small><strong>{place.name}</strong>{row.distanceKm !== null && <span className="place-assistant__distance">{formatPlaceSearchDistance(row.distanceKm)}</span>}{availableOrigin && row.distanceKm === null && <span>거리 확인 전</span>}</span>
+                <span className="place-assistant__copy"><small>{placeDisplayLabel(place)} · {place.area}{place.source === 'KAKAO' && ' · 카카오맵'}</small><strong>{place.name}</strong>{row.distanceKm !== null && <span className="place-assistant__distance">{formatPlaceSearchDistance(row.distanceKm)}</span>}{availableOrigin && row.distanceKm === null && <span>거리 확인 전</span>}</span>
                 <ChevronRight size={16} aria-hidden="true"/>
               </button>
               {onToggleSave && <button type="button" className="place-assistant__save" aria-label={`${place.name} ${saved ? '보관함에서 제거' : '보관함에 저장'}`} aria-pressed={saved} onClick={() => onToggleSave(place.id)}><Bookmark size={20} fill={saved ? 'currentColor' : 'none'}/></button>}
             </div>
             {row.matchedConditions.length > 0 && <div className="place-assistant__matches">{row.matchedConditions.slice(0, 4).map(term => <span key={term}><Check size={12}/>{term}</span>)}</div>}
-            <p className="place-assistant__reason">{selection?.reasonLabel ? <><strong>{selection.reasonLabel} · </strong>{row.reason}</> : row.matchedConditions.some(term => term !== interestKindLabels[place.kind]) ? row.reason : place.hook || place.description || row.reason}</p>
+            <p className="place-assistant__reason">{selection?.reasonLabel ? <><strong>{selection.reasonLabel} · </strong>{row.reason}</> : row.matchedConditions.some(term => term !== placeDisplayKindLabels[placeDisplayKind(place)]) ? row.reason : place.hook || place.description || row.reason}</p>
             {selection?.reasonLabel && (place.hook || place.description) && <p className="place-assistant__reason"><strong>장소 특징 · </strong>{place.hook || place.description}</p>}
             <div className="place-assistant__card-actions">{selectionAction(place)}<button type="button" aria-pressed={comparingPlace} onClick={() => toggleCompare(place.id)}>{comparingPlace ? <Check size={15}/> : <PlusCompare/>}{comparingPlace ? '비교에 담음' : '후보 비교'}</button></div>
           </li>; })}
         </ol>
         {rows.length > visible && <button type="button" className="place-assistant__more" onClick={() => setVisible(value => value + pageSize)}>장소 {Math.min(pageSize, rows.length - visible)}곳 더 보기<ChevronDown size={16}/></button>}
 
-        {comparing && selectedRows.length > 0 && <section className="place-assistant__comparison" ref={comparisonRef} aria-label="선택한 장소 비교"><h3>우리에게 맞는 곳 비교하기</h3>{selectedRows.map(row => <article key={row.place.id}><div><strong>{row.place.name}</strong><button type="button" aria-label={`${row.place.name} 비교에서 빼기`} onClick={() => toggleCompare(row.place.id)}><X size={16}/></button></div><dl><dt>종류·지역</dt><dd>{interestKindLabels[row.place.kind]} · {row.place.area}</dd><dt>맞는 조건</dt><dd>{row.matchedConditions.join(' · ') || '등록 설명에서 추가 확인'}</dd><dt>기준과 거리</dt><dd>{availableOrigin ? row.distanceKm === null ? '좌표 확인 전' : `${availableOrigin.name}에서 ${formatPlaceSearchDistance(row.distanceKm)}` : '기준 장소를 선택해 주세요'}</dd><dt>주소</dt><dd>{row.place.address || '등록 주소 확인 전'}</dd></dl><div className="place-assistant__card-actions">{selectionAction(row.place)}<button type="button" onClick={() => openPlace(row.place)}>장소 자세히 보기</button>{onToggleSave && <button type="button" aria-pressed={savedIds.includes(row.place.id)} onClick={() => onToggleSave(row.place.id)}>{savedIds.includes(row.place.id) ? '보관함에 저장됨' : '보관함에 저장'}</button>}</div></article>)}<p className="place-assistant__hint">{selection ? `${selection.contextLabel}에 쓸 장소를 직접 골라 담으세요.` : onToggleSave ? savedPlaceHint || '마음에 드는 곳을 보관함에 담아 모임 약속이나 내 여행에 사용할 수 있어요.' : '비교한 후보의 정보는 장소 상세에서 확인할 수 있어요.'}</p></section>}
+        {comparing && selectedRows.length > 0 && <section className="place-assistant__comparison" ref={comparisonRef} aria-label="선택한 장소 비교"><h3>우리에게 맞는 곳 비교하기</h3>{selectedRows.map(row => <article key={row.place.id}><div><strong>{row.place.name}</strong><button type="button" aria-label={`${row.place.name} 비교에서 빼기`} onClick={() => toggleCompare(row.place.id)}><X size={16}/></button></div><dl><dt>종류·지역</dt><dd>{placeDisplayLabel(row.place)} · {row.place.area}</dd><dt>맞는 조건</dt><dd>{row.matchedConditions.join(' · ') || '등록 설명에서 추가 확인'}</dd><dt>기준과 거리</dt><dd>{availableOrigin ? row.distanceKm === null ? '좌표 확인 전' : `${availableOrigin.name}에서 ${formatPlaceSearchDistance(row.distanceKm)}` : '기준 장소를 선택해 주세요'}</dd><dt>주소</dt><dd>{row.place.address || '등록 주소 확인 전'}</dd></dl><div className="place-assistant__card-actions">{selectionAction(row.place)}<button type="button" onClick={() => openPlace(row.place)}>장소 자세히 보기</button>{onToggleSave && <button type="button" aria-pressed={savedIds.includes(row.place.id)} onClick={() => onToggleSave(row.place.id)}>{savedIds.includes(row.place.id) ? '보관함에 저장됨' : '보관함에 저장'}</button>}</div></article>)}<p className="place-assistant__hint">{selection ? `${selection.contextLabel}에 쓸 장소를 직접 골라 담으세요.` : onToggleSave ? savedPlaceHint || '마음에 드는 곳을 보관함에 담아 모임 약속이나 내 여행에 사용할 수 있어요.' : '비교한 후보의 정보는 장소 상세에서 확인할 수 있어요.'}</p></section>}
       </>}
     </section>
   </div>;

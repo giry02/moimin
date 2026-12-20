@@ -1,6 +1,7 @@
+import { placeDisplayLabel, type PlaceDisplayKind } from '../placeDisplayKind';
 import { useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, CalendarDays, Check, ChevronDown, ChevronRight, CircleHelp, MapPin, Plus, Search, ShieldCheck, Star, Trash2, X } from 'lucide-react';
-import type { Place, PlaceKind } from '../data';
+import type { Place } from '../data';
 import { getPlacePhotos } from '../PhotoPlaceCard';
 import { ActivityPlaceDetail } from './ActivityPlacesRoute';
 import { memberName, togetherId, type TogetherState } from './model';
@@ -18,7 +19,7 @@ export interface TogetherDecisionPanelProps {
   renderPlaceDetail?: (place: Place) => ReactNode;
 }
 type DecisionContext = ReturnType<typeof selectMeetingDecision>;
-const kindNames: Record<PlaceKind, string> = { FOOD: '음식점', CAFE: '카페', STAY: '숙소', LANDMARK: '명소', LEISURE: '레저', SHOP: '쇼핑' };
+const kindNames: Record<PlaceDisplayKind, string> = { FOOD: '음식점', CAFE: '카페', STAY: '숙소', LANDMARK: '명소', LEISURE: '레저', CULTURE: '문화시설', SHOP: '쇼핑' };
 const money = (value: number) => `${value.toLocaleString('ko-KR')}원`;
 const kilometers = (value: number | undefined) => value === undefined ? '미확인' : `${value.toFixed(1)}km`;
 
@@ -41,7 +42,7 @@ function DecisionPanelBody({ state, userId, groupId, activityId, places, onCreat
   const [costs, setCosts] = useState<Record<string, string>>(Object.fromEntries(decision?.candidates.map(item => [item.placeId, item.referenceCostKrw === undefined ? '' : String(item.referenceCostKrw)]) || []));
   const [dates, setDates] = useState<DecisionDateOption[]>(decision?.dateOptions.map(item => ({ ...item })) || []);
   const [activityRevision, setActivityRevision] = useState(activity.revision), [restartAcknowledged, setRestartAcknowledged] = useState(false);
-  const [query, setQuery] = useState(''), [region, setRegion] = useState(''), [kind, setKind] = useState<PlaceKind | 'ALL'>('ALL'), [limit, setLimit] = useState(8);
+  const [query, setQuery] = useState(''), [region, setRegion] = useState(''), [kind, setKind] = useState<PlaceDisplayKind | 'ALL'>('ALL'), [limit, setLimit] = useState(8);
   const [detailId, setDetailId] = useState('');
   const [availableIds, setAvailableIds] = useState<string[]>(ownResponse?.availablePlaceIds || []);
   const [preferredId, setPreferredId] = useState(ownResponse?.preferredPlaceId || '');
@@ -129,8 +130,8 @@ function DecisionPanelBody({ state, userId, groupId, activityId, places, onCreat
         {detail ? <section className="td-place-detail"><button type="button" className="td-text-action" onClick={() => setDetailId('')}><ArrowLeft size={17}/>후보 찾기로</button>{renderPlaceDetail ? renderPlaceDetail(detail) : <ActivityPlaceDetail place={detail}/>}<button type="button" className={selectedIds.includes(detail.id) ? 'td-secondary' : 'td-primary'} onClick={() => toggleCandidate(detail.id)}>{selectedIds.includes(detail.id) ? <X size={17}/> : <Plus size={17}/>}이 장소 {selectedIds.includes(detail.id) ? '후보에서 빼기' : '후보로 선택'}</button></section> : <>
           <label className="td-search"><Search size={18}/><input type="search" aria-label="비교할 장소 검색" value={query} onChange={event => { setQuery(event.target.value); setLimit(8); }} placeholder="장소 이름·지역·주소"/></label>
           <label className="td-region">지역<select value={region} onChange={event => { setRegion(event.target.value); setLimit(8); }}><option value="">전체{preferredRegion ? ` · ${preferredRegion} 우선` : ''}</option>{regionNames.map(value => <option key={value}>{value}</option>)}</select></label>
-          <div className="td-kinds" role="group" aria-label="비교 장소 종류">{(['ALL', 'FOOD', 'CAFE', 'STAY', 'LANDMARK', 'LEISURE', 'SHOP'] as const).map(value => <button type="button" key={value} aria-pressed={kind === value} onClick={() => { setKind(value); setLimit(8); }}>{value === 'ALL' ? '전체' : kindNames[value]}</button>)}</div>
-          <div className="td-catalogue">{results.map(place => { const photo = getPlacePhotos(place, true)[0], selected = selectedIds.includes(place.id); return <article className="td-place-row" key={place.id}><button type="button" className="td-place-info" onClick={() => setDetailId(place.id)} aria-label={`${place.name} 상세 보기`}>{photo ? <img src={photo.image} alt="" loading="lazy"/> : <span className="td-no-photo"><MapPin size={20}/></span>}<span><small>{kindNames[place.kind]} · {place.area}</small><strong>{place.name}</strong><small>{place.address || '주소 확인 전'}</small></span><ChevronRight size={16}/></button><button type="button" className="td-pick" aria-label={`${place.name} ${selected ? '후보 선택 해제' : '후보로 선택'}`} aria-pressed={selected} disabled={!selected && selectedIds.length >= 8} onClick={() => toggleCandidate(place.id)}>{selected ? <Check size={18}/> : <Plus size={18}/>}</button></article>; })}</div>
+          <div className="td-kinds" role="group" aria-label="비교 장소 종류">{(['ALL', 'FOOD', 'CAFE', 'STAY', 'LANDMARK', 'CULTURE', 'LEISURE', 'SHOP'] as const).map(value => <button type="button" key={value} aria-pressed={kind === value} onClick={() => { setKind(value); setLimit(8); }}>{value === 'ALL' ? '전체' : kindNames[value]}</button>)}</div>
+          <div className="td-catalogue">{results.map(place => { const photo = getPlacePhotos(place, true)[0], selected = selectedIds.includes(place.id); return <article className="td-place-row" key={place.id}><button type="button" className="td-place-info" onClick={() => setDetailId(place.id)} aria-label={`${place.name} 상세 보기`}>{photo ? <img src={photo.image} alt="" loading="lazy"/> : <span className="td-no-photo"><MapPin size={20}/></span>}<span><small>{placeDisplayLabel(place, '명소')} · {place.area}</small><strong>{place.name}</strong><small>{place.address || '주소 확인 전'}</small></span><ChevronRight size={16}/></button><button type="button" className="td-pick" aria-label={`${place.name} ${selected ? '후보 선택 해제' : '후보로 선택'}`} aria-pressed={selected} disabled={!selected && selectedIds.length >= 8} onClick={() => toggleCandidate(place.id)}>{selected ? <Check size={18}/> : <Plus size={18}/>}</button></article>; })}</div>
           {!results.length && <div className="td-empty"><strong>맞는 장소가 없어요</strong><button type="button" className="td-secondary" onClick={() => { setQuery(''); setRegion(''); setKind('ALL'); }}>검색 조건 지우기</button></div>}
           {results.length >= limit && <button type="button" className="td-secondary" onClick={() => setLimit(value => value + 8)}>장소 더 보기</button>}
         </>}

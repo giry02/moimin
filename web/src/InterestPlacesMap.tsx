@@ -3,7 +3,7 @@ import { ChevronRight, MapPin, RefreshCw } from 'lucide-react';
 import type { Map as MapInstance, Marker as MapMarker } from 'maplibre-gl';
 import type { Place } from './data';
 import { hasLocation } from './tripPlan';
-import { interestKindLabels } from './interestCollectionStore';
+import { placeDisplayLabel, placeDisplayKind } from './placeDisplayKind';
 import { canCreateWebGl2Context } from './webGlSupport';
 import { watchRasterMapStartup } from './rasterMapStartup';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -18,7 +18,7 @@ export default function InterestPlacesMap({ places, onSelectPlace, heading = '�
   const container = useRef<HTMLDivElement>(null);
   const current = useRef({ places, onSelectPlace }); current.current = { places, onSelectPlace };
   const noteId = useId();
-  const mapKey = JSON.stringify(places.map(place => [place.id, place.kind, place.name, place.lat, place.lng, place.locationVerified]));
+  const mapKey = JSON.stringify(places.map(place => [place.id, placeDisplayLabel(place), place.name, place.lat, place.lng, place.locationVerified]));
   const unique = useMemo(() => [...new Map(places.map(place => [place.id, place])).values()], [mapKey]);
   const mappable = useMemo(() => unique.filter(hasLocation), [unique]);
   const unknown = unique.filter(place => !hasLocation(place));
@@ -76,19 +76,19 @@ export default function InterestPlacesMap({ places, onSelectPlace, heading = '�
         bounds.extend([place.lng, place.lat]);
         const pin = document.createElement(interactiveMarkers ? 'button' : 'span');
         pin.className = 'interest-map-pin';
-        pin.dataset.kind = place.kind;
+        pin.dataset.kind = placeDisplayKind(place);
         pin.innerHTML = pinGraphic;
         pin.title = place.name;
         if (pin instanceof HTMLButtonElement) {
           pin.type = 'button';
-          pin.setAttribute('aria-label', `${place.name} · ${interestKindLabels[place.kind]} 상세보기`);
+          pin.setAttribute('aria-label', `${place.name} · ${placeDisplayLabel(place)} 상세보기`);
           pin.addEventListener('click', () => {
             const latest = current.current.places.find(item => item.id === place.id);
             if (latest) current.current.onSelectPlace(latest);
           });
         } else {
           pin.setAttribute('role', 'img');
-          pin.setAttribute('aria-label', `${place.name} · ${interestKindLabels[place.kind]} 위치`);
+          pin.setAttribute('aria-label', `${place.name} · ${placeDisplayLabel(place)} 위치`);
         }
         const position = `${place.lat}:${place.lng}`, offsetIndex = samePosition.get(position) ?? 0;
         samePosition.set(position, offsetIndex + 1);
@@ -110,8 +110,8 @@ export default function InterestPlacesMap({ places, onSelectPlace, heading = '�
   }, [mappable, online, error, attempt, interactiveMarkers]);
   const unavailable = !online || error || !mappable.length;
   const placeRow = (place: Place) => interactiveMarkers
-    ? <button type="button" key={place.id} onClick={() => onSelectPlace(place)}><MapPin size={16} aria-hidden="true" /><span><strong>{place.name}</strong><small>{interestKindLabels[place.kind]} · {place.area}</small></span><ChevronRight size={16} className="interest-map-list-arrow" aria-hidden="true" /></button>
-    : <div className="interest-map-static-place" key={place.id}><MapPin size={16} aria-hidden="true"/><span><strong>{place.name}</strong><small>{interestKindLabels[place.kind]} · {place.area}</small></span></div>;
+    ? <button type="button" key={place.id} onClick={() => onSelectPlace(place)}><MapPin size={16} aria-hidden="true" /><span><strong>{place.name}</strong><small>{placeDisplayLabel(place)} · {place.area}</small></span><ChevronRight size={16} className="interest-map-list-arrow" aria-hidden="true" /></button>
+    : <div className="interest-map-static-place" key={place.id}><MapPin size={16} aria-hidden="true"/><span><strong>{place.name}</strong><small>{placeDisplayLabel(place)} · {place.area}</small></span></div>;
   return <section className="interest-places-map" aria-label={ariaLabel}>
     <div className="interest-map-heading"><strong>{heading}</strong><span>{mappable.length}곳 표시</span></div>
     <p className="interest-map-note" id={noteId}>{interactiveMarkers ? '핀을 누르면 장소 상세가 열려요.' : '등록된 장소의 위치예요.'}</p>

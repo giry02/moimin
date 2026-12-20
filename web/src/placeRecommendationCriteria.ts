@@ -1,6 +1,8 @@
 import type { Place, PlaceKind } from './data';
 import { interestPlaceRegion } from './interestCollectionStore.ts';
 import { isInPlanningLocality } from './planningConditions.ts';
+import { categorySubtype, cultureAdjacency, hasStructuredCategory, isCulturePlace, type TypedPlaceEvidence } from './placeDisplayKind.ts';
+export { isCulturePlace } from './placeDisplayKind.ts';
 
 export interface PlaceSearchPosition { lat: number; lng: number; name: string }
 export interface SpecificPlaceTerm { label: string; aliases: readonly string[]; kind?: PlaceKind; type: 'BRAND' | 'CUISINE' | 'NAME' | 'STAY_TYPE' | 'CULTURE' }
@@ -63,23 +65,6 @@ const cultureTypes: readonly SpecificPlaceTerm[] = [
   {label:'문화센터',aliases:['문화센터','문화회관','문화원','아트센터'],kind:'LEISURE',type:'CULTURE'},
 ];
 export const cultureSearchWords = '문화\\s*시설|문화\\s*공간|문화\\s*예술|문화\\s*생활|문화센터|문화회관|문화원|아트센터|박물관|미술관|갤러리|전시관|전시장|전시회|전시|영화관|영화|공연장|공연|연극극장|극장|연극|콘서트홀|콘서트|도서관|museum|art gallery|art museum|exhibition|cinema|library';
-type TypedPlaceEvidence = Pick<Place,'name'|'description'|'hook'|'tags'|'source'>;
-function hasStructuredCategory(place:TypedPlaceEvidence):boolean { return place.source==='KAKAO'||place.description?.includes('>'); }
-function categoryParts(place:TypedPlaceEvidence):string[] { return normalizeText(place.description).split('>').map(part=>part.trim()).filter(Boolean); }
-function categorySubtype(place:TypedPlaceEvidence,type:'STAY_TYPE'|'CULTURE'):string {
-  const parts=categoryParts(place);
-  const root=parts.findIndex(part=>type==='STAY_TYPE'?/^숙박(?:시설)?$/u.test(part):/^문화\s*시설$/u.test(part));
-  if (root>=0) return parts[root+1]??'';
-  // Provider paths without the usual hierarchy may report only the primary type. Do not read a brand leaf as a subtype.
-  return parts.find(part=>type==='STAY_TYPE'?/^(?:일반|관광|특급|비즈니스)?호텔$|^(?:여관,)?모텔$|^여관$|^펜션$|^리조트$|^게스트하우스$|^호스텔$|^민박$|^hotel$|^motel$/iu.test(part):/^(?:박물관|미술관|갤러리|전시관|전시장|영화관|연극극장|공연장|도서관|문화센터|문화회관|아트센터|공연,행사)$/u.test(part))||'';
-}
-const cultureFacility=/문화시설|문화공간|문화센터|문화회관|문화원|아트센터|박물관|미술관|갤러리|전시관|전시장|영화관|영화의전당|공연장|극장|콘서트홀|도서관|museum|art gallery|exhibition hall|cinema|library/iu;
-const cultureAdjacency=/(?:박물관|미술관|갤러리|전시관|전시장|영화관|공연장|극장|도서관|문화센터|문화회관|아트센터)\s*(?:앞|옆|인근|근처|주차장|공원|카페|식당)/u;
-export function isCulturePlace(place:TypedPlaceEvidence):boolean {
-  if(hasStructuredCategory(place)) return categoryParts(place).some(part=>/^문화(?:,예술|시설|공간)$/u.test(part))||Boolean(categorySubtype(place,'CULTURE'));
-  const evidence=[place.name,...(place.tags??[])];
-  return !cultureAdjacency.test(place.name)&&evidence.some(field=>cultureFacility.test(field)&&!cultureAdjacency.test(field));
-}
 export function isSnackPlace(place:TypedPlaceEvidence):boolean {
   const nonMeal=/간식|베이커리|제과|제빵|빵집|도넛|아이스크림|디저트|커피전문점|카페|떡,한과|케이크/u;
   if(hasStructuredCategory(place)) return nonMeal.test(place.description);

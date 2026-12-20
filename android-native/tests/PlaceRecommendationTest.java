@@ -126,6 +126,26 @@ public final class PlaceRecommendationTest {
         expect("meal intent excludes FD6 snack and bakery",PlaceRecommendation.parse("서울 중구 맛집","",meal),meal,"restaurant");
         expect("meal intent includes only meal category",PlaceRecommendation.parse("서울 중구 식사","",meal),meal,"restaurant");
         expect("broad food category retains snacks",PlaceRecommendation.parse("서울 중구 음식점","FOOD",meal),meal,"bakery","donut","restaurant");
+        check("문화시설 · 박물관".equals(PlaceRecommendation.displayLabel(museum)),"live CT1 museum label");
+        check("문화시설 · 미술관".equals(PlaceRecommendation.displayLabel(gallery)),"live CT1 gallery label");
+        check("문화시설 · 박물관".equals(PlaceRecommendation.displayLabel(savedProviderMuseum))&&"LEISURE".equals(savedProviderMuseum.optString("kind")),"stored KAKAO legacy museum label preserves kind");
+        check("문화시설 · 박물관".equals(PlaceRecommendation.displayLabel(legacyMuseum))&&"LANDMARK".equals(legacyMuseum.optString("kind")),"old LANDMARK museum name label preserves kind");
+        check("문화시설 · 공연장".equals(PlaceRecommendation.displayLabel(theater)),"theater clear subtype label");
+        check("레저".equals(PlaceRecommendation.displayLabel(sports))&&"명소".equals(PlaceRecommendation.displayLabel(park))&&"카페".equals(PlaceRecommendation.displayLabel(cafeCulture)),"sport park cafe display classification stable");
+        JSONObject genericCulture=place("genericCulture","LEISURE","종로문화회관","서울 종로구","서울 종로구", "문화,예술 > 문화시설 > 기타문화시설",37.57,126.97).put("source","KAKAO");
+        check("문화시설".equals(PlaceRecommendation.displayLabel(genericCulture)),"unconfirmed subtype stays generic culture");
+        JSONObject titledGallery=place("titledGallery","LEISURE","박물관 브랜드 미술관","서울 종로구","서울 종로구", "문화,예술 > 문화시설 > 미술관 > 박물관 브랜드",37.57,126.97).put("source","KAKAO");
+        check("문화시설 · 미술관".equals(PlaceRecommendation.displayLabel(titledGallery)),"primary provider culture category controls subtype instead of trailing brand");
+        expect("primary culture subtype denies false trailing brand match",PlaceRecommendation.parse("서울 종로구 박물관","",rows(titledGallery)),rows(titledGallery));
+        JSONObject trailingHotel=place("trailingHotel","STAY","여관 이름 호텔","서울 중구","서울 중구", "숙박 > 여관,모텔 > 호텔 브랜드",37.55,126.97).put("source","KAKAO");
+        expect("primary lodging subtype denies false trailing hotel brand match",PlaceRecommendation.parse("서울 중구 호텔","",rows(trailingHotel)),rows(trailingHotel));
+        JSONObject museumPark=place("museumPark","LANDMARK","박물관 앞 산책 공간","서울 종로구","서울 종로구", "관광명소 > 공원 > 박물관",37.57,126.97);
+        check("명소".equals(PlaceRecommendation.displayLabel(museumPark)),"trailing culture name does not change a park classification");
+        JSONObject taggedCulture=place("taggedCulture","LEISURE","오래된 예술 공간","서울 종로구","서울 종로구","예전에 저장한 장소",37.57,126.97).put("tags",new org.json.JSONArray().put("공연장"));
+        check("문화시설 · 공연장".equals(PlaceRecommendation.displayLabel(taggedCulture)),"legacy explicit tag establishes subtype");
+        JSONObject genericLegacy=place("genericLegacy","LANDMARK","예전 박물관","서울 종로구","서울 종로구","예전에 저장한 장소",37.57,126.97).put("category","명소");
+        check("문화시설 · 박물관".equals(PlaceRecommendation.displayLabel(genericLegacy)),"legacy generic category still uses explicit culture name");
+        expect("legacy generic category recommendation uses same culture evidence",PlaceRecommendation.parse("서울 종로구 박물관","",rows(genericLegacy)),rows(genericLegacy),"genericLegacy");
         System.out.println("All native recommendation regression checks passed.");
     }
 }

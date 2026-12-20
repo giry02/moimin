@@ -53,8 +53,8 @@ public final class MainActivity extends NativeUi {
     private static final String DEMO_ID = "spotlog-local-review-member";
     private AtomicFile store;
     private static final ZoneId KST=ZoneId.of("Asia/Seoul");
-    private static final String[] kinds={"LANDMARK","FOOD","CAFE","STAY","SHOP","LEISURE"};
-    private static final String[] kindNames={"명소","음식점","카페","숙소","쇼핑","레저"};
+    private static final String[] kinds={"LANDMARK","CULTURE","FOOD","CAFE","STAY","SHOP","LEISURE"};
+    private static final String[] kindNames={"명소","문화시설","음식점","카페","숙소","쇼핑","레저"};
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -1026,7 +1026,7 @@ public final class MainActivity extends NativeUi {
         if(home)prefs.edit().putString("region",reg).putString("district",dist).apply();
         if(!home)search="";refresh();
     }
-    String placeLabel(String k){int i=Arrays.asList(kinds).indexOf(k);return i<0?"장소":kindNames[i];}
+    String placeLabel(JSONObject place){return PlaceRecommendation.displayLabel(place);}
     private String groupIndex(JSONObject g){
         JSONObject discovery=obj(g,"discovery");
         StringBuilder text=new StringBuilder(g.optString("name")+" "+location(g)+" "+discovery.optString("neighborhood")
@@ -1082,10 +1082,10 @@ public final class MainActivity extends NativeUi {
         String located="";
         for(String city:new String[]{"서울","부산","강원","인천","제주","경기","대구","대전","울산","광주","경남","전주","강릉","속초","여수"})if(q.contains(city)){located=city;break;}
         for(JSONObject item:candidates){
-            if(places&&!kind.isEmpty()&&!kind.equals(item.optString("kind")))continue;
+            if(places&&!kind.isEmpty()&&!kind.equals(PlaceRecommendation.recommendationKind(item)))continue;
             if(q.isEmpty()){out.add(item);continue;}
             String name=item.optString("name");
-            String candidateText=places?name+" "+item.optString("area")+" "+item.optString("address")+" "+placeLabel(item.optString("kind"))+" "+item.optString("description")+" "+item.optString("tags"):groupIndex(item);
+            String candidateText=places?name+" "+item.optString("area")+" "+item.optString("address")+" "+placeLabel(item)+" "+item.optString("description")+" "+item.optString("tags"):groupIndex(item);
             String sample=candidateText.toLowerCase(Locale.ROOT);
             if(!located.isEmpty()&&!sample.contains(located))continue;
             double score=request==null?0:KoreanSearch.dot(request,semantic.encode(candidateText));
@@ -1148,7 +1148,6 @@ public final class MainActivity extends NativeUi {
             for(int i=0;i<kinds.length;i++){
                 String kind=kinds[i];gap(chips,7);chips.addView(chip(kindNames[i],kind.equals(placeKind),()->{placeKind=kind;placeSearch=field.getText().toString().trim();refresh();}));
             }
-            gap(chips,7);chips.addView(chip("문화시설","CULTURE".equals(placeKind),()->{placeKind="CULTURE";placeSearch=field.getText().toString().trim();refresh();}));
         }
         else for(JSONObject t:rows("topics")){
             String tid=t.optString("id");if(tid.equals("ALL"))continue;gap(chips,7);chips.addView(chip(t.optString("label"),tid.equals(topic),()->{topic=tid;subtopic="";search=field.getText().toString().trim();refresh();}));
@@ -1472,7 +1471,7 @@ public final class MainActivity extends NativeUi {
     private void placeRow(LinearLayout page,JSONObject p,PlaceRecommendation.Criteria criteria){
         String id=p.optString("id");LinearLayout r=row();pad(r,0,12);
         r.addView(photo(p.optString("image"),70,13));gap(r,12);
-        LinearLayout text=col();text.addView(txt(placeLabel(p.optString("kind"))+"  ·  "+p.optString("area"),12,GRAY,false));gap(text,4);
+        LinearLayout text=col();text.addView(txt(placeLabel(p)+"  ·  "+p.optString("area"),12,GRAY,false));gap(text,4);
         text.addView(limit(txt(p.optString("name"),16,INK,true),2));gap(text,4);
         if(criteria!=null&&!criteria.distanceLabel(p).isEmpty())text.addView(txt(criteria.distanceLabel(p),12,RED,true));
         text.addView(limit(txt(p.optString("description"),13,GRAY,false),1));
@@ -1493,7 +1492,7 @@ public final class MainActivity extends NativeUi {
             if(!p.optString("imageCredit").isEmpty()){gap(page,4);page.addView(txt(p.optString("imageCredit"),11,GRAY,false));}
             gap(page,16);
         }
-        page.addView(txt(placeLabel(p.optString("kind"))+"  ·  "+p.optString("area"),13,RED,true));gap(page,4);page.addView(txt(p.optString("name"),23,INK,true));gap(page,8);
+        page.addView(txt(placeLabel(p)+"  ·  "+p.optString("area"),13,RED,true));gap(page,4);page.addView(txt(p.optString("name"),23,INK,true));gap(page,8);
         page.addView(txt(p.optString("address"),14,GRAY,false));gap(page,16);page.addView(txt(p.optString("description"),15,INK,false));
         if("KAKAO".equals(p.optString("source"))){
             gap(page,8);page.addView(txt("정보 제공 · 카카오맵",12,GRAY,false));
