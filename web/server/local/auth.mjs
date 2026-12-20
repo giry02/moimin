@@ -142,8 +142,11 @@ export function createAuth(db, options = {}) {
   const provision = async input => (await prepareProvision(input))();
   function setCookie(req, res, token = '', name = cookieName, lifetime = sessionLife) {
     if (native(req)) return;
-    const secure = options.secure ?? (req.socket.encrypted || options.origin?.startsWith('https:'));
-    res.appendHeader('Set-Cookie', name + '=' + token + '; Path=/api; HttpOnly; SameSite=Strict; Max-Age=' + (token ? lifetime : 0) + (secure ? '; Secure' : ''));
+    const secure = options.secure ?? (req.socket?.encrypted || options.origin?.startsWith('https:'));
+    const cookie = name + '=' + token + '; Path=/api; HttpOnly; SameSite=Strict; Max-Age=' + (token ? lifetime : 0) + (secure ? '; Secure' : '');
+    const existing = res.getHeader('Set-Cookie');
+    const cookies = Array.isArray(existing) ? existing : existing === undefined ? [] : [String(existing)];
+    res.setHeader('Set-Cookie', [...cookies, cookie]);
   }
   function signIn(req, res, user) {
     const previous = credential(req);
@@ -288,11 +291,11 @@ export function createAuth(db, options = {}) {
       throw failure(404, 'not-found');
     }
     if (req.method !== 'POST') throw failure(405, 'method');
-    const origin = options.origin || (req.socket.encrypted ? 'https://' : 'http://') + req.headers.host;
+    const origin = options.origin || (req.socket?.encrypted ? 'https://' : 'http://') + req.headers.host;
     if (!native(req) && (!req.headers.origin || req.headers.origin !== origin || req.headers['x-requested-with'] !== 'Spotlog')) throw failure(403, 'origin');
     if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '') || !body || typeof body !== 'object' || Array.isArray(body)) throw failure(400, 'invalid-json');
     const email = normalizeEmail(body.email);
-    const address = options.peer?.(req) || req.socket.remoteAddress || 'local';
+    const address = options.peer?.(req) || req.socket?.remoteAddress || 'local';
     consume('ip:' + address, 60, 60000);
     const provider = oauth.startPath.exec(path)?.[1].toUpperCase();
     if (provider) {

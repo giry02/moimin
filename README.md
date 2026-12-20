@@ -2,7 +2,7 @@
 
 모임 발견·가입, 약속, 대화, 게시판과 후기를 제공하는 웹·Android 프로젝트입니다. 기본 웹 개발 환경은 이 컴퓨터에서 실행하는 Node.js API와 SQLite를 사용합니다. 기존 운영 데이터는 별도로 유지됩니다.
 
-[클라우드 계정 APK 1.1.15](https://github.com/giry02/moimin/releases/download/android-v1.1.15/spotinmoim-cloud-account-1.1.15.apk) · [로컬 계정 검수용 Android APK 1.1.11](https://github.com/giry02/moimin/releases/download/android-v1.1.11/spotinmoim-local-account-1.1.11.apk) · [네이티브 체험판 1.1.6](https://github.com/giry02/moimin/releases/download/android-v1.1.6/spotinmoim-1.1.6.apk) · [Docker 실행](docs/DOCKER.md) · [백엔드 기술 목록](TECH_STACK.md)
+[클라우드 계정 APK 1.1.16](https://github.com/giry02/moimin/releases/download/android-v1.1.16/spotinmoim-cloud-account-1.1.16.apk) · [로컬 계정 검수용 Android APK 1.1.11](https://github.com/giry02/moimin/releases/download/android-v1.1.11/spotinmoim-local-account-1.1.11.apk) · [네이티브 체험판 1.1.6](https://github.com/giry02/moimin/releases/download/android-v1.1.6/spotinmoim-1.1.6.apk) · [Docker 실행](docs/DOCKER.md) · [백엔드 기술 목록](TECH_STACK.md) · [AI 개발 가이드](docs/AI_DEVELOPMENT_GUIDE.md)
 
 계정용 APK는 등록된 이메일과 비밀번호로 로그인합니다. [Vercel 클라우드 검수판](https://spotinmoim-cloud.vercel.app/)은 원격 Turso SQLite 데이터베이스와 비공개 Vercel Blob 사진 저장소를 사용합니다. HTTPS 계정 전용 APK는 같은 서버에 연결됩니다. 로컬 개발·검수는 기존 Docker 서버로도 실행할 수 있습니다. [Android 설정](android-native/README.md) · [데이터 이관 안내](web/server/cloud/MIGRATION.md)
 
@@ -25,6 +25,7 @@ npm run dev
 
 | 기능 | 진입 경로 |
 | --- | --- |
+| 실제 업체 검색 | [카카오 업체 검색](https://spotinmoim-cloud.vercel.app/#business-search) → 로그인 → 업체명 또는 지역·업종 입력 → 상세·길찾기 |
 | AI 모임 찾기 | [모임 찾기](http://127.0.0.1:5217/#together-find) → AI로 모임 찾기 → “서면에서 처음 가기 좋은 독서 모임” |
 | 모임 장소 추천 | [우리 가족 여행](http://127.0.0.1:5217/#group-family-busan) → 업체 찾기 → AI로 만날 장소 찾기 → “부산 기장에서 바다가 보이는 카페” |
 | 사진과 업체 별점 후기 | 모임 홈 → 모임 후기 쓰기 → 사진 추가 → 함께 간 장소 경험도 남기기 → 업체 선택과 별점 → 후기 등록. [모임 게시판](http://127.0.0.1:5217/#groupboard-family-busan)과 업체 상세의 우리 평가에서 확인합니다. |
@@ -46,6 +47,7 @@ npm run preview
 | 배포 화면 | 바로가기 |
 | --- | --- |
 | 종류별 약속 | [예시가 채워진 홈](https://giry02.github.io/moimin/?demo=report#home) |
+| 실제 업체 검색 | [카카오 업체 검색](https://spotinmoim-cloud.vercel.app/#business-search) → 로그인 → 업체명 또는 지역·업종 입력 → 상세·길찾기 |
 | AI 모임 찾기 | [문장으로 모임 검색](https://giry02.github.io/moimin/?view=ai#together-find) |
 | AI 장소 추천 | [문장으로 장소 추천](https://giry02.github.io/moimin/#ai-places) |
 | 사진·별점 후기 | [모임 게시판 예시](https://giry02.github.io/moimin/?demo=report#groupboard-family-busan) |

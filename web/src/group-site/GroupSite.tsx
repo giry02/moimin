@@ -30,6 +30,7 @@ import { placeSearchActionLabel, planningAiAvailable } from '../planningAiAvaila
 import { customerStorage, reportDataMode, reportSampleMode, reportSampleStorageKey } from '../reportSample';
 import GroupNotificationsView from './GroupNotificationsView';
 import HomeAppointments, { initialHomeAppointmentView } from './HomeAppointments';
+import KakaoBusinessSearch from './KakaoBusinessSearch';
 import SavedPlaceAppointmentPicker from './SavedPlaceAppointmentPicker';
 import { selectHomeAppointments } from './homeAppointmentModel';
 import { disableGroupBrowserNotifications, enableGroupBrowserNotifications, readGroupBrowserNotificationStatus, refreshGroupBrowserNotificationStatus, showGroupBrowserNotification, subscribeGroupBrowserNotificationClicks } from './groupBrowserNotifications';
@@ -49,6 +50,7 @@ const tabs = [
 ] as const;
 const shortcuts = [
   { route: 'ai-places', label: placeSearchActionLabel, Icon: MapPin },
+  { route: 'business-search', label: '카카오 업체 검색', Icon: MapPin },
   { route: 'together-picks', label: '관심 약속', Icon: Bookmark },
   { route: 'together-calendar', label: '함께하는 캘린더', Icon: CalendarDays },
   { route: 'together-invites', label: '초대·가입 신청', Icon: LogIn },
@@ -58,7 +60,7 @@ const shortcuts = [
 ] as const;
 
 const rootRoutes = new Set<string>([...tabs.map(tab => tab.route), 'chat-alerts', 'together-oneoff']);
-const siteRoute = /^(?:home|chats|chat-alerts|profile|saved|ai-places|together(?:-find|-oneoff|-plan-group|-picks|-calendar|-invites|-tasks|-shares)?|(?:group|groupboard|groupalbum|groupchat|groupsummary|activity|activitychat|activitysummary|activitysettlement)-[a-z0-9_-]+|visit-guide-[a-f0-9]{64})$/i;
+const siteRoute = /^(?:home|chats|chat-alerts|profile|saved|ai-places|business-search|together(?:-find|-oneoff|-plan-group|-picks|-calendar|-invites|-tasks|-shares)?|(?:group|groupboard|groupalbum|groupchat|groupsummary|activity|activitychat|activitysummary|activitysettlement)-[a-z0-9_-]+|visit-guide-[a-f0-9]{64})$/i;
 const groupLink = /^group-[a-z0-9_-]+$/i;
 const readRoute = () => {
   const url = new URL(window.location.href);
@@ -535,7 +537,7 @@ export default function GroupSite() {
   const createLabel = planningAiAvailable ? 'AI로 모임 만들기' : '모임 만들기';
   const showTabs = rootRoutes.has(route);
   const activeTab = route === 'together-oneoff' ? 'together' : route === 'chat-alerts' ? 'chats' : route;
-  const isGroupRoute = !['home', 'profile', 'saved', 'chats', 'chat-alerts', 'ai-places'].includes(route);
+  const isGroupRoute = !['home', 'profile', 'saved', 'chats', 'chat-alerts', 'ai-places', 'business-search'].includes(route);
   const backgroundAvailable = moiminWebPushConfigured() && moiminWebPushSupported();
   const browserDescription = !browserSettings.supported ? '이 브라우저에서는 시스템 알림을 사용할 수 없어요.'
     : browserSettings.permission === 'denied' ? '알림 권한이 차단되어 있어요. 브라우저 사이트 설정에서 변경할 수 있어요.'
@@ -559,12 +561,13 @@ export default function GroupSite() {
         </div>}
         {route === 'ai-places' && <>
           <ScreenHeader title={placeSearchActionLabel} variant="detail" leading={<button type="button" aria-label="뒤로" onClick={() => back('home')}><ArrowLeft size={20}/></button>}/>
-          <div className="group-site-place-search"><Suspense fallback={<p role="status">장소 추천을 여는 중…</p>}>
+          <div className="group-site-place-search"><button type="button" className="group-site-saved-explore" onClick={() => navigate('business-search')}>카카오 업체 검색 <ArrowRight size={16}/></button><Suspense fallback={<p role="status">장소 추천을 여는 중…</p>}>
             <PlaceAssistant inline active={!detail && !usingSavedPlace && !temporary} places={places} initialRegion={localRegion?.region}
               initialPrompt="부산 기장에서 바다가 보이는 카페" savedIds={bookmarks} onToggleSave={id => writeBookmark(id, true)}
               savedPlaceHint="마음에 드는 곳을 저장해 약속에 사용할 수 있어요." onOpenPlace={setDetail} onClose={() => back('home')}/>
           </Suspense></div>
         </>}
+        {route === 'business-search' && <><ScreenHeader title="카카오 업체 검색" variant="detail" leading={<button type="button" aria-label="뒤로" onClick={() => back('home')}><ArrowLeft size={20}/></button>}/><KakaoBusinessSearch key={uid || 'guest'} userId={uid} onLogin={login}/></>}
         {route === 'together' && !viewer && <><ScreenHeader title="내 모임" actions={<AppMenuButton/>}/><div className="group-site-guest"><Users size={27}/><h2>가입한 모임을 한곳에서</h2><p>로그인하면 내 모임의 약속과 대화를 볼 수 있어요.</p><button className="tg-primary" type="button" onClick={login}>로그인</button><button type="button" onClick={() => findGroups()}>모임 찾기</button></div></>}
         {route === 'chats' && <ConversationInbox state={state} userId={uid} view={inbox} onViewChange={setInbox} onOpen={navigate} onLogin={login} onFindGroups={() => findGroups()} alerts={{ unread: unreadAlerts, onOpen: () => navigate('chat-alerts') }}/>}
         {route === 'chat-alerts' && <GroupNotificationsView key={uid || 'guest'} items={notificationItems} readIds={currentReadIds} signedIn={Boolean(uid)} onOpen={openAlert}

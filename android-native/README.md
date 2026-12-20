@@ -13,7 +13,7 @@ node --test android-native/export.test.mjs
 python -B android-native/verify-apk.py
 ```
 
-기본 결과물은 `android-native/build/스팟인모임-네이티브-1.1.15.apk`이며 패키지는 `kr.moimin.android.nativeapp`입니다. 개발 서명 키는 저장소 외부의 `%LOCALAPPDATA%/Moimin/AndroidPreview`에 보관합니다. Play 배포를 위한 운영 서명 및 AAB 생성은 별도 작업입니다.
+기본 결과물은 `android-native/build/스팟인모임-네이티브-1.1.16.apk`이며 패키지는 `kr.moimin.android.nativeapp`입니다. 개발 서명 키는 저장소 외부의 `%LOCALAPPDATA%/Moimin/AndroidPreview`에 보관합니다. Play 배포를 위한 운영 서명 및 AAB 생성은 별도 작업입니다.
 
 - 현재 체크아웃의 TypeScript 카탈로그에서 JSON, 사진과 검색 모델을 추출합니다. APK에 검수 계정 비밀번호, 웹 배포 파일, Supabase 주소 및 개발자 키를 넣지 않습니다.
 - 기본값은 검수 모드입니다. 인터넷 서버가 없으면 로컬 검수 계정으로 화면과 기기 저장 기능을 사용할 수 있습니다. 위치를 포함한 유료 경로 API 요청은 서버 로그인 후에만 보냅니다.
@@ -24,8 +24,8 @@ python -B android-native/verify-apk.py
 
 | 용도 | 빌드 옵션 | APK와 패키지 |
 |---|---|---|
-| 로컬 서버 연결 | `-LocalAccountPort 8793` | `moimin-native-local-account-1.1.15.apk` · `kr.moimin.android.localaccount` |
-| HTTPS 서버 연결 | `-AccountOnly` | `moimin-native-account-1.1.15.apk` · `kr.moimin.android.account` |
+| 로컬 서버 연결 | `-LocalAccountPort 8793` | `moimin-native-local-account-1.1.16.apk` · `kr.moimin.android.localaccount` |
+| HTTPS 서버 연결 | `-AccountOnly` | `moimin-native-account-1.1.16.apk` · `kr.moimin.android.account` |
 
 로컬 계정 APK는 Android 기기의 `127.0.0.1:8793`로만 연결합니다. 개발 PC에서 로컬 서버를 시작한 후 `adb reverse tcp:8793 tcp:8793`로 연결하세요. 테스트 계정을 만드는 순서는 [검수 안내](PREVIEW.md)에 있습니다.
 
@@ -40,7 +40,7 @@ Remove-Item Env:MOIMIN_ANDROID_API_ORIGIN
 Android SDK의 `aapt2` 경로를 지정하면 APK의 패키지·버전과 통신 정책까지 함께 확인할 수 있습니다.
 
 ```powershell
-python -B android-native/verify-apk.py android-native/build/moimin-native-local-account-1.1.15.apk --variant local-account --aapt2 "$env:ANDROID_HOME/build-tools/36.0.0/aapt2.exe"
+python -B android-native/verify-apk.py android-native/build/moimin-native-local-account-1.1.16.apk --variant local-account --aapt2 "$env:ANDROID_HOME/build-tools/36.0.0/aapt2.exe"
 ```
 
 ## 데이터 불러오기
@@ -68,7 +68,7 @@ Gradle 8.13, JDK 21, Android SDK Platform/Build Tools 36을 준비하고 네이�
     -BuildDirectory 'D:/moimin/build-kakao' `
     -Gradle 'D:/gradle-8.13/bin/gradle.bat' `
     -AndroidSdk 'D:/android-sdk' `
-    -Output 'D:/moimin/spotinmoim-local-account-1.1.15.apk'
+    -Output 'D:/moimin/spotinmoim-local-account-1.1.16.apk'
 ```
 
 HTTPS 계정 APK도 같은 SDK 빌드로 구성할 수 있습니다. 해당 패키지 `kr.moimin.android.account` 전용 네이티브 키와 기존 APK 서명을 사용하세요.
@@ -80,14 +80,14 @@ $env:MOIMIN_ANDROID_API_ORIGIN='https://spotinmoim-cloud.vercel.app'
     -BuildDirectory 'D:/moimin/build-kakao' `
     -Gradle 'D:/gradle-8.13/bin/gradle.bat' `
     -AndroidSdk 'D:/android-sdk' `
-    -Output 'D:/moimin/spotinmoim-cloud-account-1.1.15.apk'
+    -Output 'D:/moimin/spotinmoim-cloud-account-1.1.16.apk'
 Remove-Item Env:MOIMIN_ANDROID_API_ORIGIN
 ```
 
 HTTPS 계정 APK는 서버로 직접 통신하므로 PC 서버 실행이나 ADB 포트 포워딩이 필요하지 않습니다. 아래 검증 명령은 앱에 들어간 주소와 SDK, 패키지·통신 정책까지 확인합니다.
 
 ```powershell
-python -B android-native/verify-apk.py 'D:/moimin/spotinmoim-cloud-account-1.1.15.apk' --variant account --require-kakao --api-origin 'https://spotinmoim-cloud.vercel.app' --aapt2 "$env:ANDROID_HOME/build-tools/36.0.0/aapt2.exe"
+python -B android-native/verify-apk.py 'D:/moimin/spotinmoim-cloud-account-1.1.16.apk' --variant account --require-kakao --api-origin 'https://spotinmoim-cloud.vercel.app' --aapt2 "$env:ANDROID_HOME/build-tools/36.0.0/aapt2.exe"
 ```
 
 앱 키는 빌드 시 생성한 Android 리소스에 들어갑니다. 카카오 REST API 키는 기존처럼 서버에서 사용합니다. 지도 SDK가 시작되지 않는 환경에서는 동일한 방문 순서와 경로를 OpenStreetMap 배경에 표시하며 지도 출처를 표시합니다. 공식 SDK 지원 아키텍처는 ARMv7과 ARM64입니다.

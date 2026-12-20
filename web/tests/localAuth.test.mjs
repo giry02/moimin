@@ -69,6 +69,40 @@ test('local login uses hashed credentials, expiring cookie sessions and no impli
   assert.equal((await call('email/sign-in', profile)).status, 429);
 });
 
+test('web authentication preserves existing cookies with a serverless response without appendHeader or socket', async t => {
+  const origin = 'https://moimin.example.test';
+  const { auth } = await service(t, { origin });
+  const user = await auth.provision(profile);
+  function response(existing) {
+    const headers = new Map([['set-cookie', existing]]);
+    return {
+      statusCode: 200,
+      setHeader(name, value) { headers.set(name.toLowerCase(), value); },
+      getHeader(name) { return headers.get(name.toLowerCase()); },
+      end(value) { this.body = JSON.parse(value); },
+    };
+  }
+  const request = { method: 'POST', headers: { origin, 'content-type': 'application/json', 'x-requested-with': 'Spotlog' } };
+  const login = response('other=1; Path=/');
+  await auth.handle(request, login, '/api/account/email/sign-in', profile);
+  assert.equal(login.statusCode, 200);
+  assert.deepEqual(login.body, user);
+  const cookies = login.getHeader('Set-Cookie');
+  assert.equal(cookies.length, 2);
+  assert.equal(cookies[0], 'other=1; Path=/');
+  assert.match(cookies[1], /^moimin_sid=[A-Za-z0-9_-]{43}; Path=\/api; HttpOnly; SameSite=Strict; Max-Age=\d+; Secure$/);
+  const cookie = cookies[1].split(';')[0];
+  const session = response(undefined);
+  await auth.handle({ method: 'GET', headers: { cookie } }, session, '/api/account/social/session');
+  assert.deepEqual(session.body, { state: 'SIGNED_IN', user });
+  const logout = response(['other=1; Path=/', 'third=1; Path=/']);
+  await auth.handle({ ...request, headers: { ...request.headers, cookie } }, logout, '/api/account/sign-out', {});
+  assert.equal(logout.statusCode, 200);
+  const expired = logout.getHeader('Set-Cookie');
+  assert.deepEqual(expired.slice(0, 2), ['other=1; Path=/', 'third=1; Path=/']);
+  assert.match(expired.at(-1), /^moimin_sid=; Path=\/api; HttpOnly; SameSite=Strict; Max-Age=0; Secure$/);
+});
+
 test('withdrawal reauthenticates the session, rolls back blocked owner cleanup, then invalidates every device atomically', async t => {
   let blocked = true;
   const { db, auth, call } = await service(t, { onDelete(id) {

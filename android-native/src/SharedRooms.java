@@ -3020,6 +3020,24 @@ final class SharedRooms {
             else if(query.isEmpty() && last>0)list.setSelectionFromTop(Math.min(last,list.getCount()-1),offset);
             if(chat){ui.removeCallbacks(readLatest);ui.postDelayed(readLatest,350);}
         }
+        private final String[] MESSAGE_REACTIONS={"👍","❤️","😂","✅","❓"};
+        private void reactionPicker(JSONObject message){
+            if(!writable || message.optBoolean("deleted"))return;
+            JSONObject previous=message.optJSONObject("reactions");
+            String[] labels={"좋아요","하트","웃음","확인","궁금해요"};
+            String[] choices=new String[MESSAGE_REACTIONS.length];
+            for(int i=0;i<choices.length;i++){
+                String emoji=MESSAGE_REACTIONS[i];
+                boolean selected=previous!=null&&MainActivity.has(previous.optJSONArray(emoji),user.id);
+                choices[i]=emoji+"  "+labels[i]+(selected?" · 공감 취소":"");
+            }
+            new AlertDialog.Builder(a).setTitle("메시지 공감").setItems(choices,(dialog,index)->{
+                String emoji=MESSAGE_REACTIONS[index];
+                boolean selected=previous!=null&&MainActivity.has(previous.optJSONArray(emoji),user.id);
+                command(group,"message-reaction",object("activityId",activity,"id",message.optString("id"),"emoji",emoji,"selected",!selected),this::load);
+            }).setNegativeButton("닫기",null).show();
+        }
+
         private View bubble(JSONObject message){
             String author=message.optString("authorId");
             boolean mine=author.equals(user.id),deleted=message.optBoolean("deleted");
@@ -3086,6 +3104,24 @@ final class SharedRooms {
                 }
                 row.addView(line,MATCH,WRAP);
             }
+            if(!deleted) {
+                JSONObject reactions=message.optJSONObject("reactions");
+                if(reactions!=null){
+                    ArrayList<String> counts=new ArrayList<>();
+                    for(String emoji:MESSAGE_REACTIONS){
+                        JSONArray members=reactions.optJSONArray(emoji);
+                        if(members!=null&&members.length()>0)counts.add(emoji+" "+members.length());
+                    }
+                    if(!counts.isEmpty()){
+                        a.gap(row,4);
+                        TextView summary=a.txt(String.join("  ·  ",counts),12,INK,false);
+                        a.pad(summary,8,6);summary.setBackground(a.bg(LIGHT,12));
+                        summary.setContentDescription("메시지 공감 "+String.join(", ",counts));
+                        if(writable)a.tappable(summary,()->reactionPicker(message));
+                        row.addView(summary,WRAP,WRAP);
+                    }
+                }
+            }
             if(mine){a.gap(row,4);row.addView(time,WRAP,WRAP);}
             if(!deleted){
                 Runnable replyAction=()->{
@@ -3102,8 +3138,10 @@ final class SharedRooms {
                     else report(message,"MESSAGE");
                 };
                 Runnable options=()->new AlertDialog.Builder(a)
-                        .setItems(writable?new String[]{"답장",moreAction}:new String[]{moreAction},(d,i)->{
-                            if(writable && i==0)replyAction.run();else manage.run();
+                        .setItems(writable?new String[]{"답장","공감",moreAction}:new String[]{moreAction},(d,i)->{
+                            if(writable && i==0)replyAction.run();
+                            else if(writable && i==1)reactionPicker(message);
+                            else manage.run();
                         }).show();
                 a.tappable(content,options);
                 content.setOnLongClickListener(view->{options.run();return true;});

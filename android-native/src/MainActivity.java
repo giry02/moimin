@@ -348,6 +348,7 @@ public final class MainActivity extends NativeUi {
             case "settlement":showSettlement(id,key.length>2?key[2]:"");break;
             case "calendar":calendar();break;
             case "places":browse(true);break;
+            case "businesses":new NativeBusinessSearch(this, account, io).show();break;
             case "place":place(id);break;
             case "saved":savedPlaces();break;
             case "newgroup":if(signedIn())planner.group();else login();break;
@@ -657,8 +658,8 @@ public final class MainActivity extends NativeUi {
 
     void openMenu(){
         if(shared!=null){
-            String[] choices={"내 동네 설정","내 약속","가입 신청 관리","장소 추천","저장한 장소","계정 관리"};
-            String[] destinations={"","shared-calendar","requests","places","saved","account"};
+            String[] choices={"내 동네 설정","내 약속","가입 신청 관리","장소 추천","카카오 업체 검색","저장한 장소","계정 관리"};
+            String[] destinations={"","shared-calendar","requests","places","businesses","saved","account"};
             new AlertDialog.Builder(this).setTitle("전체 메뉴").setItems(choices,(d,i)->{if(i==0)openRegionSettings();else go(destinations[i]);}).show();
             return;
         }
@@ -1082,6 +1083,10 @@ public final class MainActivity extends NativeUi {
         if(places)header.addView(action("bookmark","저장한 장소",()->go(signedIn()?"saved":"login")));
         else header.addView(action("plus","모임 만들기",()->go("newgroup")));
         gap(page,12);
+        if(places){
+            page.addView(btn("카카오 업체 검색", false, () -> go("businesses")), MATCH, WRAP);
+            gap(page, 12);
+        }
         LinearLayout bar=row();bar.setBackground(bg(LIGHT,14));bar.setPadding(dp(13),0,dp(3),0);bar.addView(icon("sparkles",19,RED));
         EditText field=input(places?"부산에서 바다 보이는 카페":"서울에서 퇴근 후 산책",places?placeSearch:search,120);
         field.setImeOptions(EditorInfo.IME_ACTION_SEARCH);field.setContentDescription(places?"장소 검색어":"모임 검색어");
@@ -1493,6 +1498,8 @@ public final class MainActivity extends NativeUi {
         option(page,"bookmark","저장한 장소",null,()->go(signedIn()?"saved":"login"));
         line(page);
         option(page,"sparkles","AI 장소 추천",null,()->go("places"));
+        line(page);
+        option(page,"search","카카오 업체 검색","음식점·카페·숙소 실제 업체 검색",()->go("businesses"));
         line(page);
         gap(page,12);
         option(page,"clipboardlist","앱 정보 및 출처","스팟인모임 " + installedVersion(),()->go("licenses"));

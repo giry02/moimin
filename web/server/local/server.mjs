@@ -12,6 +12,7 @@ import { createLocalNotifications } from './notifications.mjs';
 import { createCloudRuntimeState } from '../cloud/runtime-state.mjs';
 import { createDayRouteHandler } from '../../../supabase/functions/moimin-day-route/index.ts';
 import { createPlaceDirectionsHandler } from '../../../supabase/functions/moimin-place-directions/index.ts';
+import { createBusinessSearch, normalizeBusinessSearch } from './business-search.mjs';
 
 async function bodyOf(req, max) {
   check(/^application\/json(?:;|$)/i.test(req.headers['content-type']||''),415);
@@ -59,6 +60,13 @@ export function createLocalApi(options={}) {
     uid TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     day INTEGER NOT NULL, requests INTEGER NOT NULL
   ) STRICT;
+  CREATE TABLE IF NOT EXISTS business_search_daily(
+    uid TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    day INTEGER NOT NULL, requests INTEGER NOT NULL
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS business_search_global_daily(
+    id INTEGER PRIMARY KEY CHECK(id=1), day INTEGER NOT NULL, requests INTEGER NOT NULL
+  ) STRICT;
   CREATE TABLE IF NOT EXISTS sample_catalog(
     section TEXT PRIMARY KEY, payload TEXT NOT NULL
   ) STRICT`);
@@ -72,6 +80,15 @@ export function createLocalApi(options={}) {
     WHERE route_daily.day<>excluded.day OR route_daily.requests<60`);
   const providers={apiKey:options.key ?? process.env.SPOTLOG_KAKAO_REST_API_KEY ?? '',fetcher:options.fetcher};
   const day=createDayRouteHandler(providers), directions=createPlaceDirectionsHandler(providers);
+  const businessSearch=createBusinessSearch(providers);
+  const takeBusinessDaily=db.prepare(`INSERT INTO business_search_daily(uid,day,requests) VALUES(?,?,1)
+    ON CONFLICT(uid) DO UPDATE SET day=excluded.day,
+      requests=CASE WHEN business_search_daily.day=excluded.day THEN business_search_daily.requests+1 ELSE 1 END
+    WHERE business_search_daily.day<>excluded.day OR business_search_daily.requests<100`);
+  const takeBusinessGlobal=db.prepare(`INSERT INTO business_search_global_daily(id,day,requests) VALUES(1,?,1)
+    ON CONFLICT(id) DO UPDATE SET day=excluded.day,
+      requests=CASE WHEN business_search_global_daily.day=excluded.day THEN business_search_global_daily.requests+1 ELSE 1 END
+    WHERE business_search_global_daily.day<>excluded.day OR business_search_global_daily.requests<5000`);
   const streams=new Set(), counters=new Map();
   // Cloud photo commits and request handlers may await I/O while holding a transaction.
   // Serialize DB work on each function instance, releasing the gate between event-stream polls.
@@ -268,6 +285,20 @@ export function createLocalApi(options={}) {
       check(await ai.handle(req, res), 404);
       return;
     }
+    if(path==='/api/business/search') {
+      const input=normalizeBusinessSearch(await bodyOf(req,2048));
+      check(auth.actor(req)?.id===uid,401,'ACCOUNT_CHANGED');
+      check(typeof providers.apiKey==='string' && !!providers.apiKey.trim(),503,'BUSINESS_SEARCH_NOT_CONFIGURED');
+      consume('business-search:'+uid,12); consume('business-search-ip:'+peer,36);
+      const kstDay=Math.floor((Date.now()+9*3600000)/86400000);
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        check(takeBusinessDaily.run(uid,kstDay).changes===1,429,'DAILY_BUSINESS_LIMIT');
+        check(takeBusinessGlobal.run(kstDay).changes===1,429,'DAILY_BUSINESS_LIMIT');
+        db.exec('COMMIT');
+      } catch (error) { db.exec('ROLLBACK'); throw error; }
+      res.end(JSON.stringify(await businessSearch(input))); return;
+    }
     if(path==='/api/routes/day'||path==='/api/routes/directions'||path==='/api/place-directions') {
       consume('route:'+uid,8); consume('route-ip:'+peer,24);
       const body=await bodyOf(req,8192);
@@ -327,7 +358,7 @@ export function createLocalApi(options={}) {
     }catch(err){
       if(res.headersSent) { res.end(); return; }
       const status=Number.isInteger(err.status)?err.status:500;
-      if(status===429) res.setHeader('Retry-After', err.code==='DAILY_ROUTE_LIMIT'
+      if(status===429) res.setHeader('Retry-After', ['DAILY_ROUTE_LIMIT','DAILY_BUSINESS_LIMIT'].includes(err.code)
         ? String(Math.ceil((86400000-(Date.now()+9*3600000)%86400000)/1000)) : '60');
       if(status===500 && options.onError) options.onError(err);
       res.statusCode=status;

@@ -1,15 +1,15 @@
 # 스팟인모임 기술 목록과 백엔드 인수인계
 
-2026년 12월 19일 · 모임 전용 프로젝트 · Android 1.1.15
+2026년 12월 20일 · 모임 전용 프로젝트 · Android 1.1.16
 
 스팟인모임은 네이티브 Android 앱, React 웹, Node.js API, SQLite DB로 구성됩니다. 자체 서버용 웹과 서버 연결형 Android 앱은 계정과 모임 데이터를 공유합니다.
 
 - [전체 소스 저장소](https://github.com/giry02/moimin) (main)
-- [Android 1.1.15 클라우드 릴리스](https://github.com/giry02/moimin/releases/tag/android-v1.1.15) · [클라우드 계정 APK](https://github.com/giry02/moimin/releases/download/android-v1.1.15/spotinmoim-cloud-account-1.1.15.apk)
+- [Android 1.1.16 클라우드 릴리스](https://github.com/giry02/moimin/releases/tag/android-v1.1.16) · [클라우드 계정 APK](https://github.com/giry02/moimin/releases/download/android-v1.1.16/spotinmoim-cloud-account-1.1.16.apk)
 - [Android 1.1.11 릴리스](https://github.com/giry02/moimin/releases/tag/android-v1.1.11) · [로컬 계정 검수 APK 다운로드](https://github.com/giry02/moimin/releases/download/android-v1.1.11/spotinmoim-local-account-1.1.11.apk)
 - [Vercel 클라우드 검수판](https://spotinmoim-cloud.vercel.app/)은 네이티브 HTTPS 계정 앱과 동일한 계정 및 원격 DB를 사용합니다. [공개 GitHub Pages 웹](https://giry02.github.io/moimin/)은 기존 호환 모드입니다.
 
-Android 1.1.11에는 공유 정산의 월별 목록·달력과 항목별 예상 예산, DAY 동선의 이동 방향 화살표, 카카오맵 Android SDK 배경 지도가 포함됩니다. Android 1.1.13은 로그인, 서버 조회, 명시적 요청 및 지도 조회 중 원형 진행 표시를 제공하며 완료·오류 시 해제합니다. 자동 갱신 중 기존 화면은 유지합니다. Android 1.1.14는 소셜 로그인 연결 상태 및 조회 실패를 안내하고 다시 확인할 수 있게 합니다. Android 1.1.15는 기존 이메일 계정에 비밀번호 재확인과 카카오 OAuth 인증을 거쳐 카카오 계정을 연결할 수 있게 합니다.
+Android 1.1.11에는 공유 정산의 월별 목록·달력과 항목별 예상 예산, DAY 동선의 이동 방향 화살표, 카카오맵 Android SDK 배경 지도가 포함됩니다. Android 1.1.13은 로그인, 서버 조회, 명시적 요청 및 지도 조회 중 원형 진행 표시를 제공하며 완료·오류 시 해제합니다. 자동 갱신 중 기존 화면은 유지합니다. Android 1.1.14는 소셜 로그인 연결 상태 및 조회 실패를 안내하고 다시 확인할 수 있게 합니다. Android 1.1.15는 기존 이메일 계정에 비밀번호 재확인과 카카오 OAuth 인증을 거쳐 카카오 계정을 연결할 수 있게 합니다. Android 1.1.16은 서버의 카카오 Local API로 실제 업체를 키워드와 업종으로 검색하고 상세 및 길찾기를 열 수 있습니다.
 
 ## 검토한 일곱 가지 결정
 
@@ -89,7 +89,7 @@ Android 기본 APK는 서버 주소가 없으면 기기 체험용으로 작동�
 - **대화·피드** · `/api/events`는 화면이 열려 있을 때 변경 사실을 전송합니다. 새 대화·게시글은 커서로 이어받습니다. 재연결이나 권한 변경 시 현재 범위를 다시 확인합니다. 한 페이지는 최대 30건이며 웹은 대화 240건, 글 120건까지만 쌓습니다. 대화함은 방마다 최신 메시지를 표시합니다. 자체 서버 연결형 Android의 미읽음 수는 계정별로 마지막 읽은 위치를 저장해 계산합니다.
 - **알림** · 로그인한 웹에서 공지·태그·답장의 목록과 읽음 상태를 조회합니다. 웹 푸시는 VAPID 설정과 브라우저 권한을 사용하며 기기별 구독을 관리합니다.
 - **공유 기능** · 정산·투표·할 일과 일회성 모임은 SQLite에 저장합니다. 변경을 서버 이벤트로 공유하며, 투표 선호와 비공개 영수증은 요청자 권한에 맞춰 조회합니다. 영수증은 사진 데이터 볼륨에 저장합니다. 일회성 모임은 기한이 지나거나 방장이 종료하면 기존 기록을 보관합니다.
-- **서버 AI** · 장소 추천과 모임·일정 초안은 등록된 공개 자료를 사용합니다. 대화 또는 후기 기록에서 AI를 요청하면 서버가 계정·모임 권한과 원문을 검증합니다. 모델 연동은 [Docker 실행과 AI 설정](docs/DOCKER.md#서버-ai-연결)을 참고하세요.
+- **서버 AI** · 장소 추천과 모임·일정 초안은 등록된 공개 자료를 사용합니다. 대화 또는 후기 기록에서 AI를 요청하면 서버가 계정·모임 권한과 원문을 검증합니다. 모델 연동은 [Docker 실행과 AI 설정](docs/DOCKER.md#서버-ai-연결) 및 [AI 개발 인수인계 가이드](docs/AI_DEVELOPMENT_GUIDE.md)를 참고하세요.
 - **검색** · 웹 기본 기간은 최근 90일입니다. 검색할 때는 불러온 데이터만 검사합니다. 이전 기록은 사용자가 요청할 때 `/api/rpc/moimin_history`에서 불러오며 회원별 분당 30회로 제한합니다. 전체 보관 기록을 검색하는 기능은 제공하지 않습니다.
 - **사진** · 웹과 APK는 `/api/media/<id>`에서 사진을 받습니다. API는 게시된 모임의 대표 사진에 공개 접근을 허용하고, 약속·후기·앨범 사진은 승인된 모임원일 때 전송합니다. 기존 SQLite 저장소의 사진 파일을 옮기는 순서는 [Docker 실행과 사진 이전](docs/DOCKER.md)을 참고하세요. 이전 시스템의 내보내기 자료와 사진 대조표는 [이전 시스템 사진 이관 안내](web/server/local/MEDIA_MIGRATION.md)에 기록했습니다.
 - **길찾기** · `/api/routes/day`와 `/api/routes/directions`는 로그인 세션을 확인한 뒤 공급자에 연결합니다. 두 경로를 합쳐 계정당 분당 8회, 한국 시간으로 하루 60회, 연결 IP당 분당 24회로 제한합니다. 일일 횟수는 SQLite에 기록합니다. `SPOTLOG_KAKAO_REST_API_KEY`는 서버에만 설정합니다. 이전 Edge 함수 소스에도 인증과 가입 확인을 추가했습니다. 배포된 기존 함수의 접근 제한은 따로 반영·점검해야 합니다.
