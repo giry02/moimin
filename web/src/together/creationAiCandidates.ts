@@ -32,7 +32,8 @@ export function selectCreationAiCandidates(brief: CreationBrief, places: Place[]
     scope.requestedKinds.forEach(kind => requested.add(kind));
     scope.excluded.forEach(kind => excluded.add(kind));
     if (scope.district) districts.add(scope.district);
-    if (scope.specificTerms.length) specificScopes.push(new Set(scope.eligiblePlaces.map(place=>place.id)));
+    if (scope.cultureRequested && scope.eligiblePlaces.some(place=>place.kind==='LANDMARK')) requested.add('LANDMARK');
+    if (scope.specificTerms.length || scope.cultureRequested) specificScopes.push(new Set(scope.eligiblePlaces.map(place=>place.id)));
     const named = scope.eligiblePlaces.filter(place => namedPlace(phrase, place.name));
     if (named.length || !scope.broadCatalog && !scope.excluded.length) hasFocusedSearch = true;
     named.filter(place => place.kind === 'STAY').forEach(place => namedLodging.add(place.id));

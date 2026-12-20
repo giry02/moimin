@@ -3,10 +3,10 @@ import { publicPlaceRegion, type HomeRegionReference } from './homeDiscovery.ts'
 import { PLANNING_AI_CANDIDATE_LIMIT } from './planningAiService.ts';
 import { isInPlanningLocality, requestedPlanningLocality, requestedPlanningPlaceCount, unverifiedPlanningConditions } from './planningConditions.ts';
 import { groupDistrictOptions } from './together/groupRegions.ts';
-import { requestedPlaceDistance, searchDistanceMeters, specificPlaceMatches, specificPlaceTerms, validSearchPosition, type PlaceRecommendationConstraints, type PlaceSearchPosition } from './placeRecommendationCriteria.ts';
+import { cultureSearchWords, isCulturePlace, isSnackPlace, requestedPlaceDistance, searchDistanceMeters, specificPlaceMatches, specificPlaceTerms, validSearchPosition, type PlaceRecommendationConstraints, type PlaceSearchPosition } from './placeRecommendationCriteria.ts';
 
 export const placeAssistantPromptLimit = 240;
-export type PlaceAssistantKind = PlaceKind | 'ALL';
+export type PlaceAssistantKind = PlaceKind | 'ALL' | 'CULTURE';
 export interface PlaceAssistantInput {
   prompt: string;
   region?: string;
@@ -20,10 +20,10 @@ export interface PlaceAssistantInput {
 }
 
 const kinds: ReadonlyArray<{ kind: PlaceKind; words: string }> = [
-  { kind: 'FOOD', words: '맛집|음식점|식당|식사|점심|저녁|국밥|갈비|횟집|브런치|고깃집|한정식|밥집|밥' },
+  { kind: 'FOOD', words: '맛집|음식점|식당|식사|점심|저녁|레스토랑|회식|국밥|갈비|횟집|브런치|고깃집|한정식|밥집|밥' },
   { kind: 'CAFE', words: '카페|커피|베이커리|빵집|찻집|디저트' },
-  { kind: 'STAY', words: '숙소|숙박|호텔|펜션|리조트|게스트하우스' },
-  { kind: 'LANDMARK', words: '명소|랜드마크|관광지|산책|나들이|공원|박물관|미술관|전망대|해변' },
+  { kind: 'STAY', words: '숙소|숙박|호텔|펜션|리조트|모텔|게스트하우스|호스텔|민박' },
+  { kind: 'LANDMARK', words: '명소|랜드마크|관광지|산책|나들이|공원|전망대|해변' },
   { kind: 'LEISURE', words: '레저|체험|액티비티|트레킹|등산|워크숍' },
   { kind: 'SHOP', words: '쇼핑|시장|상점|기념품|편집숍' },
 ];
@@ -106,9 +106,17 @@ export function preparePlaceAssistant(input: PlaceAssistantInput, places: Readon
   const excluded = kinds.filter(({ words }) => excludeWord(prompt, words)).map(({ kind }) => kind);
   const locationWords = [region, ...knownRegions[region] ?? [], ...labels, ...labels.map(trimDistrictSuffix)];
   const terms = specificPlaceTerms(prompt, locationWords, !distanceRequested);
-  const inferred = [...new Set([...kinds.filter(({ kind, words }) => !excluded.includes(kind) && new RegExp(words).test(prompt)).map(({ kind }) => kind), ...terms.flatMap(term => term.kind && !excluded.includes(term.kind) ? [term.kind] : [])])];
-  const requestedKinds: PlaceKind[] = input.kind && input.kind !== 'ALL' ? [input.kind] : inferred;
-  const appliedKinds = requestedKinds.length ? requestedKinds : kinds.map(({ kind }) => kind).filter(kind => !excluded.includes(kind));
+  const dessertRequested=/디저트|베이커리|빵집|제과|도넛|아이스크림|간식|케이크/u.test(prompt);
+  const mealRequired=/(?:맛집|식당|식사|밥집|레스토랑|회식)/u.test(prompt)&&!dessertRequested;
+  const cultureInPrompt = (new RegExp(cultureSearchWords,'iu').test(prompt) || mentioned(prompt,'문화')) && !excludeWord(prompt,cultureSearchWords+'|문화');
+  const cultureRequested = input.kind === 'CULTURE' || cultureInPrompt;
+  const genericInferred = kinds.filter(({ kind, words }) => !excluded.includes(kind) && new RegExp(words).test(prompt)).map(({ kind }) => kind);
+  const inferred = [...new Set([...genericInferred, ...terms.flatMap(term => term.kind && !excluded.includes(term.kind) ? [term.kind] : []), ...(cultureInPrompt ? ['LEISURE' as const] : [])])];
+  const manualKind = input.kind === 'CULTURE' || (input.kind === 'LANDMARK' && cultureInPrompt && !genericInferred.includes('LANDMARK')) ? 'LEISURE' : input.kind;
+  const requestedKinds: PlaceKind[] = manualKind && manualKind !== 'ALL' ? [manualKind] : inferred;
+  const cultureRequired = cultureRequested && (input.kind === 'CULTURE' || !genericInferred.includes('LANDMARK'));
+  const cultureExcluded = !cultureRequested && requestedKinds.some(kind=>kind==='LEISURE'||kind==='LANDMARK');
+  const appliedKinds = requestedKinds.length ? [...new Set([...requestedKinds,...(cultureRequired && requestedKinds.includes('LEISURE') ? ['LANDMARK' as const] : [])])] : kinds.map(({ kind }) => kind).filter(kind => !excluded.includes(kind));
   const issue = !prompt ? '찾고 싶은 장소를 문장으로 입력해 주세요.'
     : regionMentions.length > 1 ? '문장에 나온 지역이 여러 곳이에요. 이번에 찾을 지역을 한 곳만 적어 주세요.'
       : manual && regionMentions.length && !regionMentions.includes(manual) ? '선택한 지역과 문장에 적은 지역이 달라요. 한 곳으로 맞춰 주세요.'
@@ -116,11 +124,16 @@ export function preparePlaceAssistant(input: PlaceAssistantInput, places: Readon
           : districtRegions.length && !districtRegions.includes(region) ? '적은 동네가 선택한 지역에 없어요. 지역을 다시 확인해 주세요.'
             : locality.issue || (!locality.labels.length && matchingDistricts.length > 1 ? '문장에 나온 동네가 여러 곳이에요. 찾을 동네를 한 곳으로 좁혀 주세요.'
               : manualDistrict && locality.labels.length && !isInPlanningLocality({area:manualDistrict+' '+manualNeighborhood,address:''}, locality.labels) && !locality.labels.some(label => isInPlanningLocality({area:manualDistrict,address:''},[label])) ? '선택한 시·군·구와 입력한 지역을 확인해 주세요.'
-                : requestedKinds.some(kind => excluded.includes(kind)) || input.kind && input.kind !== 'ALL' && inferred.length && !inferred.includes(input.kind) ? '입력 문장과 선택한 장소 종류가 달라요. 종류를 확인해 주세요.'
+                : requestedKinds.some(kind => excluded.includes(kind)) || manualKind && manualKind !== 'ALL' && inferred.length && !inferred.includes(manualKind) ? '입력 문장과 선택한 장소 종류가 달라요. 종류를 확인해 주세요.'
                   : distance.issue || (distanceRequested && !origin ? '거리 기준 장소나 현재 위치를 먼저 선택해 주세요.' : count.issue));
-  const constraints: PlaceRecommendationConstraints = { region, localityLabels: labels, kinds: appliedKinds, terms, origin, radiusMeters };
+  const constraints: PlaceRecommendationConstraints = { region, localityLabels: labels, kinds: appliedKinds, terms, origin, radiusMeters, cultureRequired, cultureExcluded, mealRequired };
   const eligiblePlaces = issue ? [] : indexed.filter(item => (!region || item.region === region)
-    && isInPlanningLocality(item.place, labels) && appliedKinds.includes(item.place.kind) && specificPlaceMatches(item.place, terms)
+    && isInPlanningLocality(item.place, labels) && appliedKinds.includes(item.place.kind)
+    && (!cultureRequired || !['LEISURE','LANDMARK'].includes(item.place.kind) || isCulturePlace(item.place))
+    && (!cultureRequested || item.place.kind!=='LEISURE' || genericInferred.includes('LEISURE') || isCulturePlace(item.place))
+    && (!cultureExcluded || !['LEISURE','LANDMARK'].includes(item.place.kind) || !isCulturePlace(item.place))
+    && (!mealRequired || item.place.kind!=='FOOD' || !isSnackPlace(item.place))
+    && specificPlaceMatches(item.place, !cultureRequired && item.place.kind==='LANDMARK' && !isCulturePlace(item.place) ? terms.filter(term=>term.type!=='CULTURE') : terms)
     && (!origin || item.place.locationVerified !== false && (() => { const meters=searchDistanceMeters(origin,item.place); return meters!==null&&(radiusMeters===undefined||meters<=radiusMeters); })())).map(item => item.place);
   const descriptionTerms = descriptorTerms.filter(word => mentioned(prompt, word) && !excludeWord(prompt, escapeRegExp(word))
     && !terms.some(term=>term.aliases.includes(word)));
@@ -133,7 +146,7 @@ export function preparePlaceAssistant(input: PlaceAssistantInput, places: Readon
   const best = matches.filter(match => match.exactName || descriptionTerms.length > 0 && match.terms.length === descriptionTerms.length);
   const exact = best.filter(match => match.exactName);
   const localMatches = exact.length ? exact : descriptionTerms.length ? best : matches;
-  return { prompt, region, district, localityLabels: labels, requestedKinds, excluded, unverified, issue, constraints, specificTerms: terms, distanceRequested, radiusMeters,
+  return { prompt, region, district, localityLabels: labels, requestedKinds, excluded, unverified, issue, constraints, specificTerms: terms, distanceRequested, radiusMeters, cultureRequested,
     broadCatalog: !requestedKinds.length && !descriptionTerms.length && !exact.length && !excluded.length && !terms.length,
     missingDescriptions: !issue && eligiblePlaces.length > 0 && descriptionTerms.length > 0 && localMatches.length === 0,
     candidateIds: [...localMatches].sort((a, b) => Number(b.exactName) - Number(a.exactName) || b.terms.length - a.terms.length || a.index - b.index)

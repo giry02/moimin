@@ -4,7 +4,7 @@ import { BottomSheet } from './BottomSheet';
 import type { Place, PlaceKind } from './data';
 import { groupDistrictOptions } from './together/groupRegions';
 import { MY_REGION_OPTIONS } from './discoveryRegionStore';
-import { validSearchPosition, type PlaceSearchPosition } from './placeRecommendationCriteria';
+import { appliesSpecificTerm, isCulturePlace, validSearchPosition, type PlaceSearchPosition } from './placeRecommendationCriteria';
 import { LazyInterestPlacesMap as PlacesMap } from './LazyMaps';
 import { publicPlaceRegion, type HomeRegionReference } from './homeDiscovery';
 import { interestKindLabels } from './interestCollectionStore';
@@ -41,7 +41,7 @@ const pageSize = 8;
 const sorts: Array<[PlaceSearchSort, string]> = [['RECOMMENDED', '추천순'], ['MATCH', '조건 맞는순'], ['DISTANCE', '가까운순'], ['NAME', '이름순']];
 const kakaoKinds: Partial<Record<PlaceAssistantKind, [KakaoCategory, string]>> = {
   FOOD: ['FD6', '음식점'], CAFE: ['CE7', '카페'], STAY: ['AD5', '숙소'], LANDMARK: ['AT4', '명소'],
-  SHOP: ['', '쇼핑'], LEISURE: ['', '레저'],
+  SHOP: ['', '쇼핑'], LEISURE: ['', '레저'], CULTURE: ['CT1', '문화시설'],
 };
 type BusinessQuery = { query: string; category: KakaoCategory; label: string; kind?: PlaceKind };
 function liveBusinessCriteria(prepared: ReturnType<typeof preparePlaceAssistant>): BusinessQuery[] {
@@ -49,11 +49,12 @@ function liveBusinessCriteria(prepared: ReturnType<typeof preparePlaceAssistant>
   const locality = [...new Set([prepared.region, ...prepared.localityLabels].filter(Boolean))].join(' ');
   const requested = prepared.requestedKinds.length ? prepared.requestedKinds : [undefined];
   return requested.map(value => {
-    const kind = value ? kakaoKinds[value] : undefined;
-    const terms = prepared.specificTerms.filter(term => !value || !term.kind || term.kind === value).map(term => term.label);
+    const culture = value==='LEISURE' && prepared.cultureRequested;
+    const kind = culture ? kakaoKinds.CULTURE : value ? kakaoKinds[value] : undefined;
+    const terms = prepared.specificTerms.filter(term => (!value || appliesSpecificTerm(term,value)) && (term.type!=='CULTURE'||culture)).map(term => term.label);
     // Keep explicit names/cuisine. Broad atmospheric or reservation requests are not sent as hard facts.
-    const keyword = terms.length ? terms.join(' ') : kind ? kind[1] : prepared.prompt;
-    return { query:[locality,keyword].filter(Boolean).join(' ').slice(0,100), category:kind?.[0] || '', label:value ? interestKindLabels[value] : '전체',kind:value };
+    const keyword = terms.length ? terms.join(' ') : value==='FOOD' && prepared.constraints.mealRequired ? '맛집' : kind ? kind[1] : prepared.prompt;
+    return { query:[locality,keyword].filter(Boolean).join(' ').slice(0,100), category:kind?.[0] || '', label:culture ? '문화시설' : value ? interestKindLabels[value] : '전체',kind:value };
   });
 }
 
@@ -95,7 +96,7 @@ export default function PlaceAssistantSheet({ active, inline, autoSearch = false
   const filteredOrigins = origins.filter(place => !originQuery.trim() || `${place.name} ${place.area}`.toLowerCase().includes(originQuery.trim().toLowerCase())).slice(0, 12);
   const selectedRows = selectedIds.flatMap(id => { const row = rows.find(item => item.place.id === id); return row ? [row] : []; });
   const scopeLabel = [prepared.region, ...(prepared.localityLabels.length ? prepared.localityLabels : [prepared.district])].filter(Boolean).join(' ');
-  const appliedKinds = prepared.requestedKinds.map(item => interestKindLabels[item]);
+  const appliedKinds = prepared.requestedKinds.map(item => item==='LEISURE'&&prepared.cultureRequested?'문화시설':interestKindLabels[item]);
   const criteriaLabels=[scopeLabel,...appliedKinds,...prepared.specificTerms.map(term=>term.label),...(availableOrigin?[availableOrigin.name+' 기준']:[]),...(prepared.radiusMeters!==undefined?[formatPlaceSearchDistance(prepared.radiusMeters/1000)+' 이내']:[])].filter(Boolean);
   const districtOptions=groupDistrictOptions(region || prepared.region);
 
@@ -232,7 +233,7 @@ export default function PlaceAssistantSheet({ active, inline, autoSearch = false
       <label htmlFor={promptId}>어떤 장소를 찾고 있나요?</label>
       <textarea id={promptId} value={prompt} onChange={event => changePrompt(event.target.value)} maxLength={placeAssistantPromptLimit} rows={2} aria-describedby={`${promptId}-hint`} aria-invalid={attempted && Boolean(prepared.issue)} placeholder="예: 해운대에서 바다가 보이는 카페와 산책할 곳"/>
       <div className="place-assistant__examples" aria-label="입력 예시">{[['카페·산책', '카페와 산책할 명소를 찾아줘'], ['함께 식사', '함께 식사할 음식점을 찾아줘'], ['가볼 명소', '이번에 가볼 명소를 찾아줘']].map(([label, text]) => <button key={label} type="button" onClick={() => changePrompt(`${region || initialRegion || ''} ${text}`.trim())}>{label}</button>)}</div>
-      <div className="place-assistant__filters"><label>지역<select aria-label="검색 지역" value={region} onChange={event => { resetSearch(); clearOrigin(); setRegion(event.target.value); setDistrict(''); setNeighborhood(''); }}><option value="">{initialRegion ? `자동 · ${initialRegion}` : '자동 선택'}</option>{regions.map(value => <option key={value} value={value}>{value}</option>)}</select></label><label>장소 종류<select aria-label="검색 장소 종류" value={kind} onChange={event => { resetSearch(); setKind(event.target.value as PlaceAssistantKind); }}><option value="ALL">자동 선택</option>{Object.entries(interestKindLabels).map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select></label></div>
+      <div className="place-assistant__filters"><label>지역<select aria-label="검색 지역" value={region} onChange={event => { resetSearch(); clearOrigin(); setRegion(event.target.value); setDistrict(''); setNeighborhood(''); }}><option value="">{initialRegion ? `자동 · ${initialRegion}` : '자동 선택'}</option>{regions.map(value => <option key={value} value={value}>{value}</option>)}</select></label><label>장소 종류<select aria-label="검색 장소 종류" value={kind} onChange={event => { resetSearch(); setKind(event.target.value as PlaceAssistantKind); }}><option value="ALL">자동 선택</option>{Object.entries(interestKindLabels).map(([value, name]) => <option key={value} value={value}>{name}</option>)}<option value="CULTURE">문화시설</option></select></label></div>
       <div className="place-assistant__filters"><label>시·군·구<select aria-label="검색 시군구" value={district} disabled={!districtOptions.length} onChange={event=>{resetSearch();setDistrict(event.target.value);setNeighborhood('');}}><option value="">{prepared.localityLabels[0]||'자동 선택'}</option>{districtOptions.map(value=><option key={value} value={value}>{value}</option>)}</select></label><label>동·읍·면<input aria-label="검색 동읍면" placeholder="예: 성수동" value={neighborhood} maxLength={30} onChange={event=>{resetSearch();setNeighborhood(event.target.value);}}/></label></div>
       <p id={`${promptId}-hint`} className="place-assistant__hint">지역·업종·업체명 조건과 실제 거리로 후보를 찾아요. 영업·가격·분위기는 확인이 필요한 항목으로 안내해요.</p>
       {attempted && prepared.issue && <p className="place-assistant__issue" role="alert">{prepared.issue}</p>}
@@ -258,7 +259,7 @@ export default function PlaceAssistantSheet({ active, inline, autoSearch = false
       <div className="business-scope-title"><h4>카카오 실시간 장소 후보</h4><p>입력한 지역·업종·업체명과 거리 조건에 맞는 업체를 표시해요. 영업·가격·예약·상세 조건은 업체에 확인해 주세요.</p></div>
       {liveCriteria.queries.length>1&&<div className="place-assistant__examples" role="group" aria-label="실시간 추천 업종">{liveCriteria.queries.map((query,index)=><button type="button" key={query.label} aria-pressed={liveQueryIndex===index} onClick={()=>setLiveQueryIndex(index)}>{query.label}</button>)}</div>}
       <KakaoBusinessSearch key={`${registration.userId}:${liveCriteria.nonce}:${liveQueryIndex}:${selection?.scopeKey || ''}:${availableOrigin?.lat ?? ''}:${availableOrigin?.lng ?? ''}:${prepared.radiusMeters ?? ''}`} userId={registration.userId} onLogin={() => {}}
-        embedded autoSearch initialQuery={selectedLiveQuery.query} initialCategory={selectedLiveQuery.category} constraints={{...prepared.constraints,kinds:selectedLiveQuery.kind?[selectedLiveQuery.kind]:prepared.constraints.kinds}}
+        embedded autoSearch initialQuery={selectedLiveQuery.query} initialCategory={selectedLiveQuery.category} constraints={{...prepared.constraints,kinds:selectedLiveQuery.kind?[selectedLiveQuery.kind]:prepared.constraints.kinds,cultureRequired:selectedLiveQuery.category==='CT1',cultureExcluded:selectedLiveQuery.category!=='CT1'&&(selectedLiveQuery.kind==='LEISURE'||selectedLiveQuery.kind==='LANDMARK'),terms:selectedLiveQuery.category==='CT1'?prepared.constraints.terms:prepared.constraints.terms.filter(term=>term.type!=='CULTURE')}}
         allowSave={!selection} useLabel={selection?.label || '약속에 사용'} onUsePlace={selection ? async place => selectionRef.current?.onSelect(place) : onRegisteredPlace}/>
     </section>}
     <section ref={outputRef} className="place-assistant__output" aria-label="장소 추천 결과" aria-busy={run.type === 'busy'}>
@@ -280,7 +281,7 @@ export default function PlaceAssistantSheet({ active, inline, autoSearch = false
             <div className="place-assistant__card-heading">
               <button type="button" className="place-assistant__open" data-place-open={place.id} aria-label={`${place.name} 상세 보기`} onClick={() => openPlace(place)}>
                 <span className="place-assistant__thumbnail"><MapPin size={24}/>{place.image && <img src={place.image} loading="lazy" alt="" onError={event => { event.currentTarget.hidden = true; }}/>}<span className="place-assistant__rank" aria-label={`결과 순서 ${index + 1}번째`}>{index + 1}</span></span>
-                <span className="place-assistant__copy"><small>{interestKindLabels[place.kind]} · {place.area}{place.source === 'KAKAO' && ' · 카카오맵'}</small><strong>{place.name}</strong>{row.distanceKm !== null && <span className="place-assistant__distance">{formatPlaceSearchDistance(row.distanceKm)}</span>}{availableOrigin && row.distanceKm === null && <span>거리 확인 전</span>}</span>
+                <span className="place-assistant__copy"><small>{prepared.cultureRequested&&isCulturePlace(place)?'문화시설':interestKindLabels[place.kind]} · {place.area}{place.source === 'KAKAO' && ' · 카카오맵'}</small><strong>{place.name}</strong>{row.distanceKm !== null && <span className="place-assistant__distance">{formatPlaceSearchDistance(row.distanceKm)}</span>}{availableOrigin && row.distanceKm === null && <span>거리 확인 전</span>}</span>
                 <ChevronRight size={16} aria-hidden="true"/>
               </button>
               {onToggleSave && <button type="button" className="place-assistant__save" aria-label={`${place.name} ${saved ? '보관함에서 제거' : '보관함에 저장'}`} aria-pressed={saved} onClick={() => onToggleSave(place.id)}><Bookmark size={20} fill={saved ? 'currentColor' : 'none'}/></button>}

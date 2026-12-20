@@ -16,6 +16,9 @@ final class PlaceRecommendation {
     private static final Pattern LEGAL_DONG=Pattern.compile("^([가-힣]+동)\\d+가$");
     private static final Pattern RADIUS=Pattern.compile("(?:반경\\s*)?(\\d+(?:[.]\\d+)?)\\s*(km|킬로미터|킬로|m|미터)(?=$|[^a-z가-힣]|이내|이하|거리|안|반경|내|정도|미만)");
     private static final Pattern NEAR=Pattern.compile("근처|주변|가까운|가까이|가장\\s*가까|현재\\s*위치|내\\s*위치|거리순|반경|도보\\s*\\d+분");
+    private static final Pattern MEAL_INTENT=Pattern.compile("맛집|식당|식사|밥집|레스토랑|회식|restaurant");
+    private static final Pattern SNACK_REQUEST=Pattern.compile("디저트|베이커리|빵집|제과|간식|케이크|아이스크림|dessert|bakery");
+    private static final Pattern SNACK_CATEGORY=Pattern.compile("간식|베이커리|제과|빵집|디저트|카페|커피전문점|찻집|떡,한과|아이스크림");
     private static final Pattern AMENITIES=Pattern.compile("주차|예약|단체|아이|유아|어린이|반려|애견|가족|예산|가격|가성비|저렴|조용|분위기|영업|휴무|인기|평점|후기|맛있|붐비|한적|도보\\s*\\d+분|좌석|룸|휠체어|접근성");
     private static final Set<String> ORDINARY=new HashSet<>(Arrays.asList("운동","활동","이동","공동","소통","추천","추천해","추천해줘","추천해주세요","추천받기","추천해줄","찾기","찾아","찾아줘","찾아주세요","검색","알려줘","알려주세요","골라줘","골라주세요","보여줘","보여주세요","가능","가능한","좋은","좋아","좋을","좋을까","괜찮은","갈","갈만한","갈만한곳","가볼만한","보이는","보는","바라보는","바라볼","가고","싶은","싶어","가자","하고","하고싶어","있는","가까운","가까이","근처","주변","쪽","에서","으로","까지","이내","이하","이상","미만","안","내","반경","거리","거리순","현재","내위치","현재위치","위치","도보","차량","자동차","기준","뭐","곳","곳이","어디","장소","모임","약속","데이트","소개팅","나들이","회식","회식할","회식하기","친구","친구랑","가족","여행","오늘","내일","오전","오후","저녁","아침","점심","시간","인원","일","시","분","원","원대","대","명","개","곳","군데","정도","제외","말고","빼고","아닌","없이","이랑","같이","함께","가까운곳","테스트"));
     private static final String PARTICLES="(근처에서|주변에서|에서만|에서부터|까지|근처|주변|에서|으로|쪽|이랑|하고|에게|처럼|보다|은|는|를|을|의|와|과|랑|로|에|만|도)$";
@@ -44,10 +47,11 @@ final class PlaceRecommendation {
         "제주 제주시 서귀포시",
     };
     private static final String[][] KIND_WORDS={
-        {"LANDMARK","명소","관광지","랜드마크","공원","해수욕장","전망대","산책","박물관"},
-        {"FOOD","음식점","식당","맛집","밥집","레스토랑","회식","restaurant","food"},
+        {"LANDMARK","명소","관광지","랜드마크","공원","해수욕장","전망대","산책"},
+        {"CULTURE","문화시설","문화공간","문화생활","문화예술","문화","culture"},
+        {"FOOD","음식점","식당","식사","맛집","밥집","레스토랑","회식","restaurant","food"},
         {"CAFE","카페","커피","카페집","찻집","커피점","cafe","coffee","베이커리","디저트"},
-        {"STAY","숙소","숙박","호텔","리조트","펜션","모텔","hotel","resort"},
+        {"STAY","숙소","숙박","호텔","리조트","펜션","모텔","게스트하우스","호스텔","민박","hotel","resort"},
         {"SHOP","쇼핑","마트","편의점","백화점","아울렛","시장","shop","shopping"},
         {"LEISURE","레저","액티비티","운동","볼링","스포츠","체험","놀이","leisure"}
     };
@@ -106,8 +110,12 @@ final class PlaceRecommendation {
         new Term("한옥","",false,"전통가옥"),
         new Term("공원","LANDMARK",false,"수목원","정원"),new Term("산책","LANDMARK",false,"산책로","공원","수목원","둘레길","해안산책"),
         new Term("해수욕장","LANDMARK",false,"해변","모래사장","beach"),new Term("전망대","LANDMARK",false,"전망타워"),
-        new Term("박물관","LANDMARK",false,"박물관","museum"),new Term("미술관","LANDMARK",false,"갤러리","전시관"),
-        new Term("호텔","STAY",false,"hotel"),new Term("리조트","STAY",false,"resort"),new Term("펜션","STAY",false,"풀빌라"),new Term("모텔","STAY",false,"motel"),
+        new Term("박물관","CULTURE",false,"museum"),new Term("미술관","CULTURE",false,"갤러리","art gallery","gallery"),
+        new Term("전시관","CULTURE",false,"전시장","전시센터","전시회","exhibition"),new Term("기념관","CULTURE",false,"기념전시관","memorial"),
+        new Term("공연장","CULTURE",false,"공연홀","콘서트홀","연극극장","소극장","theatre","theater"),new Term("영화관","CULTURE",false,"시네마","cinema"),
+        new Term("도서관","CULTURE",false,"library"),
+        new Term("호텔","STAY",false,"hotel"),new Term("리조트","STAY",false,"resort"),new Term("펜션","STAY",false,"풀빌라"),new Term("모텔","STAY",false,"여관","motel"),
+        new Term("게스트하우스","STAY",false,"guesthouse","guest house"),new Term("호스텔","STAY",false,"hostel"),new Term("민박","STAY",false,"민박집"),
         new Term("볼링장","LEISURE",false,"볼링","bowling"),new Term("골프장","LEISURE",false,"골프","스크린골프","golf"),new Term("클라이밍","LEISURE",false,"암벽등반"),
         new Term("마트","SHOP",false,"대형마트"),new Term("편의점","SHOP",false,"convenience store"),new Term("백화점","SHOP",false,"department store"),new Term("아울렛","SHOP",false,"outlet")
     };
@@ -215,7 +223,7 @@ final class PlaceRecommendation {
         for(JSONObject place:catalog){
             String name=normalized(place.optString("name")),key=compact(name);
             if(place.optBoolean("personal")||key.length()<3||REGIONS.containsKey(name)||ORDINARY.contains(name)||isKindOrTerm(key))continue;
-            String kind=place.optString("kind");if(!KIND_LABELS.containsKey(kind))kind="";
+            String kind=recommendationKind(place);if(!KIND_LABELS.containsKey(kind))kind="";
             Term previous=exactNames.get(key);
             if(previous!=null&&!previous.kind.equals(kind))kind="";
             exactNames.put(key,new Term(name,kind,false,true));
@@ -264,15 +272,64 @@ final class PlaceRecommendation {
         if(category.matches(".*(쇼핑|마트|편의점|백화점|아울렛).*"))return "SHOP";
         return "";
     }
+    /** Culture is a recommendation category. The catalog retains its existing LEISURE/LANDMARK values. */
+    private static String recommendationKind(JSONObject place){
+        String kind=place.optString("kind");
+        String code=place.optString("categoryCode");
+        if(kind.isEmpty())kind=kindOfProvider(code,place.optString("category"));
+        if("CULTURE".equals(kind))return kind;
+        if(!"LEISURE".equals(kind)&&!"LANDMARK".equals(kind))return kind;
+        if(!code.isEmpty())return "CT1".equals(code)?"CULTURE":kind;
+        String category=typedCategory(place);
+        if(hasCultureType(category))return "CULTURE";
+        if(!category.isEmpty()&&(category.contains(">")||"KAKAO".equals(place.optString("source"))))return kind;
+        String name=normalized(place.optString("name"));
+        // A landmark/culture area mentioned in a listing name is not sufficient for a nearby park or restaurant.
+        if(name.matches(".*(?:박물관|미술관|전시관|문화시설|문화공간|공연장)\\s*(?:앞|옆|인근|근처|주차장|공원|카페|식당).*"))return kind;
+        return hasCultureType(name)||hasCultureType(normalized(place.optString("tags")))?"CULTURE":kind;
+    }
+
+    private static String typedCategory(JSONObject place){
+        String category=normalized(place.optString("category"));
+        if(!category.isEmpty())return category;
+        String description=normalized(place.optString("description"));
+        // Previously saved Kakao places store the provider category path in description.
+        return description.contains(">")||"KAKAO".equals(place.optString("source"))?description:"";
+    }
+
+    private static boolean hasSubtype(String kind,String evidence){
+        if(evidence.isEmpty())return false;
+        for(Term term:TERMS)if(kind.equals(term.kind)&&term.matches("",evidence,""))return true;
+        return false;
+    }
+
+    private static boolean hasCultureType(String evidence){
+        return evidence.matches(".*(?:문화시설|문화공간|문화센터|문화원|복합문화시설|문화예술).*")||hasSubtype("CULTURE",evidence);
+    }
+
+    private static boolean termMatchesPlace(Term term,JSONObject place,String name,String content,String category){
+        if(term.exactName)return term.matches(name,content,category);
+        String typed=typedCategory(place);
+        if("CULTURE".equals(term.kind)||"STAY".equals(term.kind)){
+            // Where a provider identifies a precise subtype, an unrelated name/description must not override it.
+            if(!typed.isEmpty())return term.matches(name,typed,typed);
+            String evidence=name+" "+typed+" "+normalized(place.optString("tags"));
+            return term.matches(name,evidence,typed);
+        }
+        return term.matches(name,content,category);
+    }
+
     static List<JSONObject> rank(Criteria criteria,List<JSONObject> candidates,KoreanSearch semantic){
         List<JSONObject> result=new ArrayList<>();
         if(!criteria.issue.isEmpty()||criteria.needsOrigin())return result;
         Map<JSONObject,Double> scores=new HashMap<>();Map<JSONObject,Double> distances=new HashMap<>();Set<String> ids=new HashSet<>();
         float[] query=semantic!=null&&!criteria.keyword.isEmpty()?semantic.encode(criteria.keyword):null;
+        boolean mealOnly=MEAL_INTENT.matcher(criteria.prompt).find()&&!SNACK_REQUEST.matcher(criteria.prompt).find();
         for(JSONObject place:candidates){
             if(place.optBoolean("personal")||place.optString("name").trim().isEmpty())continue;
-            String kind=place.optString("kind");if(kind.isEmpty())kind=kindOfProvider(place.optString("categoryCode"),place.optString("category"));
+            String kind=recommendationKind(place);
             if(kind.isEmpty()||criteria.excluded.contains(kind)||!criteria.kinds.isEmpty()&&!criteria.kinds.contains(kind))continue;
+            if(mealOnly&&"FOOD".equals(kind)&&SNACK_CATEGORY.matcher(typedCategory(place)+" "+normalized(place.optString("tags"))).find())continue;
             if(!criteria.region.isEmpty()&&!criteria.region.equals(placeRegion(place)))continue;
             Set<String> local=localityKeys(place);boolean localMatch=true;for(String requested:criteria.localities)if(!local.contains(localityKey(requested))){localMatch=false;break;}if(!localMatch)continue;
             double distance=criteria.distanceKm(place);
@@ -282,7 +339,7 @@ final class PlaceRecommendation {
             double score=0;boolean match=true;
             for(Term term:criteria.terms){
                 if(criteria.kinds.size()>1&&!term.kind.isEmpty()&&!term.kind.equals(kind))continue;
-                if(!term.matches(name,content,category)){match=false;break;}
+                if(!termMatchesPlace(term,place,name,content,category)){match=false;break;}
                 score+=term.matches(name,name,"")?5:2;
             }
             if(!match)continue;

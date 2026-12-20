@@ -60,3 +60,76 @@ test('unverified preferences stay separate and a concise unfamiliar name stays p
   assert.deepEqual(preparePlaceAssistant({prompt:'서울 로우커피스탠드'},rows).localPlaceIds,['other-cafe']);
   assert.deepEqual(preparePlaceAssistant({prompt:'서울 가상의업체'},rows).localPlaceIds,[]);
 });
+
+test('culture facilities route to CT1 and legacy registered art and history venues retain their true subtype',()=>{
+  const catalogue=[
+    place('museum','서울역사박물관','서울 종로구','LANDMARK','시립 박물관'),
+    place('gallery','국립현대미술관 서울','서울 종로구','LEISURE','문화,예술 > 문화시설 > 미술관'),
+    place('exhibit','문화역서울284','서울 중구','LEISURE','문화,예술 > 문화시설 > 전시관'),
+    place('theatre','서울극장','서울 종로구','LEISURE','문화,예술 > 문화시설 > 영화관'),
+    place('park','서울숲','서울 성동구','LANDMARK','공원'),
+    place('sports','서울 볼링장','서울 종로구','LEISURE','운동시설'),
+    place('nearby-park','박물관앞공원','서울 종로구','LANDMARK','공원'),
+    place('wrong','부산시립미술관','부산 해운대구','LEISURE','문화시설 > 미술관'),
+  ];
+  const museum=preparePlaceAssistant({prompt:'서울 종로구 박물관'},catalogue);
+  assert.equal(museum.cultureRequested,true);
+  assert.deepEqual(museum.requestedKinds,['LEISURE']);assert.deepEqual(museum.localPlaceIds,['museum']);
+  const gallery=preparePlaceAssistant({prompt:'서울 종로구 미술관'},catalogue);
+  assert.deepEqual(gallery.localPlaceIds,['gallery']);
+  const broad=preparePlaceAssistant({prompt:'서울 종로구 문화시설'},catalogue);
+  assert.deepEqual(broad.localPlaceIds,['museum','gallery','theatre']);
+  assert.deepEqual(preparePlaceAssistant({prompt:'서울 종로구 문화 시설'},catalogue).localPlaceIds,broad.localPlaceIds);
+  assert.deepEqual(preparePlaceAssistant({prompt:'서울 종로구',kind:'CULTURE'},catalogue).localPlaceIds,broad.localPlaceIds);
+  assert.deepEqual(preparePlaceAssistant({prompt:'서울 종로구 레저'},catalogue).localPlaceIds,['sports']);
+  assert.deepEqual(preparePlaceAssistant({prompt:'서울 명소'},catalogue).localPlaceIds,['park','nearby-park']);
+  assert.deepEqual(preparePlaceAssistant({prompt:'서울 종로구 카페',kind:'CULTURE'},catalogue).localPlaceIds,[]);
+  const actual={name:'서울역사박물관',area:'서울 종로구',address:'서울 종로구 새문안로 55',category:'문화,예술 > 문화시설 > 박물관',categoryCode:'CT1',lat:37.55,lng:126.97};
+  assert.ok(matchesRecommendationBusiness(actual,museum.constraints));
+  assert.ok(!matchesRecommendationBusiness({...actual,categoryCode:'AT4'},museum.constraints));
+  assert.ok(!matchesRecommendationBusiness({...actual,name:'서울극장',category:'문화,예술 > 문화시설 > 영화관'},museum.constraints));
+  assert.ok(!matchesRecommendationBusiness({...actual,name:'국립현대미술관 서울',category:'문화,예술 > 문화시설 > 미술관'},museum.constraints));
+  assert.ok(!matchesRecommendationBusiness({...actual,name:'박물관전시갤러리',category:'문화,예술 > 문화시설 > 미술관 > 박물관전시갤러리'},museum.constraints));
+  assert.ok(matchesRecommendationBusiness({...actual,name:'국립현대미술관 서울',category:'문화,예술 > 문화시설 > 미술관'},gallery.constraints));
+});
+
+test('stay subtype queries preserve hotel, pension and guesthouse instead of unrelated lodging',()=>{
+  const catalogue=[
+    place('hotel','신라호텔','서울 중구','STAY','숙박 > 호텔'),
+    place('motel','호텔식 무인모텔','서울 중구','STAY','숙박 > 모텔'),
+    place('guest','서울 게스트하우스','서울 중구','STAY','숙박 > 게스트하우스'),
+    place('pension','서울하우스 펜션','서울 중구','STAY','숙박 > 펜션'),
+    place('outside','부산 호텔','부산 중구','STAY','숙박 > 호텔'),
+  ];
+  const hotel=preparePlaceAssistant({prompt:'서울 중구 호텔'},catalogue);
+  assert.deepEqual(hotel.localPlaceIds,['hotel']);
+  assert.deepEqual(preparePlaceAssistant({prompt:'서울 중구 숙소'},catalogue).localPlaceIds,['hotel','motel','guest','pension']);
+  assert.deepEqual(preparePlaceAssistant({prompt:'서울 중구 펜션'},catalogue).localPlaceIds,['pension']);
+  assert.deepEqual(preparePlaceAssistant({prompt:'서울 중구 게스트하우스'},catalogue).localPlaceIds,['guest']);
+  const actual={name:'신라호텔',area:'서울 중구',address:'서울 중구 동호로 249',category:'숙박 > 호텔',categoryCode:'AD5',lat:37.55,lng:126.97};
+  assert.ok(matchesRecommendationBusiness(actual,hotel.constraints));
+  assert.ok(!matchesRecommendationBusiness({...actual,name:'호텔식 무인모텔',category:'숙박 > 모텔'},hotel.constraints));
+  assert.ok(!matchesRecommendationBusiness({...actual,name:'호텔식 무인모텔',category:'숙박 > 여관,모텔 > 호텔식 무인모텔'},hotel.constraints));
+  assert.ok(!matchesRecommendationBusiness({...actual,name:'게스트하우스',category:'숙박 > 게스트하우스'},hotel.constraints));
+});
+
+test('generic meal intent removes actual snack/bakery categories without narrowing FOOD browse or dessert requests',()=>{
+  const catalogue=[
+    {...place('meal','서울역 한식집','서울 중구','FOOD','음식점 > 한식'),source:'KAKAO'},
+    {...place('snack','서울역 제과','서울 중구','FOOD','음식점 > 간식 > 제과,베이커리'),source:'KAKAO'},
+    {...place('salad','맛있는 샐러드','서울 중구','FOOD','음식점 > 샐러드'),source:'KAKAO'},
+    {...place('fast','서울역 버거','서울 중구','FOOD','음식점 > 패스트푸드 > 햄버거'),source:'KAKAO'},
+    {...place('dessert','서울 디저트카페','서울 중구','CAFE','음식점 > 카페 > 디저트카페'),source:'KAKAO'},
+  ];
+  for(const word of ['맛집','식당','식사','밥집','레스토랑','회식']) {
+    const prepared=preparePlaceAssistant({prompt:'서울 중구 '+word,kind:'FOOD'},catalogue);
+    assert.equal(prepared.constraints.mealRequired,true);assert.deepEqual(prepared.localPlaceIds,['meal','salad','fast'],word);
+  }
+  assert.deepEqual(preparePlaceAssistant({prompt:'서울 중구 음식점',kind:'FOOD'},catalogue).localPlaceIds,['meal','snack','salad','fast']);
+  assert.equal(preparePlaceAssistant({prompt:'서울 중구 디저트 맛집'},catalogue).constraints.mealRequired,false);
+  const c=preparePlaceAssistant({prompt:'서울 중구 맛집'},catalogue).constraints;
+  const meal={name:'서울 한식집',area:'서울 중구',address:'서울 중구 세종대로 12',category:'음식점 > 한식',categoryCode:'FD6',lat:37.55,lng:126.97};
+  assert.ok(matchesRecommendationBusiness(meal,c));
+  assert.ok(!matchesRecommendationBusiness({...meal,name:'한식맛집 베이커리',category:'음식점 > 간식 > 베이커리'},c));
+  assert.ok(matchesRecommendationBusiness({...meal,name:'버거',category:'음식점 > 패스트푸드 > 햄버거'},c));
+});

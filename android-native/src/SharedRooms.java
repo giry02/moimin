@@ -2252,8 +2252,8 @@ final class SharedRooms {
         TextView kakao=a.btn("카카오 업체 검색",false,()->{});fields.addView(kakao,MATCH,WRAP);
         LinearLayout results=a.col();fields.addView(results,MATCH,WRAP);
         conditionChanged[0]=()->{generation[0]++;search.setEnabled(true);results.removeAllViews();note(results,"변경한 조건으로 다시 검색해 주세요.");};
-        String[] categoryCodes={"","FOOD","CAFE","STAY","LANDMARK","LEISURE","SHOP"};
-        String[] categoryLabels={"업종 자동 선택","음식점","카페","숙소","명소","레저","쇼핑"};
+        String[] categoryCodes={"","FOOD","CAFE","STAY","LANDMARK","CULTURE","LEISURE","SHOP"};
+        String[] categoryLabels={"업종 자동 선택","음식점","카페","숙소","명소","문화시설","레저","쇼핑"};
         category.setOnClickListener(view->new AlertDialog.Builder(a).setTitle("추천할 업종").setItems(categoryLabels,(sheet,index)->{
             selectedKind[0]=categoryCodes[index];category.setText(categoryLabels[index]);conditionChanged[0].run();
         }).setNegativeButton("닫기",null).show());

@@ -288,7 +288,7 @@ final class NativeBusinessSearch {
     }
 
     private static int categoryIndex(String kind) {
-        switch(kind){case "FOOD":return 1;case "CAFE":return 2;case "STAY":return 3;case "LANDMARK":return 4;case "LEISURE":return 5;case "SHOP":return 7;default:return 0;}
+        switch(kind){case "FOOD":return 1;case "CAFE":return 2;case "STAY":return 3;case "LANDMARK":return 4;case "CULTURE":case "LEISURE":return 5;case "SHOP":return 7;default:return 0;}
     }
     private static String providerCategory(String kind){
         if("SHOP".equals(kind)||"LEISURE".equals(kind))return "";

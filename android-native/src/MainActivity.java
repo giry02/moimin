@@ -1144,8 +1144,11 @@ public final class MainActivity extends NativeUi {
             TextView area=chip(label+"  ▾",false,()->pickRegion(false));area.setTextColor(RED);area.setBackground(bg(BLUSH,20));chips.addView(area);gap(chips,8);
         }
         chips.addView(chip("전체",places?placeKind.isEmpty():topic.isEmpty(),()->{if(places)placeKind="";else {topic="";subtopic="";}refresh();}));
-        if(places)for(int i=0;i<kinds.length;i++){
-            String kind=kinds[i];gap(chips,7);chips.addView(chip(kindNames[i],kind.equals(placeKind),()->{placeKind=kind;placeSearch=field.getText().toString().trim();refresh();}));
+        if(places){
+            for(int i=0;i<kinds.length;i++){
+                String kind=kinds[i];gap(chips,7);chips.addView(chip(kindNames[i],kind.equals(placeKind),()->{placeKind=kind;placeSearch=field.getText().toString().trim();refresh();}));
+            }
+            gap(chips,7);chips.addView(chip("문화시설","CULTURE".equals(placeKind),()->{placeKind="CULTURE";placeSearch=field.getText().toString().trim();refresh();}));
         }
         else for(JSONObject t:rows("topics")){
             String tid=t.optString("id");if(tid.equals("ALL"))continue;gap(chips,7);chips.addView(chip(t.optString("label"),tid.equals(topic),()->{topic=tid;subtopic="";search=field.getText().toString().trim();refresh();}));
