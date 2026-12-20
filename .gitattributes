@@ -1,0 +1,3 @@
+# Preserve the upstream model bytes for SHA-256 verification.
+/assets/semantic-search/korean-tokenizer.json -text
+/assets/semantic-search/kor-static-embedding-64.safetensors -text
