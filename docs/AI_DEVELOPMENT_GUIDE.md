@@ -39,6 +39,7 @@
 | POST /api/planning-ai | PLACE_SEARCH, GROUP_SEARCH, GROUP_DRAFT, TRIP_DRAFT |
 | POST /api/chat-ai | CHAT_SUMMARY, CHAT_SEARCH, REVIEW_DRAFT |
 | POST /api/business/search | 카카오 Local API 실제 업체 키워드 검색 |
+| POST /api/business/register | 선택한 카카오 업체를 계정 카탈로그에 등록 |
 
 LLM 요청은 공통으로 `schemaVersion: 1`, 요청별 UUID인 `requestId`, `feature`를 사용합니다. 세부 입력·결과 스키마는 현재 웹 서비스와 게이트웨이의 정규화·검증 함수에 있습니다. 일정은 `TRIP_DRAFT`의 `conditions.purpose`로 약속·나들이·여행 흐름을 구성하며 현재 최대 7일을 지원합니다.
 
@@ -57,11 +58,13 @@ LLM 요청은 공통으로 `schemaVersion: 1`, 요청별 UUID인 `requestId`, `f
 
 - `query`는 120자 이하, 빈 값 불가입니다. `category`는 전체(''), 음식점(FD6), 카페(CE7), 숙박(AD5), 관광명소(AT4), 문화시설(CT1), 주차장(PK6), 대형마트(MT1), 편의점(CS2)을 지원합니다.
 - `page`는 1~45의 정수이고 한 페이지 최대 15건입니다. `lat`, `lng`는 함께 전달할 수 있습니다. `radius`는 위치와 함께 0~20,000m이며 `sort: "distance"`도 위치가 필요합니다.
-- 정상 응답에 `source: "KAKAO"`, `results`, `page`, `hasMore`, `totalCount`가 있습니다. 각각의 결과는 `providerId`, `name`, `category`, `categoryCode`, `address`, `phone`, `lat`, `lng`, `url`, 해당 시 `distanceMeters`를 제공합니다.
+- 정상 응답에 `source: "KAKAO"`, `results`, `page`, `hasMore`, `totalCount`가 있습니다. 각각의 결과는 `providerId`, `name`, `category`, `categoryCode`, `address`, `phone`, `lat`, `lng`, `url`, `selectionToken`, 해당 시 `distanceMeters`를 제공합니다.
 - 카카오가 제공하는 검색 가능 건수까지 `hasMore`로 페이지를 제어합니다. 카카오 Local 검색 결과에는 사진·별점·메뉴·가격·예약 가능 여부가 포함되지 않습니다. 업체 상세 링크, 서비스 내부 실사용 후기와 별점 등 확보된 데이터로 표시합니다.
-- 서버에서 제한 시간 6초, 계정당 분당 12회·일일 100회, IP당 분당 36회, 전체 일일 5,000회(KST)로 제한합니다. 사용량 제한은 서비스 운영 상황과 공급자 할당량에 맞춰 검토합니다. 현재 앱·웹은 검색 결과 조회, 상세·후기 링크 및 길찾기를 지원합니다. 검색 결과를 등록 장소 카탈로그에 자동 삽입하지 않습니다.
+- 서버에서 제한 시간 6초, 계정당 분당 12회·일일 100회, IP당 분당 36회, 전체 일일 5,000회(KST)로 제한합니다. 사용량 제한은 서비스 운영 상황과 공급자 할당량에 맞춰 검토합니다. 앱·웹은 상세·후기 링크, 길찾기, 장소 저장 및 약속 등록을 지원합니다. 사용자가 선택한 업체만 카탈로그에 등록합니다.
 
 [카카오 Local API 키워드 검색](https://developers.kakao.com/docs/ko/local/dev-guide#search-by-keyword) · [카카오 API 사용량 및 쿼터](https://developers.kakao.com/docs/ko/getting-started/quota)
+
+등록 요청은 `/api/business/register`에 `{ "selectionToken": "<검색 응답에서 받은 값>" }`를 보냅니다. 토큰은 해당 계정으로 30분 동안 사용할 수 있습니다. 응답의 `place`는 `kakao-<업체 ID>` 형식의 기존 장소 객체이며 이름·주소·좌표·카카오 출처를 포함합니다. 등록 후 개인 카탈로그에 포함되고, 약속 생성·만날 장소 확정·후보 담기에서 실제 사용하면 승인된 모임원도 조회할 수 있습니다. 같은 업체의 중복 등록은 동일 ID로 처리합니다.
 
 ### AI 추천에 실제 업체를 활용하는 방식
 
@@ -70,7 +73,7 @@ LLM 요청은 공통으로 `schemaVersion: 1`, 요청별 UUID인 `requestId`, `f
 3. 후보의 이름·주소·종류 등 필요한 필드만 모델에 제공합니다. 추천·일정 결과가 요청 후보 ID를 사용하도록 서버에서 검사합니다.
 4. 추천 이유와 확인 필요 항목을 표시하고 사용자가 선택하면 장소 저장 또는 약속 일정에 반영합니다. 외부 업체의 가격·영업 여부는 확인 가능한 정보가 있을 때 표시합니다.
 
-현재 LLM 게이트웨이는 등록 공개 장소 ID를 기준으로 검증합니다. 카카오 결과를 LLM 일정으로 활용하려면 서버 검증 가능한 공급자 ID와 후보 묶음을 만드는 코드가 추가로 필요합니다.
+Android 1.1.17과 웹은 실제 카카오 키워드 결과를 기존 등록·저장 장소 추천에 함께 제공합니다. 선택한 업체를 등록하면 기존 한국어 의미 검색에도 활용됩니다. 현재 외부 LLM 게이트웨이는 공개 장소 카탈로그 ID를 기준으로 검증합니다. 카카오 공급자 정보의 외부 모델 제공은 별도의 이용 조건 확인 후 개발합니다.
 
 ## 3. 실제 생성형 AI 연결 방법
 

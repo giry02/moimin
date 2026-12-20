@@ -13,6 +13,7 @@ import { createCloudRuntimeState } from '../cloud/runtime-state.mjs';
 import { createDayRouteHandler } from '../../../supabase/functions/moimin-day-route/index.ts';
 import { createPlaceDirectionsHandler } from '../../../supabase/functions/moimin-place-directions/index.ts';
 import { createBusinessSearch, normalizeBusinessSearch } from './business-search.mjs';
+import { createBusinessCatalog, createBusinessSelection, normalizeBusinessRegistration } from './business-catalog.mjs';
 
 async function bodyOf(req, max) {
   check(/^application\/json(?:;|$)/i.test(req.headers['content-type']||''),415);
@@ -54,7 +55,10 @@ export function createLocalApi(options={}) {
     return affected;
   }});
   const mediaDirectory = resolve(options.mediaDirectory || process.env.MOIMIN_MEDIA_DIR || resolve(directory, 'objects'));
-  const groups=createGroups(db,mediaDirectory, cloud ? {storage:options.mediaStorage,onChange:change=>{if(change.kind!=='mark-read')runtime.record(change);}} : undefined);
+  const groupOptions=cloud ? {storage:options.mediaStorage,onChange:change=>{if(change.kind!=='mark-read')runtime.record(change);}} : {};
+  const groups=createGroups(db,mediaDirectory,groupOptions);
+  const businessCatalog=createBusinessCatalog(db);
+  groupOptions.businessCatalog=businessCatalog;
   const notifications=createLocalNotifications(db,{onError:options.onError, cloud, ...options.notifications});
   db.exec(`CREATE TABLE IF NOT EXISTS route_daily(
     uid TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -81,6 +85,7 @@ export function createLocalApi(options={}) {
   const providers={apiKey:options.key ?? process.env.SPOTLOG_KAKAO_REST_API_KEY ?? '',fetcher:options.fetcher};
   const day=createDayRouteHandler(providers), directions=createPlaceDirectionsHandler(providers);
   const businessSearch=createBusinessSearch(providers);
+  const businessSelection=createBusinessSelection(providers.apiKey, options.now ?? Date.now);
   const takeBusinessDaily=db.prepare(`INSERT INTO business_search_daily(uid,day,requests) VALUES(?,?,1)
     ON CONFLICT(uid) DO UPDATE SET day=excluded.day,
       requests=CASE WHEN business_search_daily.day=excluded.day THEN business_search_daily.requests+1 ELSE 1 END
@@ -253,7 +258,11 @@ export function createLocalApi(options={}) {
     }
     if(path==='/api/catalog/places' && !post) {
       consume('public-places:'+peer,60);
-      res.end(publicPlaces.get()?.payload ?? '[]');
+      const base=publicPlaces.get()?.payload ?? '[]';
+      if(!uid) { res.end(base); return; }
+      const places = new Map(JSON.parse(base).map(place=>[place.id,place]));
+      for(const place of businessCatalog.forUser(uid)) places.set(place.id,place);
+      res.end(JSON.stringify([...places.values()]));
       return;
     }
     if (path === '/api/push/config' && !post) {
@@ -297,7 +306,25 @@ export function createLocalApi(options={}) {
         check(takeBusinessGlobal.run(kstDay).changes===1,429,'DAILY_BUSINESS_LIMIT');
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); throw error; }
-      res.end(JSON.stringify(await businessSearch(input))); return;
+      const result=await businessSearch(input);
+      check(auth.actor(req)?.id===uid,401,'ACCOUNT_CHANGED');
+      result.results=result.results.map(place=>({...place,selectionToken:businessSelection.issue(uid,place)}));
+      res.end(JSON.stringify(result)); return;
+    }
+    if(path==='/api/business/register') {
+      consume('business-register:'+uid,30); consume('business-register-ip:'+peer,90);
+      const input=normalizeBusinessRegistration(await bodyOf(req,8192));
+      check(auth.actor(req)?.id===uid,401,'ACCOUNT_CHANGED');
+      const selected=businessSelection.verify(uid,input.selectionToken);
+      db.exec('BEGIN IMMEDIATE');
+      let place;
+      try {
+        place=businessCatalog.register(uid,selected,input.groupId);
+        if(cloud && input.groupId) runtime.record({groupId:input.groupId,kind:'business-place'});
+        db.exec('COMMIT');
+      } catch(error) { db.exec('ROLLBACK'); throw error; }
+      if(input.groupId && !cloud) broadcast({groupId:input.groupId,kind:'business-place'});
+      res.end(JSON.stringify({place})); return;
     }
     if(path==='/api/routes/day'||path==='/api/routes/directions'||path==='/api/place-directions') {
       consume('route:'+uid,8); consume('route-ip:'+peer,24);

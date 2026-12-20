@@ -122,7 +122,7 @@ export function createGroups(db, objects, options = {}) {
   const one = (sql,...args) => db.prepare(sql).get(...args);
   const all = (sql,...args) => db.prepare(sql).all(...args);
   const run = (sql,...args) => db.prepare(sql).run(...args);
-  const workspaceTools = createWorkspaceTools(db, {check,allowed,current,id,uuid,text,encode,validate,active,member:(gid,uid)=>member(gid,uid),setVenueCoordinates,catalogPlaces});
+  const workspaceTools = createWorkspaceTools(db, {check,allowed,current,id,uuid,text,encode,validate,active,member:(gid,uid)=>member(gid,uid),setVenueCoordinates,catalogPlaces,shareBusinessPlace});
   function garbage() {
     // An ambiguous remote commit must never delete an object with committed metadata.
     return all('SELECT id FROM garbage WHERE NOT EXISTS (SELECT 1 FROM media WHERE media.id=garbage.id) LIMIT 200');
@@ -596,17 +596,22 @@ export function createGroups(db, objects, options = {}) {
       }
     }
   }
-  function catalogPlaces() {
+  function catalogPlaces(uid) {
     const saved=one("SELECT payload FROM sample_catalog WHERE section='places' AND length(payload)<=2000000");
-    return saved ? JSON.parse(saved.payload).filter(place => place && id(place.id) && !place.personal && typeof place.name==='string') : [];
+    const places=saved ? JSON.parse(saved.payload).filter(place => place && id(place.id) && !place.personal && typeof place.name==='string') : [];
+    return [...places,...(options.businessCatalog?.forUser(uid) ?? [])];
   }
-  function groupPlace(g, d) {
+  function shareBusinessPlace(uid,gid,placeId) {
+    options.businessCatalog?.share(uid,gid,placeId);
+  }
+  function groupPlace(g, uid, d) {
     check(id(d.placeId) && typeof d.selected==='boolean');
     const profile=JSON.parse(g.profile);
     const places=profile.interestPlaceIds ?? [];
     if (places.includes(d.placeId)===d.selected) return;
     if (d.selected) {
-      check(places.length<100 && catalogPlaces().some(place=>place.id===d.placeId));
+      check(places.length<100 && catalogPlaces(uid).some(place=>place.id===d.placeId));
+      shareBusinessPlace(uid,g.id,d.placeId);
       profile.interestPlaceIds=[...places,d.placeId];
     } else profile.interestPlaceIds=places.filter(placeId=>placeId!==d.placeId);
     run('UPDATE clubs SET profile=? WHERE id=?',encode(profile,65000),g.id);
@@ -637,7 +642,7 @@ export function createGroups(db, objects, options = {}) {
     const {kind,region}=JSON.parse(g.profile);
     const state={...empty, groups:[{id:g.id,ownerId:g.owner,kind,region,memberIds:[actor.id],managerIds:[],archived:false}],
       members:[{id:actor.id,name:actor.displayName}], activities:[activity]};
-    const places=catalogPlaces();
+    const places=catalogPlaces(actor.id);
     try {
       applyActivityPlaceAction(state,actor.id,{groupId:g.id,activityId:activity.id,expectedRevision:d.expectedRevision,
         type:d.type,...pick(d,fields[d.type])},places);
@@ -646,6 +651,7 @@ export function createGroups(db, objects, options = {}) {
       check(false);
     }
     if (activity.revision===d.expectedRevision) return;
+    if (['ADD_CANDIDATE','ADD_STOP','SET_VENUE'].includes(d.type) && d.placeId) shareBusinessPlace(actor.id,g.id,d.placeId);
     if (d.type==='SET_VENUE') {
       setVenueCoordinates(activity,activity.venuePlaceId ? activityPlaceById(activity,places,activity.venuePlaceId) : undefined);
     }
@@ -733,9 +739,27 @@ export function createGroups(db, objects, options = {}) {
           if(g.owner!==uid && item.leadId!==uid) allowed(JSON.stringify(item.editorIds)===JSON.stringify(d.editorIds));
           item.editorIds=[...new Set(d.editorIds)];
         }
-        if(d.journey) { encode(d.journey,400000); item.journey=d.journey; }
+        if(d.journey) {
+          encode(d.journey,400000);
+          item.journey=d.journey;
+          check(Array.isArray(item.journey.days) && item.journey.days.every(day=>Array.isArray(day?.places) && day.places.every(stop=>stop && typeof stop==='object')));
+          const stops=item.journey.days.flatMap(day=>day.places).filter(stop=>/^kakao-\d{1,30}$/u.test(stop.id ?? ''));
+          if (stops.length) {
+            const sources=new Map(catalogPlaces(uid).map(place=>[place.id,place]));
+            for(const stop of stops) {
+              shareBusinessPlace(uid,g.id,stop.id);
+              const source=sources.get(stop.id);
+              check(source,403,'BUSINESS_PLACE_ACCESS_DENIED');
+              for(const field of ['kind','name','area','address','lat','lng','locationVerified','image','description','duration','source','providerId','url','phone','verifiedAt','tags']) stop[field]=source[field];
+              delete stop.photos;
+            }
+          }
+        }
         if (item.venuePlaceId!==oldVenue || item.meetingPoint!==oldMeetingPoint) {
-          setVenueCoordinates(item,item.venuePlaceId ? activityPlaceById(item,catalogPlaces(),item.venuePlaceId) : undefined);
+          if(item.venuePlaceId) shareBusinessPlace(uid,g.id,item.venuePlaceId);
+          const venue=item.venuePlaceId ? activityPlaceById(item,catalogPlaces(uid),item.venuePlaceId) : undefined;
+          setVenueCoordinates(item,venue);
+          if(venue?.source==='KAKAO') item.meetingPoint=[venue.name,venue.address || venue.area].filter(Boolean).join(' · ').slice(0,300).replace(/[\ud800-\udbff]$/u,'');
         }
         if(Object.hasOwn(d,'cover')) item.cover=cover(g.id,uid,'appointment:'+key,d.cover)||undefined;
       }
@@ -871,7 +895,7 @@ export function createGroups(db, objects, options = {}) {
           markRead(gid,aid || '',uid,d.messageId);
         } else if (action==='group-place') {
           check(!aid);
-          groupPlace(g,d);
+          groupPlace(g,uid,d);
         } else if (action==='activity-place') {
           changeActivityPlace(g,actor,d);
         } else if (action==='avatar') {

@@ -12,6 +12,8 @@ import { planningPlaceIdentity, planningPlaceRegion, selectPlanningPlaceCatalogu
 import { PostPhotoGallery, TogetherPhotoPicker } from './ReviewPostComposer';
 import { isTogetherPhotoAttachments, MAX_POST_PHOTOS } from './contentMedia';
 import { businessPurposes, placeExperienceTags, readPlaceAssessment, type BusinessPurpose, type PlaceAssessmentScope, type PlaceFeedbackInput, type PlaceMenuInput } from './businessAssessments';
+import KakaoBusinessSearch from '../group-site/KakaoBusinessSearch';
+import { useKakaoBusinessRegistration } from '../group-site/kakaoBusinessRegistration';
 import './room-business-workspace.css';
 
 const BusinessMap = lazy(() => import('./GroupBusinessMap'));
@@ -24,6 +26,8 @@ export interface RoomBusinessWorkspaceProps {
   initialTab?: RoomBusinessDetailTab;
   onSavePlace?: (place: Place) => void;
   onAddCandidate?: (placeId: string, expectedRevision?: number) => ActionResult;
+  onUseBusiness?: (place: Place) => string | null | Promise<string | null>;
+  businessUseLabel?: string;
   onSaveFeedback?: (scope: PlaceAssessmentScope, input: PlaceFeedbackInput) => ActionResult;
   onWithdrawFeedback?: (scope: PlaceAssessmentScope, expectedRevision: number) => ActionResult;
   onSaveMenu?: (scope: PlaceAssessmentScope, input: PlaceMenuInput) => ActionResult;
@@ -38,7 +42,8 @@ export default function RoomBusinessWorkspace(props: RoomBusinessWorkspaceProps)
 function BusinessWorkspaceBody(props: RoomBusinessWorkspaceProps) {
   const { state, userId, groupId, activityId, places, initialPlace } = props;
   const [selected, setSelected] = useState<Place | null>(initialPlace || null);
-  const [assistant, setAssistant] = useState(false);
+  const registration = useKakaoBusinessRegistration();
+  const [assistant, setAssistant] = useState(false), [live, setLive] = useState(false);
   const [query, setQuery] = useState(''), [kind, setKind] = useState<PlaceKind | 'ALL'>('ALL'), [region, setRegion] = useState('');
   const [sort, setSort] = useState<'REGION' | 'RECOMMENDED' | 'RATING'>('REGION'), [map, setMap] = useState(false), [limit, setLimit] = useState(12), [purpose, setPurpose] = useState<BusinessPurpose | ''>('');
   const group = state.groups.find(item => item.id === groupId), activity = activityId ? state.activities.find(item => item.id === activityId && item.groupId === groupId) : undefined;
@@ -58,7 +63,7 @@ function BusinessWorkspaceBody(props: RoomBusinessWorkspaceProps) {
           <Suspense fallback={<p role="status">장소 추천을 여는 중…</p>}>
             <MeetingPlaceAssistant inline active={!selected} places={places} initialRegion={context?.region || locality.region}
               initialDistrict={context ? context.district : group.discovery?.district || locality.district} initialOriginId={context?.originId}
-              onOpenPlace={setSelected} onClose={close}/>
+              onOpenPlace={setSelected} onRegisteredPlace={props.onUseBusiness} onClose={close}/>
           </Suspense>
         </section>
       </div>
@@ -66,6 +71,10 @@ function BusinessWorkspaceBody(props: RoomBusinessWorkspaceProps) {
     </>;
   }
   if (detail) return detail;
+  if (live && registration) return <section className="room-business" aria-label="카카오 업체 검색">
+    <button className="room-business-back" type="button" onClick={() => setLive(false)}><ArrowLeft size={18}/>업체 목록</button>
+    <KakaoBusinessSearch userId={userId} onLogin={() => {}} embedded initialQuery={query || group.region} onUsePlace={props.onUseBusiness} useLabel={props.businessUseLabel}/>
+  </section>;
   const preferredRegion = group.region.trim().split(/[·,\s]+/)[0] || '';
   const catalogue = selectPlanningPlaceCatalogue(places, '', 'ALL', '', '', shared.map(place => place.id));
   const regions = [...new Set(catalogue.map(planningPlaceRegion).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko-KR'));
@@ -89,13 +98,14 @@ function BusinessWorkspaceBody(props: RoomBusinessWorkspaceProps) {
       <span><strong>{placeSearchAiAvailable ? 'AI로 만날 장소 찾기' : '조건으로 만날 장소 찾기'}</strong><small>지역과 원하는 장소를 한 줄로</small></span>
       <ChevronRight size={17} aria-hidden="true"/>
     </button>
+    {registration && <button className="room-business-secondary" type="button" onClick={() => setLive(true)}><Search size={17}/>카카오 실제 업체 검색<ChevronRight size={16}/></button>}
     <label className="room-business-search"><Search size={18} aria-hidden="true"/><input type="search" value={query} onChange={event => { setQuery(event.target.value); setLimit(12); }} placeholder="이름·지역·주소 검색" aria-label="업체 검색"/></label>
     <div className="room-business-condition"><label>지역<select value={region} onChange={event => { setRegion(event.target.value); setLimit(12); }}><option value="">전체{preferredRegion ? ` · ${preferredRegion} 우선` : ''}</option>{regions.map(value => <option key={value}>{value}</option>)}</select></label><button type="button" aria-pressed={map} onClick={() => setMap(value => !value)}>{map ? <List size={17}/> : <Map size={17}/>} {map ? '목록 보기' : '지도 보기'}</button></div>
     <div className="room-business-kinds" role="group" aria-label="업체 종류">{(['ALL', 'FOOD', 'CAFE', 'STAY', 'LANDMARK', 'SHOP', 'LEISURE'] as const).map(value => <button type="button" key={value} aria-pressed={kind === value} onClick={() => { setKind(value); setLimit(12); }}>{value === 'ALL' ? '전체' : kindNames[value]}</button>)}</div>
     <label className="room-business-purpose-filter">어울리는 만남<select value={purpose} onChange={event => { setPurpose(event.target.value as BusinessPurpose | ''); setLimit(12); }}><option value="">전체 · 직접 남긴 추천 기준</option>{businessPurposes.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label><div className="room-business-results-head"><strong>{results.length}곳</strong><label>정렬<select value={sort} onChange={event => setSort(event.target.value as typeof sort)}><option value="REGION">지역 우선</option><option value="RECOMMENDED">우리 추천 많은 순</option><option value="RATING">우리 평가 높은 순</option></select></label></div>
     <p className="room-business-muted">평가·추천 수는 {activity ? '이 약속' : '이 모임'}에 직접 남긴 기록만 집계해요.</p>
     {map && results.length > 0 && <Suspense fallback={<p role="status">업체 지도를 불러오는 중…</p>}><BusinessMap places={results.slice(0, 60)} onSelectPlace={setSelected} heading="업체 위치" ariaLabel="업체 위치 지도" mapLabel="현재 조건의 업체 위치 지도"/>{results.length > 60 && <p className="room-business-muted">현재 조건의 앞 60곳을 표시해요. 지역을 선택하면 더 쉽게 찾을 수 있어요.</p>}</Suspense>}
-    <div className="room-business-results">{results.slice(0, limit).map(place => { const score = summaries.get(place.id)!, photo = getPlacePhotos(place, true)[0]; return <button className="room-business-result" type="button" key={place.id} onClick={() => setSelected(place)} aria-label={`${place.name} 정보·메뉴·평가 보기`}>
+    <div className="room-business-results">{results.slice(0, limit).map(place => { const score = summaries.get(place.id)!, photo = getPlacePhotos(place, place.source !== 'KAKAO')[0]; return <button className="room-business-result" type="button" key={place.id} onClick={() => setSelected(place)} aria-label={`${place.name} 정보·메뉴·평가 보기`}>
       {photo ? <img src={photo.image} alt="" loading="lazy"/> : <span className="room-business-photo-placeholder"><Utensils size={22}/></span>}
       <span className="room-business-result-copy"><small>{kindNames[place.kind]} · {place.area}</small><strong>{place.name}</strong><span>{place.address || '주소 확인 전'}</span><span className="room-business-score"><Star size={13}/>{score.reviewCount ? `${score.averageRating?.toFixed(1)} · 우리 평가 ${score.reviewCount}` : '아직 우리 평가 없음'}{score.recommendationCount > 0 && <span> · 추천 {score.recommendationCount}</span>}</span></span><ChevronRight size={18}/>
     </button>; })}</div>

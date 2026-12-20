@@ -7,10 +7,18 @@ import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.LinkedHashSet;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.concurrent.Executor;
+import java.util.function.Consumer;
 
 import static kr.moimin.android.NativeUi.*;
 
@@ -28,6 +36,11 @@ final class NativeBusinessSearch {
     private int category = 0;
     private boolean loading;
     private String lastQuery = "";
+    private AlertDialog picker;
+    private String groupId;
+    private String selectLabel="약속에 사용하기";
+    private Consumer<JSONObject> selected;
+    private boolean registering;
 
     NativeBusinessSearch(MainActivity app, NativeAccount.Session session, Executor io) {
         this.app = app;
@@ -37,6 +50,18 @@ final class NativeBusinessSearch {
 
     void show() {
         LinearLayout page = app.scroll(app.screen("카카오 업체 검색", true));
+        build(page,"","");
+    }
+
+    void pick(String initialQuery, String group, String label, Consumer<JSONObject> callback) {
+        groupId=group; selected=callback; selectLabel=label;
+        LinearLayout content=app.col(); app.pad(content,16,12);
+        ScrollView scroll=new ScrollView(app); scroll.addView(content,MATCH,WRAP);
+        picker=new AlertDialog.Builder(app).setTitle("카카오 업체 검색").setView(scroll).setNegativeButton("닫기",null).show();
+        build(content,initialQuery,"");
+    }
+
+    private void build(LinearLayout page,String initialQuery,String kind) {
         app.gap(page, 10);
         if (session == null || NativeAccount.current != session) {
             page.addView(app.txt("실제 업체 검색은 로그인 후 이용할 수 있어요.", 14, GRAY, false));
@@ -45,7 +70,7 @@ final class NativeBusinessSearch {
             return;
         }
         LinearLayout search = app.row();
-        query = app.input("업체명 또는 지역 + 업종", "", 100);
+        query = app.input("업체명 또는 지역 + 업종", initialQuery.length()>100?initialQuery.substring(0,100):initialQuery, 100);
         query.setContentDescription("업체 검색어");
         query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         search.addView(query, app.fill());
@@ -62,6 +87,7 @@ final class NativeBusinessSearch {
         page.addView(app.txt("예: 서울 성수동 카페, 인천 구월동 횟집", 12, GRAY, false));
         app.gap(page, 12);
         LinearLayout chips = app.strip(page);
+        category=categoryIndex(kind);
         categoryButtons = new TextView[CODES.length];
         for (int i = 0; i < CODES.length; i++) {
             int selected = i;
@@ -169,6 +195,7 @@ final class NativeBusinessSearch {
             app.tappable(info, () -> details(item));
             app.tappable(marker, () -> details(item));
             results.addView(row, MATCH, WRAP);
+            renderActions(results,item);
             app.line(results);
         }
         if (page > 1 || data.optBoolean("hasMore")) {
@@ -197,7 +224,12 @@ final class NativeBusinessSearch {
             body.addView(app.link(phone, INK, () -> app.startActivity(new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", phone, null)))), MATCH, WRAP);
         }
         app.gap(body, 12);
-        body.addView(app.btn("앱에서 길찾기", true, () -> openDirections(place)), MATCH, WRAP);
+        AlertDialog[] detail={null};
+        TextView use=app.btn(selectLabel,true,()->{});
+        use.setOnClickListener(v->register(place,use,false,()->{if(detail[0]!=null)detail[0].dismiss();}));
+        body.addView(use,MATCH,WRAP);
+        app.gap(body,8);
+        body.addView(app.btn("앱에서 길찾기", false, () -> openDirections(place)), MATCH, WRAP);
         app.gap(body, 8);
         body.addView(app.btn("카카오맵 상세·후기 보기", false, () -> {
             Uri uri = Uri.parse(place.optString("url"));
@@ -208,7 +240,133 @@ final class NativeBusinessSearch {
         }), MATCH, WRAP);
         app.gap(body, 8);
         body.addView(app.txt("정보 제공 · 카카오맵", 12, GRAY, false));
-        new AlertDialog.Builder(app).setTitle(place.optString("name")).setView(body).setPositiveButton("닫기", null).show();
+        detail[0]=new AlertDialog.Builder(app).setTitle(place.optString("name")).setView(body).setPositiveButton("닫기", null).show();
+    }
+
+    private void renderActions(LinearLayout target,JSONObject place) {
+        LinearLayout actions=app.row(); app.gap(actions,4);
+        TextView use=app.btn(selectLabel,true,()->{});
+        use.setTextSize(13);
+        use.setOnClickListener(v->register(place,use,false,()->{}));
+        if(selected==null){
+            TextView save=app.btn("저장",false,()->{});save.setTextSize(13);
+            save.setOnClickListener(v->register(place,save,true,()->{}));
+            actions.addView(save,app.fill()); app.gap(actions,8);
+        }
+        actions.addView(use,app.fill()); target.addView(actions,MATCH,WRAP); app.gap(target,10);
+    }
+
+    private void register(JSONObject result,TextView button,boolean save,Runnable beforeSelection) {
+        if(registering || session!=NativeAccount.current)return;
+        String token=result.optString("selectionToken");
+        if(token.isEmpty()){app.toast("검색 결과를 다시 불러와 주세요.");return;}
+        registering=true; CharSequence label=button.getText(); button.setEnabled(false); button.setText("저장 중…");
+        io.execute(()->{
+            try {
+                JSONObject request=new JSONObject().put("selectionToken",token);
+                // The selected place is private until the appointment command is confirmed.
+                JSONObject place=((JSONObject)session.request("/api/business/register",request)).getJSONObject("place");
+                app.runOnUiThread(()->{
+                    registering=false;
+                    if(app.isDestroyed() || session!=NativeAccount.current)return;
+                    app.rememberBusiness(place,save);
+                    if(!button.isAttachedToWindow())return;
+                    button.setEnabled(true);button.setText(label);
+                    if(save){app.toast("저장한 장소에 담았어요.");return;}
+                    beforeSelection.run();
+                    if(picker!=null)picker.dismiss();
+                    if(selected!=null)selected.accept(place);else app.chooseAppointment(place);
+                });
+            }catch(Exception failure){
+                app.runOnUiThread(()->{
+                    registering=false;
+                    if(app.isDestroyed() || session!=NativeAccount.current || !button.isAttachedToWindow())return;
+                    button.setEnabled(true);button.setText(label);
+                    int status=failure instanceof NativeAccount.Failure?((NativeAccount.Failure)failure).status:0;
+                    app.toast(status==400||status==409||status==410?"검색 결과를 다시 불러와 주세요.":"장소를 저장하지 못했어요. 다시 시도해 주세요.");
+                });
+            }
+        });
+    }
+
+    private static int categoryIndex(String kind) {
+        switch(kind){case "FOOD":return 1;case "CAFE":return 2;case "STAY":return 3;case "LANDMARK":return 4;case "LEISURE":return 5;case "SHOP":return 7;default:return 0;}
+    }
+    private static String kindOf(String code) {
+        switch(code){case "FD6":return "FOOD";case "CE7":return "CAFE";case "AD5":return "STAY";case "AT4":return "LANDMARK";case "CT1":return "LEISURE";case "MT1":case "CS2":return "SHOP";default:return "LANDMARK";}
+    }
+    private static String searchWords(String prompt) {
+        String words=prompt.trim().replaceAll("(에서|으로|근처에서)(?=\\s|$)"," ")
+            .replaceAll("(?:찾아\\s*줘|추천\\s*해\\s*줘|알려\\s*줘|가고\\s*싶어|가고\\s*싶은|갈\\s*만한|좋은\\s*곳|추천|찾기)(?=\\s|$)"," ")
+            .replaceAll("[?!.,]+"," ").replaceAll("\\s+"," ").trim();
+        if(words.isEmpty())words=prompt.trim();
+        return words.length()>100?words.substring(0,100):words;
+    }
+
+    private String compactSearchWords(String prompt,String kind) {
+        if(kind.isEmpty())return "";
+        Set<String> known=new LinkedHashSet<>();
+        for(JSONObject place:app.rows("places"))for(String word:place.optString("area").split("\\s+"))
+            if(word.length()>=2)known.add(word);
+        Set<String> locality=new LinkedHashSet<>();
+        for(String word:prompt.split("[\\s,·]+")){
+            String token=word.replaceFirst("(근처에서|에서|으로|근처|의)$", "");
+            if(known.contains(token) || token.matches("[가-힣]{2,}(?:시|구|동|읍|면|군|역)"))locality.add(token);
+        }
+        if(locality.isEmpty())return "";
+        Matcher cuisine=Pattern.compile("국밥|갈비|횟집|고깃집|삼겹살|한정식|브런치|초밥|파스타|치킨|중식|한식|일식|베이커리|디저트").matcher(prompt);
+        locality.add(cuisine.find()?cuisine.group():app.placeLabel(kind));
+        return String.join(" ",locality);
+    }
+
+    /** Live candidates remain transient until a user explicitly selects one. */
+    void recommend(LinearLayout target,String prompt,String kind,String group,Consumer<JSONObject> callback) {
+        if(session==null || session!=NativeAccount.current || prompt.trim().length()<2)return;
+        this.groupId=group; this.selected=callback; this.selectLabel=callback==null?"약속에 사용하기":"이 장소 선택";
+        results=target;
+        target.removeAllViews(); app.section(target,"카카오 실제 업체",null,null);
+        LinearLayout body=app.col();target.addView(body,MATCH,WRAP);
+        String keyword=searchWords(prompt),compact=compactSearchWords(prompt,kind);
+        String code="SHOP".equals(kind)||"LEISURE".equals(kind)?"":CODES[categoryIndex(kind)];
+        body.addView(loadingRow(app,"실제 업체를 찾고 있어요…"),MATCH,WRAP);
+        io.execute(()->{
+            List<JSONObject> candidates=new ArrayList<>();
+            try {
+                JSONObject data=(JSONObject)session.request("/api/business/search",new JSONObject().put("query",keyword).put("category",code).put("page",1));
+                if(MainActivity.rows(data.optJSONArray("results")).isEmpty()&&!compact.isEmpty()&&!compact.equals(keyword))
+                    data=(JSONObject)session.request("/api/business/search",new JSONObject().put("query",compact).put("category",code).put("page",1));
+                for(JSONObject item:MainActivity.rows(data.optJSONArray("results"))){
+                    item.put("kind",kindOf(item.optString("categoryCode"))).put("area",item.optString("area",item.optString("address")))
+                        .put("description",item.optString("category")).put("tags",item.optString("category"));
+                    candidates.add(item);
+                }
+                List<JSONObject> ranked=app.rankBusinesses(prompt,candidates);
+                // Keep real results even when the semantic model has no confident match.
+                for(JSONObject item:candidates)if(!ranked.contains(item))ranked.add(item);
+                app.runOnUiThread(()->{
+                    if(!current())return;
+                    body.removeAllViews();
+                    if(ranked.isEmpty())body.addView(app.txt("실제 업체 결과가 없어요. 검색어를 간단히 바꿔 보세요.",13,GRAY,false));
+                    else {
+                        body.addView(app.txt("카카오맵 검색 · 가격과 시설 조건은 상세에서 확인",12,GRAY,false));app.gap(body,8);
+                        for(int i=0;i<Math.min(5,ranked.size());i++){
+                            JSONObject item=ranked.get(i);String name=item.optString("name");
+                            LinearLayout row=app.row();app.pad(row,0,8);row.addView(app.photo("",48,10));app.gap(row,10);
+                            LinearLayout info=app.col();info.addView(app.txt(name,15,INK,true));
+                            info.addView(app.txt(item.optString("category"),12,GRAY,false));info.addView(app.txt(item.optString("address"),12,GRAY,false));
+                            row.addView(info,app.fill());row.addView(app.action("navigation",name+" 길찾기",()->openDirections(item)));
+                            app.tappable(info,()->details(item));body.addView(row,MATCH,WRAP);renderActions(body,item);app.line(body);
+                        }
+                    }
+                    app.gap(body,8);body.addView(app.btn("카카오 업체 더 찾기",false,()->{
+                        NativeBusinessSearch next=new NativeBusinessSearch(app,session,io);
+                        next.pick(keyword,groupId,selectLabel,selected==null?app::chooseAppointment:selected);
+                    }),MATCH,WRAP);
+                });
+            }catch(Exception unavailable){
+                app.runOnUiThread(()->{if(current()){body.removeAllViews();body.addView(app.txt("실제 업체를 불러오지 못했어요.",13,GRAY,false));body.addView(app.btn("다시 조회",false,()->recommend(target,prompt,kind,group,callback)),MATCH,WRAP);}});
+            }
+        });
     }
 
     private void openDirections(JSONObject place) {

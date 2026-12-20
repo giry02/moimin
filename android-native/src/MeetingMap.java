@@ -46,9 +46,10 @@ public final class MeetingMap extends Activity implements LocationListener {
     private static final String DAY_STOPS = "dayStops";
     private static final int MAX_DAY_STOPS = 32;
     private static final long LOCATION_TIMEOUT_MS = 15_000;
-    private static final long GPS_PREFERENCE_NS = 750_000_000L;
+    private static final long GPS_PREFERENCE_MS = 3_000;
+    private static final long FOREGROUND_GPS_INTERVAL_MS = 1_000;
     private static final long MAX_FIX_DELIVERY_AGE_NS = 10_000_000_000L;
-    private static final float FAST_FIX_ACCURACY_METERS = 50;
+    private static final float MIN_CONFLICT_DISTANCE_METERS = 1_000;
     private static final int MAX_TRANSIT_ROUTES = 5;
     private static final String TIMING_TAG = "MoiminDirections";
     private static final String START_DIRECTIONS = "현재 위치로 경로 보기";
@@ -67,8 +68,17 @@ public final class MeetingMap extends Activity implements LocationListener {
     private String name;
     private double lat, lng;
     private int mode, generation;
-    private Location origin, cachedOrigin, fallbackFix;
+    private Location origin, cachedOrigin, fallbackFix, recentGpsReference;
     private LocationManager gps;
+    private boolean warmingGps;
+    // Keep the platform GPS provider warm only while the route screen is visible.
+    // No coordinates from this listener are stored or sent to a routing service.
+    private final LocationListener warmGpsListener = new LocationListener() {
+        @Override public void onLocationChanged(Location location) { }
+        @Override public void onProviderDisabled(String provider) { }
+        @Override public void onProviderEnabled(String provider) { }
+        @Override public void onStatusChanged(String provider, int status, Bundle extras) { }
+    };
     private long lookupStartedNs;
     private boolean waiting, settingsNeeded, preferGps;
     private NativeMapSurface canvas;
@@ -553,6 +563,26 @@ public final class MeetingMap extends Activity implements LocationListener {
         return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
                 checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
     }
+    @Override protected void onStart() {
+        super.onStart();
+        startWarmGps();
+    }
+    @SuppressLint("MissingPermission")
+    private void startWarmGps() {
+        if (dayStops != null || gps == null || warmingGps
+                || checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return;
+        try {
+            if (!gps.isProviderEnabled(LocationManager.GPS_PROVIDER)) return;
+            gps.requestLocationUpdates(LocationManager.GPS_PROVIDER, FOREGROUND_GPS_INTERVAL_MS, 0,
+                    warmGpsListener, Looper.getMainLooper());
+            warmingGps = true;
+        } catch (SecurityException | IllegalArgumentException ignored) { }
+    }
+    private void stopWarmGps() {
+        if (!warmingGps) return;
+        warmingGps = false;
+        try { gps.removeUpdates(warmGpsListener); } catch (SecurityException ignored) { }
+    }
     private boolean providersAvailable() {
         if (gps == null) return false;
         for (String provider : gps.getProviders(true)) {
@@ -573,16 +603,26 @@ public final class MeetingMap extends Activity implements LocationListener {
         long age = SystemClock.elapsedRealtimeNanos() - location.getElapsedRealtimeNanos();
         return age >= 0 && age < 120000000000L;
     }
+    private boolean conflictsWithRecentGps(Location fix) {
+        // A recently measured precise GPS fix can detect a contradictory fused/network
+        // result. The reference is used only for consistency; it is never a route origin.
+        if (!preferGps || recentGpsReference == null || !recentGpsReference.hasAccuracy()
+                || recentGpsReference.getAccuracy() > 100) return false;
+        float uncertainty = recentGpsReference.getAccuracy() + (fix.hasAccuracy() ? fix.getAccuracy() : 0);
+        return fix.distanceTo(recentGpsReference) > Math.max(MIN_CONFLICT_DISTANCE_METERS, uncertainty * 3);
+    }
     private final Runnable useLocationFallback = () -> {
         Location fix = fallbackFix;
-        fallbackFix = null;
-        if (waiting && fix != null && isCurrentFix(fix, SystemClock.elapsedRealtimeNanos())) {
+        if (waiting && fix != null && isCurrentFix(fix, SystemClock.elapsedRealtimeNanos())
+                && !conflictsWithRecentGps(fix)) {
             chooseOrigin(fix);
         }
     };
     private final Runnable timeout = () -> {
+        boolean conflict = fallbackFix != null && conflictsWithRecentGps(fallbackFix);
         stopLocating();
-        notice("현재 위치를 찾지 못했어요. 창가나 실외에서 다시 시도해 주세요.");
+        notice(conflict ? "현재 위치가 서로 다르게 확인됐어요. 창가나 실외에서 다시 조회해 주세요."
+                : "현재 위치를 찾지 못했어요. 창가나 실외에서 다시 시도해 주세요.");
     };
     private void stopLocating() {
         if (waiting) {
@@ -590,6 +630,7 @@ public final class MeetingMap extends Activity implements LocationListener {
             handler.removeCallbacks(timeout);
             handler.removeCallbacks(useLocationFallback);
             fallbackFix = null;
+            recentGpsReference = null;
             try { gps.removeUpdates(this); } catch (SecurityException ignored) { }
         }
         originLoading.setVisibility(View.GONE);
@@ -620,6 +661,7 @@ public final class MeetingMap extends Activity implements LocationListener {
                     Manifest.permission.ACCESS_COARSE_LOCATION}, 41);
             return;
         }
+        startWarmGps();
         if (!providersAvailable()) {
             notice("기기의 위치 기능을 켜고 다시 시도해 주세요.");
             locate.setText("위치 설정 열기");
@@ -635,6 +677,7 @@ public final class MeetingMap extends Activity implements LocationListener {
         updateLocationDisclosure();
         lookupStartedNs = SystemClock.elapsedRealtimeNanos();
         preferGps = false;
+        recentGpsReference = null;
         boolean precise = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
         handler.postDelayed(timeout, LOCATION_TIMEOUT_MS);
         for (String provider : gps.getProviders(true)) {
@@ -643,6 +686,18 @@ public final class MeetingMap extends Activity implements LocationListener {
                 gps.requestLocationUpdates(provider, 0, 0, this, Looper.getMainLooper());
                 if (precise && LocationManager.GPS_PROVIDER.equals(provider)) preferGps = true;
             } catch (SecurityException | IllegalArgumentException ignored) { }
+        }
+        if (preferGps) {
+            try {
+                Location lastGps = gps.getLastKnownLocation(LocationManager.GPS_PROVIDER);
+                if (lastGps != null) {
+                    long ageAtStart = lookupStartedNs - lastGps.getElapsedRealtimeNanos();
+                    if (ageAtStart >= 0 && ageAtStart <= MAX_FIX_DELIVERY_AGE_NS) {
+                        recentGpsReference = new Location(lastGps);
+                    }
+                }
+            } catch (SecurityException | IllegalArgumentException ignored) { }
+            handler.postDelayed(useLocationFallback, GPS_PREFERENCE_MS);
         }
     }
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
@@ -664,15 +719,13 @@ public final class MeetingMap extends Activity implements LocationListener {
     @Override public void onLocationChanged(Location location) {
         long nowNs = SystemClock.elapsedRealtimeNanos();
         if (!waiting || !isCurrentFix(location, nowNs)) return;
-        long gpsWaitNs = GPS_PREFERENCE_NS - (nowNs - lookupStartedNs);
-        boolean goodAccuracy = location.hasAccuracy() && location.getAccuracy() <= FAST_FIX_ACCURACY_METERS;
-        if (preferGps && !LocationManager.GPS_PROVIDER.equals(location.getProvider()) && !goodAccuracy && gpsWaitNs > 0) {
-            if (fallbackFix == null) {
-                handler.postDelayed(useLocationFallback, (gpsWaitNs + 999_999L) / 1_000_000L);
-            }
-            if (fallbackFix == null || location.getElapsedRealtimeNanos() > fallbackFix.getElapsedRealtimeNanos()) {
+        if (preferGps && !LocationManager.GPS_PROVIDER.equals(location.getProvider())) {
+            // Fused providers can re-publish an old coordinate with a fresh timestamp
+            // and excellent accuracy. Give the precise GPS provider a chance first.
+            if (fallbackFix == null || location.getElapsedRealtimeNanos() >= fallbackFix.getElapsedRealtimeNanos()) {
                 fallbackFix = new Location(location);
             }
+            if (nowNs - lookupStartedNs >= GPS_PREFERENCE_MS * 1_000_000L) useLocationFallback.run();
             return;
         }
         chooseOrigin(location);
@@ -975,9 +1028,11 @@ public final class MeetingMap extends Activity implements LocationListener {
             stopLocating();
             notice("경로를 확인하려면 현재 위치를 다시 조회해 주세요.");
         }
+        stopWarmGps();
         super.onStop();
     }
     @Override protected void onDestroy() {
+        stopWarmGps();
         generation++;
         handler.removeCallbacksAndMessages(null);
         worker.shutdownNow();

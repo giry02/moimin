@@ -1,4 +1,5 @@
 import { check } from './groups.mjs';
+import { businessArea } from './business-catalog.mjs';
 
 const endpoint = 'https://dapi.kakao.com/v2/local/search/keyword.json';
 const requestedCategories = new Set(['', 'FD6', 'CE7', 'AD5', 'AT4', 'CT1', 'PK6', 'MT1', 'CS2']);
@@ -39,10 +40,11 @@ function normalizeResult(row, hasLocation) {
   const category = cleanField(row.category_name, 250);
   const categoryCode = /^[A-Z]{2}\d$/u.test(row.category_group_code ?? '') ? row.category_group_code : '';
   const address = cleanField(row.road_address_name, 220) || cleanField(row.address_name, 220);
+  const area = businessArea(cleanField(row.address_name, 220) || address);
   const rawPhone = cleanField(row.phone, 40);
   const phone = /^[+\d()\-\s]+$/u.test(rawPhone) ? rawPhone : '';
   const distanceMeters = hasLocation && typeof row.distance === 'string' && /^\d{1,8}$/u.test(row.distance) ? Number(row.distance) : undefined;
-  return { providerId, name, category, categoryCode, address, phone, lat, lng,
+  return { providerId, name, category, categoryCode, address, area, phone, lat, lng,
     url: `https://place.map.kakao.com/${providerId}`, ...(distanceMeters === undefined ? {} : { distanceMeters }) };
 }
 

@@ -22,15 +22,19 @@ export function requestedPlanningLocality(prompt: string, region: string) {
     ? '(?:' + localityPattern(districts[0], region) + ')'
     : escapeRegExp(region) + '(?:특별자치시|특별자치도|광역시|특별시|도)?';
   if (region) {
-    const location = text.match(new RegExp(wordStart + prefix + '\\s+([가-힣0-9·.]{1,15}[시군구읍면동])' + wordEnd, 'u'))?.[1];
+    const location = text.match(new RegExp(wordStart + prefix + '\\s+([가-힣0-9·.]{1,15}(?:동\\d+가|\\d+가|[시군구읍면동리]))' + wordEnd, 'u'))?.[1];
     if (location && !ordinaryWords.has(location) && !labels.includes(location)) labels.push(location);
   }
   return { labels, issue: '' };
 }
 
 export function isInPlanningLocality(place: { area: string; address: string }, labels: readonly string[]) {
-  const words = normalize(place.area + ' ' + place.address).split(/[^가-힣0-9·.]+/u).map(localityStem);
-  return labels.every(label => words.includes(localityStem(label)));
+  const words = new Set(normalize(place.area + ' ' + place.address).split(/[^가-힣0-9·.]+/u).flatMap(word => {
+    // Legal dong subdivisions such as 성수동1가 retain their exact label, and also match 성수동.
+    const parentDong = word.match(/^([가-힣]+동)\d+가$/u)?.[1];
+    return [localityStem(word), ...(parentDong ? [localityStem(parentDong)] : [])];
+  }));
+  return labels.every(label => words.has(localityStem(label)));
 }
 
 const unverifiedGroups: ReadonlyArray<[RegExp, string, readonly string[]]> = [

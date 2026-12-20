@@ -1902,9 +1902,19 @@ final class SharedRooms {
                 JSONArray activities=feed.optJSONArray("activities");
                 JSONObject event = activities == null ? null : activities.optJSONObject(0);
                 if (event == null || !activityId.equals(event.optString("id"))) throw new NativeAccount.Failure(404);
-                return object("club",club,"event",event,"toolFeed",feed);
+                JSONObject result=object("club",club,"event",event,"toolFeed",feed);
+                boolean missing=false;
+                String venueId=event.optString("venuePlaceId");
+                if(venueId.startsWith("kakao-")&&a.find("places",venueId)==null)missing=true;
+                JSONArray candidateIds=event.optJSONArray("placeCandidateIds");
+                if(candidateIds!=null)for(int i=0;i<candidateIds.length();i++){
+                    String id=candidateIds.optString(i);if(id.startsWith("kakao-")&&a.find("places",id)==null)missing=true;
+                }
+                if(missing)try{put(result,"placeCatalog",user.places());}catch(IOException | JSONException ignored){}
+                return result;
             }, result -> {
                 busy = false;loaded[0]=true;
+                if(result.has("placeCatalog"))a.replaceCatalog(result.optJSONArray("placeCatalog"));
                 page.removeAllViews();
                 JSONObject club=result.optJSONObject("club"),event=result.optJSONObject("event"),feed=result.optJSONObject("toolFeed");
                 heading.setText(event.optString("title"));
@@ -1966,7 +1976,9 @@ final class SharedRooms {
         String stopName=meetingPoint.replaceFirst("\\s*·\\s*(?:[01]?\\d|2[0-3]):[0-5]\\d$", "").trim();
         boolean seededExit=venue==null&&event.optString("venuePlaceId").isEmpty()&&Double.isNaN(event.optDouble("lat"))
             && groupId.equals("sample-family-busan")&&activityId.equals("sample-family-next")&&stopName.equals("부산역 2번 출구");
-        final String destination = stopName.isEmpty() ? "장소 미정" : stopName;
+        // Catalog-backed venues already have a separate address line.
+        final String destination = venue!=null && "KAKAO".equals(venue.optString("source")) ? venue.optString("name",stopName)
+            : stopName.isEmpty() ? "장소 미정" : stopName;
         double lat=venue!=null?venue.optDouble("lat"):seededExit?35.11500762086877:event.optDouble("lat");
         double lng=venue!=null?venue.optDouble("lng"):seededExit?129.0410821453515:event.optDouble("lng");
         boolean located = lat > 0 && lat < 90 && lng > 0 && lng < 180;
@@ -2231,10 +2243,15 @@ final class SharedRooms {
             query.setText(club.optString("region")+" ");query.setSelection(query.length());
         }
         TextView search=a.btn(ai?"장소 추천받기":"검색",true,()->{});fields.addView(search,MATCH,WRAP);
+        a.gap(fields,8);
+        TextView kakao=a.btn("카카오 업체 검색",false,()->{});fields.addView(kakao,MATCH,WRAP);
         LinearLayout results=a.col();fields.addView(results,MATCH,WRAP);
         ScrollView scroll=new ScrollView(a);scroll.addView(fields,MATCH,WRAP);
         AlertDialog dialog=new AlertDialog.Builder(a).setTitle(ai?"AI로 만날 장소 찾기":"이 약속에 장소 담기")
             .setView(scroll).setNegativeButton("닫기",null).show();
+        String groupId=club.optString("id"), selectionLabel=canEdit?"만날 곳으로":"후보에 담기";
+        Consumer<JSONObject> choose=place->chooseAppointmentPlace(club,event,place.optString("id"),canEdit?"SET_VENUE":"ADD_CANDIDATE",dialog);
+        kakao.setOnClickListener(v->a.businessSearch().pick(query.getText().toString().trim(),groupId,selectionLabel,choose));
         Runnable find=()->{
             if(!search.isEnabled())return;
             String term=query.getText().toString().trim();
@@ -2246,7 +2263,12 @@ final class SharedRooms {
             run(()->a.ranked(sentence,true),places->{
                 if(!dialog.isShowing())return;
                 search.setEnabled(true);results.removeAllViews();places.removeIf(place->place.optBoolean("personal")||place.optString("id").isEmpty());
-                if(places.isEmpty()){note(results,"조건에 맞는 장소가 없어요. 지역이나 검색어를 바꿔 보세요.");return;}
+                if(!sentence.isEmpty() && a.canSearchBusinesses()) {
+                    LinearLayout live=a.col();results.addView(live,MATCH,WRAP);
+                    a.businessSearch().recommend(live,sentence,a.requestedKind(sentence),groupId,choose);
+                }
+                a.section(results,"등록·저장 장소",null,null);
+                if(places.isEmpty()){note(results,"등록된 장소 결과가 없어요. 카카오 업체에서도 찾아보세요.");return;}
                 for(int i=0;i<Math.min(12,places.size());i++){
                     JSONObject place=places.get(i);String id=place.optString("id");
                     String name=place.optString("name");
@@ -2540,9 +2562,27 @@ final class SharedRooms {
     void offerPlace(JSONObject place){
         requestWithFeedback("가입한 모임을 불러오는 중…",()->groups(""),list->{
             ArrayList<JSONObject> joined=new ArrayList<>();ArrayList<String> names=new ArrayList<>();
-            for(JSONObject group:MainActivity.rows(list))if(joined(group)){joined.add(group);names.add(group.optString("name"));}
+            for(JSONObject group:MainActivity.rows(list))if(joined(group)&&roomWritable(group,null)&&!isStandalone(group)){joined.add(group);names.add(group.optString("name"));}
             if(names.isEmpty()){a.toast("먼저 모임에 가입해 주세요.");return;}
-            new AlertDialog.Builder(a).setTitle("약속을 만들 모임").setItems(names.toArray(new String[0]),(d,i)->appointment(joined.get(i),place)).show();
+            new AlertDialog.Builder(a).setTitle("약속을 등록할 모임").setItems(names.toArray(new String[0]),(d,i)->offerGroupPlace(joined.get(i),place)).show();
+        },this::error);
+    }
+    private void offerGroupPlace(JSONObject group,JSONObject place){
+        String groupId=group.optString("id");
+        requestWithFeedback("약속을 불러오는 중…",()->workspace(groupId,""),feed->{
+            ArrayList<JSONObject> events=new ArrayList<>();ArrayList<String> labels=new ArrayList<>();
+            labels.add("+ 새 약속 만들기");
+            for(JSONObject event:MainActivity.rows(feed.optJSONArray("activities")))if(upcoming(event)&&roomWritable(group,event)){
+                events.add(event);labels.add(event.optString("title")+" · "+when(event));
+            }
+            if(events.isEmpty()){appointment(group,place);return;}
+            new AlertDialog.Builder(a).setTitle("어느 약속에 쓸까요?").setItems(labels.toArray(new String[0]),(d,i)->{
+                if(i==0){appointment(group,place);return;}
+                JSONObject event=events.get(i-1);boolean canEdit=user.id.equals(group.optString("ownerId"))||user.id.equals(event.optString("leadId"))||has(event.optJSONArray("editorIds"),user.id);
+                String action=canEdit?"SET_VENUE":"ADD_CANDIDATE";
+                confirm(canEdit?"만날 장소를 여기로 정할까요?":"이 약속의 후보 장소에 담을까요?",canEdit?"장소 등록":"후보 등록",()->
+                    command(groupId,"activity-place",object("activityId",event.optString("id"),"expectedRevision",event.optInt("revision"),"type",action,"placeId",place.optString("id")),()->a.go("shared-activity:"+groupId+":"+event.optString("id"))));
+            }).show();
         },this::error);
     }
     private void appointment(JSONObject group,JSONObject place){
@@ -2559,13 +2599,27 @@ final class SharedRooms {
         LocalDate today=MainActivity.today();
         day.setOnClickListener(v->new android.app.DatePickerDialog(a,(p,y,m,d)->day.setText(LocalDate.of(y,m+1,d).toString()),today.getYear(),today.getMonthValue()-1,today.getDayOfMonth()).show());
         time.setOnClickListener(v->new android.app.TimePickerDialog(a,(p,h,m)->time.setText(String.format(Locale.ROOT,"%02d:%02d",h,m)),18,0,true).show());
-        if(place!=null){where.setText(place.optString("name"));where.setEnabled(false);}
+        JSONObject[] venue={place};
+        TextView address=a.txt(place==null?"":place.optString("address"),12,GRAY,false);
+        address.setVisibility(place==null?View.GONE:View.VISIBLE); fields.addView(address,MATCH,WRAP);
+        if(place!=null)where.setText(place.optString("name"));
+        where.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence text,int start,int count,int after){}
+            public void onTextChanged(CharSequence text,int start,int before,int count){
+                if(venue[0]!=null&&!venue[0].optString("name").contentEquals(text)){venue[0]=null;address.setVisibility(View.GONE);}
+            }
+            public void afterTextChanged(Editable value){}
+        });
+        a.gap(fields,8);
+        fields.addView(a.btn("카카오 업체 검색",false,()->a.businessSearch().pick(where.getText().toString().trim(),group.optString("id"),"이 장소 선택",selected->{
+            where.setText(selected.optString("name"));venue[0]=selected;address.setText(selected.optString("address"));address.setVisibility(View.VISIBLE);
+        })),MATCH,WRAP);
         String id=key();
         editor("약속 만들기","등록",fields,dialog->{
             if(title.getText().toString().trim().isEmpty()){title.setError("약속 이름을 입력해 주세요.");return;}
             JSONObject data=object("id",id,"title",title.getText().toString().trim(),"meetingPoint",where.getText().toString().trim(),"date",day.getText().toString());
             if(time.length()>0)put(data,"startTime",time.getText().toString());
-            if(place!=null)put(data,"venuePlaceId",place.optString("id"));
+            if(venue[0]!=null)put(data,"venuePlaceId",venue[0].optString("id"));
             String club=group.optString("id");
             command(club,"create-appointment",data,()->{dialog.dismiss();a.go("shared-activity:"+club+":"+id);});
         });

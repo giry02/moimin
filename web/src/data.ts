@@ -48,6 +48,11 @@ export interface Place {
   anchorVisitId?: string;
   personal?: boolean;
   locationVerified?: boolean;
+  source?: 'KAKAO';
+  providerId?: string;
+  url?: string;
+  phone?: string;
+  verifiedAt?: string;
   stayDayIds?: string[];
   bookingFixed?: boolean;
   /** Suggested part of the day, never verified opening hours or travel time. */

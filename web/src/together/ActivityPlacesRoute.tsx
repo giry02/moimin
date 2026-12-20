@@ -10,6 +10,8 @@ import { getPhotoSource } from '../photoSources';
 import type { TogetherState } from './model';
 import { activityDayKey, activityMeetingPlaceSearchContext, selectActivityPlaces, type ActivityPlaceAction } from './activityPlaces';
 import { placeSearchAiAvailable } from '../planningAiAvailability';
+import KakaoBusinessSearch from '../group-site/KakaoBusinessSearch';
+import { isKakaoPlaceUrl, useKakaoBusinessRegistration } from '../group-site/kakaoBusinessRegistration';
 import './activity-places-route.css';
 
 const MeetingPlaceAssistant = lazy(() => import('../PlaceAssistantSheet'));
@@ -31,7 +33,7 @@ export interface ActivityPlacesRouteProps {
 
 /** Shared venue facts only. Can be hosted in a room sheet without changing room navigation. */
 export function ActivityPlaceDetail({ place, onSavePlace }: { place: Place; onSavePlace?: (place: Place) => void }) {
-  const photo = getPlacePhotos(place, true)[0];
+  const photo = getPlacePhotos(place, place.source !== 'KAKAO')[0];
   const source = photo ? getPhotoSource(photo.image) : undefined;
   const illustrative = !source || source.placeId !== place.id;
   return <article className="activity-place-detail" data-place-id={place.id}>
@@ -39,6 +41,7 @@ export function ActivityPlaceDetail({ place, onSavePlace }: { place: Place; onSa
     <small>{kindNames[place.kind]} · {place.area}</small><h3>{place.name}</h3>
     <p className="activity-place-address"><MapPin size={16}/><span>{place.address || '주소 확인 전'}</span></p>
     {place.description && <p>{place.description}</p>}
+    {place.source === 'KAKAO' && isKakaoPlaceUrl(place.url) && <p className="activity-place-muted">카카오맵 제공 · <a href={place.url} target="_blank" rel="noopener noreferrer">업체 상세·후기 확인</a>{place.phone && <> · <a href={`tel:${place.phone}`}>{place.phone}</a></>}</p>}
     {place.duration && <p className="activity-place-muted">머무는 시간 참고 · {place.duration}</p>}
     <div className="activity-place-actions"><GoogleDirectionsButton place={place}/>{onSavePlace && <button type="button" onClick={() => onSavePlace(place)}>내 장소에 저장</button>}</div>
     <p className="activity-place-muted">영업·예약 가능 여부와 실제 이동 시간은 길찾기 및 장소 안내에서 확인해 주세요.</p>
@@ -51,6 +54,8 @@ export default function ActivityPlacesRoute(props: ActivityPlacesRouteProps) {
 function ActivityPlacesBody({ state, userId, groupId, activityId, places, onAction, onOpenPlace, onSavePlace, onCreatePlacePoll, renderPlaceDetail, compactContext = false }: ActivityPlacesRouteProps) {
   const [view, setView] = useState<'route' | 'candidates'>('route');
   const [showCandidateMap, setShowCandidateMap] = useState(false);
+  const registration = useKakaoBusinessRegistration();
+  const [businessPicker, setBusinessPicker] = useState(false);
   const [picker, setPicker] = useState(false), [query, setQuery] = useState(''), [kind, setKind] = useState<PlaceKind | 'ALL'>('ALL');
   const [dayId, setDayId] = useState(''), [detail, setDetail] = useState<Place | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [status, setStatus] = useState('');
@@ -96,7 +101,7 @@ function ActivityPlacesBody({ state, userId, groupId, activityId, places, onActi
   const results = [...matching].sort((a, b) => Number(Boolean(region && `${b.area} ${b.address}`.includes(region))) - Number(Boolean(region && `${a.area} ${a.address}`.includes(region)))).slice(0, 12);
   const pins = [...new Map([...(venue ? [venue] : []), ...candidates].map(place => [place.id, place])).values()];
   const venueInformation = <div className="activity-venue-block"><div className="activity-venue"><MapPin size={19}/><div><small>만나는 장소</small>{venue ? <button type="button" onClick={() => openPlace(venue)}><strong>{venue.name}</strong><span>{venue.address || venue.area}</span></button> : <><strong>{venueTitle}</strong>{venueHint && <span>{venueHint}</span>}</>}</div>{directionsPlace && <GoogleDirectionsButton place={directionsPlace} className="activity-place-icon" iconOnly/>}</div>
-    {writable && onAction && <div className="activity-venue-tools"><button type="button" className="activity-venue-recommend" aria-expanded={assistantRevision !== null} onClick={() => setAssistantRevision(value => value === null ? activity.revision : null)}><Sparkles size={17} aria-hidden="true"/>{placeSearchAiAvailable ? 'AI로 만날 장소 찾기' : '만날 장소 추천받기'}</button>{onCreatePlacePoll && candidates.length > 1 && <button type="button" className="activity-venue-vote" onClick={onCreatePlacePoll}>투표로 함께 정하기</button>}</div>}
+    {writable && onAction && <div className="activity-venue-tools">{registration && <button type="button" className="activity-venue-recommend" aria-expanded={businessPicker} onClick={() => { setBusinessPicker(value => !value); setAssistantRevision(null); }}><Search size={17} aria-hidden="true"/>카카오 업체 검색</button>}<button type="button" className="activity-venue-recommend" aria-expanded={assistantRevision !== null} onClick={() => { setBusinessPicker(false); setAssistantRevision(value => value === null ? activity.revision : null); }}><Sparkles size={17} aria-hidden="true"/>{placeSearchAiAvailable ? 'AI로 만날 장소 찾기' : '만날 장소 추천받기'}</button>{onCreatePlacePoll && candidates.length > 1 && <button type="button" className="activity-venue-vote" onClick={onCreatePlacePoll}>투표로 함께 정하기</button>}</div>}
   </div>;
   return <section className={`activity-places${compactContext ? ' activity-places--compact-context' : ''}`} aria-label="약속 장소와 동선">
     <header className="activity-places-heading">
@@ -106,6 +111,14 @@ function ActivityPlacesBody({ state, userId, groupId, activityId, places, onActi
       </button>}
     </header>
     {compactContext ? <details className="activity-venue-details"><summary><MapPin size={16} aria-hidden="true"/><span>{directionsPlace ? '만나는 장소 안내·길찾기' : '만나는 장소 안내'}</span><ChevronDown size={16} aria-hidden="true"/></summary>{venueInformation}</details> : venueInformation}
+    {businessPicker && registration && writable && onAction && <section className="activity-venue-assistant" aria-label="카카오에서 약속 장소 찾기">
+      <div className="activity-picker-title"><h3>{canEdit ? '실제 만나는 장소 선택' : '실제 업체 제안'}</h3><button type="button" aria-label="카카오 업체 검색 닫기" onClick={() => setBusinessPicker(false)}><X size={18}/></button></div>
+      <KakaoBusinessSearch key={`${groupId}:${activityId}:${activity.revision}`} userId={userId} initialQuery={meetingSearch.region || group.region}
+        onLogin={() => {}} embedded allowSave={false} useLabel={canEdit ? '이곳으로 정하기' : '장소 제안하기'} onUsePlace={async place => {
+          if (await run({ ...base, type: canEdit ? 'SET_VENUE' : 'ADD_CANDIDATE', placeId: place.id }, `${place.name}${canEdit ? '을 만나는 장소로 정했어요.' : '을 후보로 제안했어요.'}`)) { setBusinessPicker(false); return null; }
+          return '현재 약속과 선택한 장소를 다시 확인해 주세요.';
+        }}/>
+    </section>}
     {assistantRevision !== null && writable && onAction && <section className="activity-venue-assistant" aria-label="만나는 장소 추천">
       <div className="activity-picker-title"><h3>{canEdit ? '만날 장소를 찾아 바로 정해요' : '함께 만날 장소를 제안해요'}</h3><button type="button" aria-label="만나는 장소 추천 닫기" onClick={() => setAssistantRevision(null)}><X size={18}/></button></div>
       {!canEdit && <p className="activity-venue-search-note">제안은 후보에만 담겨요. 약속 편집자가 만날 장소를 확정해요.</p>}
@@ -127,7 +140,7 @@ function ActivityPlacesBody({ state, userId, groupId, activityId, places, onActi
       <div className="activity-picker-title"><h3>어디에 갈까요?</h3><button type="button" aria-label="장소 찾기 닫기" onClick={() => setPicker(false)}><X size={18}/></button></div>
       <label className="activity-place-search"><Search size={17}/><input autoFocus value={query} onChange={event => setQuery(event.target.value)} placeholder="장소 이름·지역·주소 검색" aria-label="장소 검색"/></label>
       <div className="activity-kind-filter" role="group" aria-label="장소 종류">{(['ALL', 'FOOD', 'CAFE', 'STAY', 'LANDMARK', 'SHOP', 'LEISURE'] as const).map(value => <button type="button" key={value} aria-pressed={kind === value} onClick={() => setKind(value)}>{value === 'ALL' ? '전체' : kindNames[value]}</button>)}</div>
-      <p className="activity-place-muted">음식점·카페·숙소만으로도 약속을 만들 수 있어요.</p>
+      <p className="activity-place-muted">음식점·카페·숙소만으로도 약속을 만들 수 있어요.</p>{registration && <button type="button" className="activity-venue-select" onClick={() => { setBusinessPicker(true); setPicker(false); }}><Search size={16}/>카카오에서 실제 업체 찾기</button>}
       <div className="activity-picker-results">{results.map(place => { const added = activity.placeCandidateIds?.includes(place.id), isVenue = activity.venuePlaceId === place.id; return <div className="activity-picker-result" key={place.id}><button type="button" className="activity-result-info" onClick={() => openPlace(place)}><small>{kindNames[place.kind]}</small><strong>{place.name}</strong><span>{place.address || place.area}</span></button><div className="activity-result-controls">{canEdit && <button type="button" className="activity-venue-select" disabled={busy || isVenue} onClick={() => void run({ ...base, type: 'SET_VENUE', placeId: place.id }, `${place.name}을 만나는 장소로 정했어요.`)} aria-label={`${place.name} ${isVenue ? '만나는 장소' : '만날 곳으로'}`}><MapPinCheck size={16}/>{isVenue ? '만나는 장소' : '만날 곳으로'}</button>}<button type="button" className={canEdit ? 'activity-result-add' : 'activity-venue-select'} disabled={busy || added} onClick={() => void run({ ...base, type: 'ADD_CANDIDATE', placeId: place.id }, `${place.name}을 이 약속의 후보에 제안했어요.`)} aria-label={`${place.name} ${added ? '담은 후보' : canEdit ? '후보에 담기' : '장소 제안하기'}`}>{added ? <Check size={18}/> : <Plus size={18}/>}<span>{added ? '제안됨' : canEdit ? '후보 담기' : '장소 제안하기'}</span></button></div></div>; })}</div>
       {!results.length && <p className="activity-place-muted">조건에 맞는 공개 장소가 없어요. 다른 이름이나 지역을 검색해 주세요.</p>}
       {matching.length > results.length && <p className="activity-place-muted">{matching.length}곳 중 12곳 · 지역이나 지점명으로 좁혀 주세요.</p>}

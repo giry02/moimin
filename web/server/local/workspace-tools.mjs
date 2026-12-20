@@ -11,7 +11,7 @@ export const workspaceToolActions = new Set([
 ]);
 
 // The caller owns the transaction and publishes its change to the live session feed.
-export function createWorkspaceTools(db, { check, allowed, current, id, uuid, text, encode, validate, active, member, setVenueCoordinates, catalogPlaces }) {
+export function createWorkspaceTools(db, { check, allowed, current, id, uuid, text, encode, validate, active, member, setVenueCoordinates, catalogPlaces, shareBusinessPlace }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS workspace_tools (
       id TEXT PRIMARY KEY, gid TEXT NOT NULL REFERENCES clubs ON DELETE CASCADE, aid TEXT NOT NULL,
@@ -83,7 +83,7 @@ export function createWorkspaceTools(db, { check, allowed, current, id, uuid, te
   function pollInput(d, ctx, aid, actor) {
     const input = d.input;
     check(input && typeof input === 'object' && !Array.isArray(input) && Array.isArray(input.options) && input.options.length <= 12);
-    const places = input.options.some(option => option?.placeId) ? catalogPlaces() : [];
+    const places = input.options.some(option => option?.placeId) ? catalogPlaces(actor) : [];
     return {
       question: text(input.question,160,true), kind:input.kind, multiple:input.multiple, anonymous:input.anonymous,
       closesAt: input.closesAt === undefined ? undefined : text(input.closesAt,40),
@@ -96,6 +96,7 @@ export function createWorkspaceTools(db, { check, allowed, current, id, uuid, te
           groupId:ctx.group.id, activityId:aid || undefined, options:[{ id:'candidate',placeId }],
         }, 'candidate', places);
         check(place);
+        shareBusinessPlace(actor,ctx.group.id,placeId);
         return { placeId, label:text([place.name,place.address || place.area].filter(Boolean).join(' · ').slice(0,160).replace(/[\ud800-\udbff]$/u,''),160,true) };
       }),
     };
@@ -118,7 +119,7 @@ export function createWorkspaceTools(db, { check, allowed, current, id, uuid, te
     const {activity, state} = ctx;
     allowed(activity && canEditActivity(state,uid,activity));
     current(activity.revision === d.activityRevision && poll.revision === d.pollRevision && poll.confirmedOptionId === d.optionId);
-    const places = catalogPlaces();
+    const places = catalogPlaces(uid);
     let reviewed;
     try { reviewed = previewPollActivityApplication(state,uid,{groupId:g.id,activityId:activity.id,pollId:poll.id},places,at); }
     catch { current(false); }

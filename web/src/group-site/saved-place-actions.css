@@ -28,3 +28,6 @@
 .saved-place-use>p[role=alert] { color:var(--danger,#a33); }
 .saved-place-use>.saved-place-primary { border-color:var(--ink); background:var(--ink); color:#fff; }
 .saved-place-use>.saved-place-primary:disabled { opacity:.5; cursor:default; }
+.saved-place-new-group { display:grid; gap:8px; border-top:1px solid var(--line,#e5e5e1); padding-top:12px; }
+.saved-place-new-group label { display:grid; gap:6px; font-size:13px; font-weight:600; }
+.saved-place-new-group select { min-width:0; padding:10px; border:1px solid var(--line,#e5e5e1); border-radius:10px; font:inherit; }

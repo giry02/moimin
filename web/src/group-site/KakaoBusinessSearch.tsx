@@ -1,28 +1,45 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { MapPin, Search } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { Bookmark, Check, MapPin, Search } from 'lucide-react';
 import { isLocalBackend } from '../localBackend';
+import type { Place } from '../data';
 import GoogleDirectionsButton from '../GoogleDirectionsButton';
+import { useKakaoBusinessRegistration } from './kakaoBusinessRegistration';
 import './kakao-business-search.css';
 
 const categories = [
   ['', '전체'], ['FD6', '음식점'], ['CE7', '카페'], ['AD5', '숙소'], ['AT4', '명소'],
   ['CT1', '문화시설'], ['PK6', '주차장'], ['MT1', '마트'], ['CS2', '편의점'],
 ] as const;
+export type KakaoCategory = (typeof categories)[number][0];
 type Business = {
   providerId: string; name: string; category: string; categoryCode: string; address: string;
-  phone: string; lat: number; lng: number; url: string; distanceMeters?: number;
+  phone: string; lat: number; lng: number; url: string; distanceMeters?: number; selectionToken?: string;
 };
 type SearchResult = { source: 'KAKAO'; results: Business[]; page: number; hasMore: boolean; totalCount: number };
+interface Props {
+  userId: string; onLogin: () => void;
+  initialQuery?: string; initialCategory?: KakaoCategory; autoSearch?: boolean; embedded?: boolean;
+  onUsePlace?: (place: Place) => void | string | null | Promise<void | string | null>;
+  useLabel?: string; allowSave?: boolean;
+}
 
-export default function KakaoBusinessSearch({ userId, onLogin }: { userId: string; onLogin: () => void }) {
-  const [query, setQuery] = useState('');
-  const [category, setCategory] = useState<(typeof categories)[number][0]>('');
+export default function KakaoBusinessSearch({ userId, onLogin, initialQuery = '', initialCategory = '', autoSearch = false, embedded = false,
+  onUsePlace, useLabel = '약속에 사용', allowSave = true }: Props) {
+  const registration = useKakaoBusinessRegistration();
+  const fieldId = useId();
+  const [query, setQuery] = useState(initialQuery), [category, setCategory] = useState<KakaoCategory>(initialCategory);
   const [result, setResult] = useState<SearchResult | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState('');
+  const [loading, setLoading] = useState(false), [message, setMessage] = useState('');
   const [searched, setSearched] = useState({ query: '', category: '', page: 1 });
-  const pending = useRef<AbortController | null>(null);
-  useEffect(() => () => pending.current?.abort(), []);
+  const [choosing, setChoosing] = useState(''), [choiceError, setChoiceError] = useState(''), [savedIds, setSavedIds] = useState<string[]>([]);
+  const pending = useRef<AbortController | null>(null), selection = useRef<AbortController | null>(null);
+  const authenticated = registration?.userId === userId;
+  useEffect(() => () => { pending.current?.abort(); selection.current?.abort(); }, []);
+  useEffect(() => {
+    if (autoSearch && userId && initialQuery.trim()) {
+      void run(initialQuery, initialCategory);
+    }
+  }, [autoSearch, userId, initialQuery, initialCategory]);
 
   if (!isLocalBackend()) return <section className="kakao-business-search"><p>실시간 업체 검색은 클라우드 계정 서비스에서 이용할 수 있어요.</p><a className="business-link" href="https://spotinmoim-cloud.vercel.app/#business-search">클라우드 업체 검색 열기</a></section>;
   if (!userId) return <section className="kakao-business-search"><p>로그인하면 카카오맵에서 실제 업체를 검색할 수 있어요.</p><button className="business-primary" type="button" onClick={onLogin}>로그인</button></section>;
@@ -30,13 +47,12 @@ export default function KakaoBusinessSearch({ userId, onLogin }: { userId: strin
   async function run(value: string, code: string, page = 1) {
     const trimmed = value.trim();
     if (!trimmed) { setMessage('업체명이나 지역을 입력해 주세요.'); return; }
+    if (selection.current) return;
     pending.current?.abort();
     const request = new AbortController();
     pending.current = request;
     setSearched({ query: trimmed, category: code, page });
-    setLoading(true);
-    setMessage('');
-    setResult(null);
+    setLoading(true); setMessage(''); setChoiceError(''); setResult(null);
     try {
       const response = await fetch('/api/business/search', {
         method: 'POST', credentials: 'same-origin', signal: request.signal,
@@ -56,27 +72,52 @@ export default function KakaoBusinessSearch({ userId, onLogin }: { userId: strin
       if (pending.current === request && !request.signal.aborted) setLoading(false);
     }
   }
-  function submit(event: FormEvent) { event.preventDefault(); void run(query, category); }
+  function submit(event: FormEvent) { event.preventDefault(); event.stopPropagation(); void run(query, category); }
+  async function choose(business: Business, action: 'save' | 'use') {
+    if (!registration || !authenticated || selection.current || !business.selectionToken) return;
+    const request = new AbortController();
+    selection.current = request; setChoosing(business.providerId); setChoiceError('');
+    try {
+      const place = await registration.register(business.selectionToken, request.signal);
+      if (request.signal.aborted) return;
+      if (action === 'save') {
+        registration.save(place);
+        setSavedIds(ids => [...new Set([...ids, business.providerId])]);
+      } else {
+        const problem = await onUsePlace?.(place);
+        if (problem && !request.signal.aborted) setChoiceError(problem);
+      }
+    } catch (error) {
+      if (!request.signal.aborted) setChoiceError(error instanceof Error ? error.message : '업체를 등록하지 못했어요. 다시 검색해 주세요.');
+    } finally {
+      if (selection.current === request) { selection.current = null; if (!request.signal.aborted) setChoosing(''); }
+    }
+  }
 
-  return <section className="kakao-business-search" aria-label="카카오 업체 검색">
+  return <section className={`kakao-business-search${embedded ? ' kakao-business-search--embedded' : ''}`} aria-label="카카오 업체 검색">
     <form onSubmit={submit} className="business-form">
-      <label htmlFor="business-query">업체명 또는 지역·업종</label>
-      <div className="business-input-row"><input id="business-query" type="search" placeholder="예: 성수동 카페" value={query} maxLength={100} onChange={event => setQuery(event.target.value)} required/>
-        <button className="business-primary" type="submit" disabled={loading}><Search size={17} aria-hidden="true"/>검색</button></div>
-      <label htmlFor="business-category">업체 종류</label><select id="business-category" value={category} onChange={event => setCategory(event.target.value as typeof category)}>
+      <label htmlFor={`${fieldId}-query`}>업체명 또는 지역·업종</label>
+      <div className="business-input-row"><input id={`${fieldId}-query`} type="search" placeholder="예: 성수동 카페" value={query} maxLength={100} onChange={event => setQuery(event.target.value)} required/>
+        <button className="business-primary" type="submit" disabled={loading || Boolean(choosing)}><Search size={17} aria-hidden="true"/>검색</button></div>
+      <label htmlFor={`${fieldId}-category`}>업체 종류</label><select id={`${fieldId}-category`} value={category} onChange={event => setCategory(event.target.value as KakaoCategory)}>
         {categories.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select>
     </form>
     {loading && <p className="business-status" role="status"><span className="business-spinner" aria-hidden="true"/>카카오에서 업체를 찾고 있어요…</p>}
     {message && <div className="business-error" role="alert"><p>{message}</p>{searched.query && <button type="button" onClick={() => void run(searched.query, searched.category, searched.page)}>다시 검색</button>}</div>}
+    {choiceError && <p className="business-error" role="alert">{choiceError}</p>}
     {result && <>
       <header className="business-result-heading"><h3>검색 결과 {result.results.length}곳</h3><small>카카오맵 · 정확도순</small></header>
       {!result.results.length && <p className="business-status">검색 결과가 없어요. 지역이나 업종을 바꿔 보세요.</p>}
       <ul className="business-results">{result.results.map(place => <li key={place.providerId}>
         <div className="business-row"><span className="business-marker"><MapPin size={23} aria-hidden="true"/></span><div className="business-facts"><small>{place.category}</small><strong>{place.name}</strong><span>{place.address}</span>{place.phone && <a href={`tel:${place.phone}`}>{place.phone}</a>}</div></div>
+        {authenticated && place.selectionToken && (onUsePlace || allowSave) && <div className="business-actions business-actions--select">
+          {onUsePlace && <button type="button" className="business-primary" disabled={Boolean(choosing)} aria-label={`${place.name} ${useLabel}`} onClick={() => void choose(place, 'use')}>{choosing === place.providerId ? '등록 중…' : useLabel}</button>}
+          {allowSave && <button type="button" disabled={Boolean(choosing) || savedIds.includes(place.providerId)} onClick={() => void choose(place, 'save')} aria-label={`${place.name} 장소 저장`}>{savedIds.includes(place.providerId) ? <Check size={16}/> : <Bookmark size={16}/>} {savedIds.includes(place.providerId) ? '저장됨' : '장소 저장'}</button>}
+        </div>}
         <div className="business-actions"><GoogleDirectionsButton place={{ name: place.name, address: place.address, lat: place.lat, lng: place.lng }} label="길찾기"/>
           <a href={place.url} target="_blank" rel="noopener noreferrer">카카오맵 상세·후기</a></div>
       </li>)}</ul>
-      {(result.page > 1 || result.hasMore) && <nav className="business-pagination" aria-label="검색 결과 페이지"><button type="button" disabled={result.page <= 1 || loading} onClick={() => void run(searched.query, searched.category, result.page - 1)}>이전</button><span>{result.page} 페이지</span><button type="button" disabled={!result.hasMore || loading} onClick={() => void run(searched.query, searched.category, result.page + 1)}>다음</button></nav>}
+      {(result.page > 1 || result.hasMore) && <nav className="business-pagination" aria-label="검색 결과 페이지"><button type="button" disabled={result.page <= 1 || loading || Boolean(choosing)} onClick={() => void run(searched.query, searched.category, result.page - 1)}>이전</button><span>{result.page} 페이지</span><button type="button" disabled={!result.hasMore || loading || Boolean(choosing)} onClick={() => void run(searched.query, searched.category, result.page + 1)}>다음</button></nav>}
     </>}
   </section>;
 }

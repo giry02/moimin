@@ -9,6 +9,8 @@ import { requestPlaceAi } from './planningAiService';
 import { publicSearchAiEndpoint as endpoint } from './planningAiAvailability';
 import { placeAssistantPromptLimit, placeAssistantRegions, preparePlaceAssistant, type PlaceAssistantKind } from './placeAssistantModel';
 import { buildPlaceSearchPresentation, formatPlaceSearchDistance, placeSearchOriginOptions, type PlaceSearchSort } from './placeSearchPresentation';
+import KakaoBusinessSearch, { type KakaoCategory } from './group-site/KakaoBusinessSearch';
+import { useKakaoBusinessRegistration } from './group-site/kakaoBusinessRegistration';
 import './place-assistant.css';
 
 export interface PlaceAssistantSelection {
@@ -27,14 +29,31 @@ export interface PlaceAssistantSheetProps {
   savedPlaceHint?: string;
   onOpenPlace: (place: Place) => void; onClose: () => void;
   selection?: PlaceAssistantSelection;
+  onRegisteredPlace?: (place: Place) => void | string | null | Promise<void | string | null>;
 }
 type SearchRun = { type: 'idle' | 'busy' } | { type: 'error'; message: string }
   | { type: 'result'; mode: 'model' | 'catalog'; ids: string[]; criteriaKey: string };
 const emptyReferences: ReadonlyArray<HomeRegionReference> = [];
 const pageSize = 8;
 const sorts: Array<[PlaceSearchSort, string]> = [['RECOMMENDED', '추천순'], ['MATCH', '조건 맞는순'], ['DISTANCE', '가까운순'], ['NAME', '이름순']];
+const kakaoKinds: Partial<Record<PlaceAssistantKind, [KakaoCategory, string]>> = {
+  FOOD: ['FD6', '음식점'], CAFE: ['CE7', '카페'], STAY: ['AD5', '숙소'], LANDMARK: ['AT4', '명소'],
+  SHOP: ['', '쇼핑'], LEISURE: ['', '레저'],
+};
+function liveBusinessCriteria(prepared: ReturnType<typeof preparePlaceAssistant>) {
+  const kind = prepared.requestedKinds.length === 1 ? kakaoKinds[prepared.requestedKinds[0]] : undefined;
+  const locality = [...new Set([prepared.region, ...(prepared.localityLabels.length ? prepared.localityLabels : [prepared.district])].filter(Boolean))].join(' ');
+  const cuisine = /국밥|갈비|횟집|고깃집|한정식|브런치|초밥|파스타|치킨|중식|한식|일식|베이커리|디저트/.exec(prepared.prompt)?.[0];
+  // Kakao accepts a keyword, so retain the locality and a requested category or specific cuisine.
+  // Unverified preferences remain in the recommendation's confirmation notes.
+  const query = kind ? [locality, cuisine || kind[1]].filter(Boolean).join(' ') : prepared.prompt;
+  return { query: query.slice(0, 100), category: kind?.[0] || '' as KakaoCategory };
+}
 
-export default function PlaceAssistantSheet({ active, inline, autoSearch = false, places, references = emptyReferences, initialRegion, initialDistrict, initialPrompt, initialOriginId, initialKind='ALL', savedIds = [], onToggleSave, savedPlaceHint, onOpenPlace, onClose, selection }: PlaceAssistantSheetProps) {
+export default function PlaceAssistantSheet({ active, inline, autoSearch = false, places, references = emptyReferences, initialRegion, initialDistrict, initialPrompt, initialOriginId, initialKind='ALL', savedIds = [], onToggleSave, savedPlaceHint, onOpenPlace, onClose, selection, onRegisteredPlace }: PlaceAssistantSheetProps) {
+  const registration = useKakaoBusinessRegistration();
+  const [liveCriteria, setLiveCriteria] = useState<{ query: string; category: KakaoCategory; nonce: number } | null>(null);
+  const liveCounter = useRef(0);
   const promptId = useId();
   const [prompt, setPrompt] = useState(initialPrompt?.slice(0, placeAssistantPromptLimit) ?? '');
   const [region, setRegion] = useState(''), [kind, setKind] = useState<PlaceAssistantKind>(initialKind);
@@ -75,16 +94,24 @@ export default function PlaceAssistantSheet({ active, inline, autoSearch = false
     }
   }, [autoSearch, active, prepared, criteriaKey]);
   useEffect(() => () => { pending.current?.controller.abort(); pending.current = null; }, []);
-  useEffect(() => { selectionEpoch.current += 1; selectionLock.current=null; setSelectingId(''); setSelectionError(''); setFeedback(''); return () => { selectionEpoch.current += 1; selectionLock.current=null; }; }, [selection?.scopeKey]);
+  useEffect(() => { selectionEpoch.current += 1; selectionLock.current=null; setSelectingId(''); setSelectionError(''); setFeedback(''); setLiveCriteria(null); return () => { selectionEpoch.current += 1; selectionLock.current=null; }; }, [selection?.scopeKey]);
   useEffect(() => {
     if (pending.current && (!active || pending.current.key !== criteriaKey)) {
       pending.current.controller.abort(); pending.current = null; setRun({ type: 'idle' }); setEditing(true);
     }
     if (run.type === 'result' && run.criteriaKey !== criteriaKey) {
-      setRun({ type: 'idle' }); setEditing(true); setSelectedIds([]); setComparing(false); setMapOpen(false);
-      setFeedback('장소 정보나 조건이 바뀌었어요. 현재 조건으로 다시 찾아주세요.');
+      setSelectedIds([]); setComparing(false); setMapOpen(false);
+      // The signed-in catalogue can arrive just after a local recommendation finishes.
+      // Recalculate deterministic matches against the current catalogue; model rankings still require a new request.
+      if (run.mode === 'catalog' && !prepared.issue) {
+        setRun({ type: 'result', mode: 'catalog', ids: prepared.localPlaceIds, criteriaKey });
+        setFeedback('등록 장소 정보를 갱신했어요.');
+      } else {
+        setRun({ type: 'idle' }); setEditing(true);
+        setFeedback('장소 정보나 조건이 바뀌었어요. 현재 조건으로 다시 찾아주세요.');
+      }
     }
-  }, [active, criteriaKey, run]);
+  }, [active, criteriaKey, run, prepared]);
   useEffect(() => { if (result && active) queryRef.current?.scrollIntoView({block:'start'}); }, [result]);
   useEffect(() => {
     if (!active || !returnScroll.current) return;
@@ -100,7 +127,7 @@ export default function PlaceAssistantSheet({ active, inline, autoSearch = false
 
   function resetSearch() {
     pending.current?.controller.abort(); pending.current = null;
-    setRun({type:'idle'}); setAttempted(false); setEditing(true); setVisible(pageSize); setSelectedIds([]); setComparing(false); setMapOpen(false); setFeedback('');
+    setLiveCriteria(null); setRun({type:'idle'}); setAttempted(false); setEditing(true); setVisible(pageSize); setSelectedIds([]); setComparing(false); setMapOpen(false); setFeedback('');
   }
   function changePrompt(value: string) { resetSearch(); setPrompt(value); }
   function searchCatalog() {
@@ -110,6 +137,7 @@ export default function PlaceAssistantSheet({ active, inline, autoSearch = false
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (pending.current) return; setAttempted(true); setFeedback('');
     if (prepared.issue) return;
+    if (registration) setLiveCriteria({ ...liveBusinessCriteria(prepared), nonce: ++liveCounter.current });
     if (!endpoint || !prepared.candidateIds.length) { searchCatalog(); return; }
     const controller = new AbortController(), key = criteriaKey;
     pending.current = {controller, key}; setVisible(pageSize); setRun({type:'busy'});
@@ -157,11 +185,11 @@ export default function PlaceAssistantSheet({ active, inline, autoSearch = false
   }
   const selectionAction = (place: Place) => selection && <button type="button" className="place-assistant__select" aria-label={`${place.name} · ${selection.selectedIds?.includes(place.id)?'담김':selection.actionLabel?.(place)||selection.label}`} disabled={Boolean(selectingId) || selection.selectedIds?.includes(place.id)} onClick={() => void selectPlace(place)}>{selection.selectedIds?.includes(place.id) ? <><Check size={15}/>담김</> : selectingId === place.id ? '담는 중…' : selection.actionLabel?.(place) || selection.label}</button>;
   const useModel = Boolean(endpoint && prepared.candidateIds.length);
-  const submitLabel = run.type === 'busy' ? '장소 찾는 중…' : useModel ? 'AI 추천 받기' : '등록 장소로 찾기';
+  const submitLabel = run.type === 'busy' ? '장소 찾는 중…' : useModel ? 'AI 추천 받기' : registration ? '장소 추천 받기' : '등록 장소로 찾기';
   if (!active) return null;
   const content = <div ref={contentRef} className="place-assistant" data-has-results={Boolean(result)}>
     {selection && <p className="place-assistant__context"><MapPin size={16}/>{selection.contextLabel}<small>직접 고른 장소만 담아요.</small></p>}
-    {!result && <p className="place-assistant__intro">{endpoint ? '지역과 원하는 조건을 적으면 AI가 등록 장소에서 후보를 골라줘요.' : '지역과 원하는 조건을 문장으로 적으면 등록 장소에서 찾아요.'}</p>}
+    {!result && <p className="place-assistant__intro">{endpoint ? '지역과 원하는 조건을 적으면 AI가 등록 장소에서 후보를 골라줘요.' : registration ? '지역과 원하는 조건을 입력하면 등록 장소와 카카오 실제 업체를 찾아요.' : '지역과 원하는 조건을 문장으로 적으면 등록 장소에서 찾아요.'}</p>}
     {result && <div ref={queryRef} className="place-assistant__query"><Search size={18}/><div><strong>{prompt}</strong><small>{[scopeLabel, ...appliedKinds].filter(Boolean).join(' · ')}</small></div><button type="button" aria-expanded={editing} aria-controls={`${promptId}-form`} onClick={() => setEditing(value => !value)}><SlidersHorizontal size={17}/>{editing ? '접기' : '조건 수정'}</button></div>}
     <form id={`${promptId}-form`} className="place-assistant__form" hidden={!editing} onSubmit={submit}>
       <label htmlFor={promptId}>어떤 장소를 찾고 있나요?</label>
@@ -174,6 +202,12 @@ export default function PlaceAssistantSheet({ active, inline, autoSearch = false
     </form>
     {feedback && <p className="place-assistant__hint" role="status">{feedback}</p>}
     {selectionError && <p className="place-assistant__issue" role="alert">{selectionError}</p>}
+    {liveCriteria && registration && <section className="business-ai-live" aria-label="카카오 실시간 장소 후보">
+      <div className="business-scope-title"><h4>카카오 실시간 장소 후보</h4><p>지역과 업종을 기준으로 조회했어요. 영업·가격·예약·상세 조건은 업체에 확인해 주세요.</p></div>
+      <KakaoBusinessSearch key={`${registration.userId}:${liveCriteria.nonce}:${selection?.scopeKey || ''}`} userId={registration.userId} onLogin={() => {}}
+        embedded autoSearch initialQuery={liveCriteria.query} initialCategory={liveCriteria.category}
+        allowSave={!selection} useLabel={selection?.label || '약속에 사용'} onUsePlace={selection ? async place => selectionRef.current?.onSelect(place) : onRegisteredPlace}/>
+    </section>}
     <section ref={outputRef} className="place-assistant__output" aria-label="장소 추천 결과" aria-busy={run.type === 'busy'}>
       {run.type === 'busy' && <div className="place-assistant__message" role="status">지역과 요청에 맞는 장소를 찾고 있어요.</div>}
       {run.type === 'error' && <div className="place-assistant__message"><p role="alert">{run.message}</p><button type="button" onClick={searchCatalog}>등록 장소로 찾기</button></div>}
@@ -196,7 +230,7 @@ export default function PlaceAssistantSheet({ active, inline, autoSearch = false
             <div className="place-assistant__card-heading">
               <button type="button" className="place-assistant__open" data-place-open={place.id} aria-label={`${place.name} 상세 보기`} onClick={() => openPlace(place)}>
                 <span className="place-assistant__thumbnail"><MapPin size={24}/>{place.image && <img src={place.image} loading="lazy" alt="" onError={event => { event.currentTarget.hidden = true; }}/>}<span className="place-assistant__rank" aria-label={`결과 순서 ${index + 1}번째`}>{index + 1}</span></span>
-                <span className="place-assistant__copy"><small>{interestKindLabels[place.kind]} · {place.area}</small><strong>{place.name}</strong>{row.distanceKm !== null && <span className="place-assistant__distance">{formatPlaceSearchDistance(row.distanceKm)}</span>}{availableOrigin && row.distanceKm === null && <span>거리 확인 전</span>}</span>
+                <span className="place-assistant__copy"><small>{interestKindLabels[place.kind]} · {place.area}{place.source === 'KAKAO' && ' · 카카오맵'}</small><strong>{place.name}</strong>{row.distanceKm !== null && <span className="place-assistant__distance">{formatPlaceSearchDistance(row.distanceKm)}</span>}{availableOrigin && row.distanceKm === null && <span>거리 확인 전</span>}</span>
                 <ChevronRight size={16} aria-hidden="true"/>
               </button>
               {onToggleSave && <button type="button" className="place-assistant__save" aria-label={`${place.name} ${saved ? '보관함에서 제거' : '보관함에 저장'}`} aria-pressed={saved} onClick={() => onToggleSave(place.id)}><Bookmark size={20} fill={saved ? 'currentColor' : 'none'}/></button>}

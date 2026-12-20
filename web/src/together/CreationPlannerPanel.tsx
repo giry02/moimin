@@ -16,6 +16,8 @@ import { selectCreationAiCandidates } from './creationAiCandidates';
 import GroupLocalityFields from './GroupLocalityFields';
 import { groupLocalityIssues, parseGroupLocality } from './groupRegions';
 import type { GroupTopic } from './model';
+import KakaoBusinessSearch from '../group-site/KakaoBusinessSearch';
+import { useKakaoBusinessRegistration } from '../group-site/kakaoBusinessRegistration';
 import './creation-planner.css';
 
 export interface CreationPlannerLocalDraft extends CreationPreviewDraft { phase: 'INPUT' | 'DRAFT'; prompt: string; preferredRegion?: string }
@@ -24,6 +26,7 @@ export interface CreationPlannerPanelProps {
   initial?: Partial<CreationBrief>;
   initialPrompt?: string;
   initialName?: string;
+  initialVenue?: Place;
   initialSampleDraft?: boolean;
   allowedPurposes?: CreationPurpose[];
   submitLabel?: string;
@@ -56,7 +59,8 @@ type AiSuggestion = { brief: CreationBrief; plan: CreationPlan | null; groupDraf
 type DayChange = { count: number; patch: Partial<CreationBrief> };
 
 /** One click produces a page-memory draft. Only the explicit final save invokes the parent. */
-export default function CreationPlannerPanel({ places, initial, initialPrompt = '', initialName, initialSampleDraft = false, allowedPurposes, submitLabel, reviewOptions, cancelLabel = '취소', previewOnly = false, onLoginRequired, resumeDraft, resumeLocalDraft, onDraftChange, onCreateEmptyTrip, onReview, onCancel }: CreationPlannerPanelProps) {
+export default function CreationPlannerPanel({ places, initial, initialPrompt = '', initialName, initialVenue, initialSampleDraft = false, allowedPurposes, submitLabel, reviewOptions, cancelLabel = '취소', previewOnly = false, onLoginRequired, resumeDraft, resumeLocalDraft, onDraftChange, onCreateEmptyTrip, onReview, onCancel }: CreationPlannerPanelProps) {
+  const registration = useKakaoBusinessRegistration();
   const planningEndpoint = initialSampleDraft ? '' : configuredEndpoint;
   const availablePlaces = useMemo(() => previewOnly ? creationPreviewCatalog(places) : places, [places, previewOnly]);
   const choices = purposes.filter(item => !allowedPurposes || allowedPurposes.includes(item.id));
@@ -68,8 +72,18 @@ export default function CreationPlannerPanel({ places, initial, initialPrompt = 
     // The same-account editor keeps even invalid values for correction and the full 2,000-character note.
     return { ...checked, brief: structuredClone(resumeLocalDraft.brief), groupDraft: resumeLocalDraft.groupDraft && structuredClone(resumeLocalDraft.groupDraft) };
   });
-  const [sample] = useState(() => initialSampleDraft && !restored && !resumeLocalDraft && context.purpose
-    ? prepareQuickCreation({ purpose: context.purpose, prompt: initialPrompt, preferPromptRegion: true }, availablePlaces) : null);
+  const [sample] = useState(() => {
+    if (initialVenue) {
+      const input = { ...context, region: initialVenue.area || publicPlaceRegion(initialVenue, []), locationUndecided: false };
+      const catalog = [...availablePlaces.filter(place => place.id !== initialVenue.id), initialVenue];
+      const draft = prepareQuickCreation({ purpose: 'MEETUP', prompt: initialVenue.name, name: `${initialVenue.name} 약속`, initial: input }, catalog);
+      if (draft.plan) draft.plan = refreshCreationPlan(draft.brief, { ...draft.plan, placeIds: [initialVenue.id], days: [{ day: 1, placeIds: [initialVenue.id] }] }, catalog);
+      draft.brief.locationUndecided = false;
+      return draft;
+    }
+    return initialSampleDraft && !restored && !resumeLocalDraft && context.purpose
+      ? prepareQuickCreation({ purpose: context.purpose, prompt: initialPrompt, preferPromptRegion: true }, availablePlaces) : null;
+  });
   const [phase, setPhase] = useState<'INPUT' | 'DRAFT'>(restored || sample ? 'DRAFT' : resumeLocalDraft?.phase ?? 'INPUT');
   const [prompt, setPrompt] = useState(restored?.brief.prompt ?? resumeLocalDraft?.prompt ?? (initialPrompt || initial?.prompt || ''));
   const [brief, setBrief] = useState<CreationBrief>(() => restored?.brief ?? resumeLocalDraft?.brief ?? sample?.brief ?? interpretCreationPrompt(initialPrompt || initial?.prompt || '', {
@@ -81,6 +95,7 @@ export default function CreationPlannerPanel({ places, initial, initialPrompt = 
   const [pendingDays, setPendingDays] = useState<DayChange | null>(null);
   const [picker, setPicker] = useState<{ day: number; replaceId?: string; asVenue?: boolean } | null>(null);
   const [venueAssistantOpen, setVenueAssistantOpen] = useState(false);
+  const [businessPickerOpen, setBusinessPickerOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [placeKind, setPlaceKind] = useState<Place['kind'] | 'ALL'>('ALL');
   const [error, setError] = useState(restored && !restored.ready ? `공개 자료나 조건이 바뀌었어요. ${restored.issues.join(' ')}` : '');
@@ -171,21 +186,21 @@ export default function CreationPlannerPanel({ places, initial, initialPrompt = 
       next.plan = refreshCreationPlan(next.brief, { ...next.plan, placeIds, days: [{ day: 1, placeIds }] }, availablePlaces);
     }
     setBrief(next.brief); setPlan(next.plan); setGroupDraft(next.groupDraft);
-    setActiveDay(1); setPicker(null); setVenueAssistantOpen(false); setPendingDays(null); setModelApplied(false); setPhase('DRAFT');
+    setActiveDay(1); setPicker(null); setVenueAssistantOpen(false); setBusinessPickerOpen(false); setPendingDays(null); setModelApplied(false); setPhase('DRAFT');
     setError(next.issues.join(' '));
     headingRef.current?.scrollIntoView({ block: 'start', behavior: 'instant' });
     return next;
   };
 
-  const openAppointmentPlace = (mode: 'manual' | 'assistant') => {
-    if (phase === 'DRAFT' && (mode === 'manual' ? picker?.asVenue : venueAssistantOpen)) {
-      setPicker(null); setVenueAssistantOpen(false);
+  const openAppointmentPlace = (mode: 'manual' | 'assistant' | 'business') => {
+    if (phase === 'DRAFT' && (mode === 'manual' ? picker?.asVenue : mode === 'assistant' ? venueAssistantOpen : businessPickerOpen)) {
+      setPicker(null); setVenueAssistantOpen(false); setBusinessPickerOpen(false);
       return;
     }
     if (phase === 'INPUT' && !makeDraft(true)) return;
     setSearch(''); setPlaceKind('ALL');
     setPicker(mode === 'manual' ? { day: 1, asVenue: true } : null);
-    setVenueAssistantOpen(mode === 'assistant');
+    setVenueAssistantOpen(mode === 'assistant'); setBusinessPickerOpen(mode === 'business');
   };
 
   const updateBrief = (patch: Partial<CreationBrief>) => {
@@ -200,11 +215,11 @@ export default function CreationPlannerPanel({ places, initial, initialPrompt = 
     if (groupDraft && patch.region !== undefined) setGroupDraft({ ...groupDraft, region: patch.region });
   };
   const updateGroup = (patch: Partial<CreationGroupDraft>) => { invalidateModel(); setGroupDraft(current => current ? { ...current, ...patch } : current); };
-  const updatePlan = (next: CreationPlan, nextBrief = brief) => {
+  const updatePlan = (next: CreationPlan, nextBrief = brief, currentCatalog = availablePlaces) => {
     invalidateModel();
     const withLocation = { ...nextBrief, locationUndecided: !next.placeIds.length };
     if (next.placeIds.some(id => !plan?.placeIds.includes(id))) setModelApplied(false);
-    setBrief(withLocation); setPlan(refreshCreationPlan(withLocation, next, availablePlaces));
+    setBrief(withLocation); setPlan(refreshCreationPlan(withLocation, next, currentCatalog));
   };
   const updateTopics = (topic: GroupTopic, selected: boolean) => {
     const topics = [...new Set(selected ? [...selectedTopics, topic] : selectedTopics.filter(id => id !== topic))];
@@ -274,14 +289,16 @@ export default function CreationPlannerPanel({ places, initial, initialPrompt = 
   };
   const chooseAppointmentPlace = (place: Place): string | null => {
     const firstDay = plan?.days[0];
-    const region = brief.region.trim() || publicPlaceRegion(place, []);
-    if (!plan || !firstDay || !creationCatalogPlaces({ region }, availablePlaces).some(item => item.id === place.id)) {
-      return '현재 지역의 공개 장소를 다시 선택해 주세요.';
+    const candidateCatalog = place.source === 'KAKAO' && registration ? [...availablePlaces.filter(item => item.id !== place.id), place] : availablePlaces;
+    let region = brief.region.trim() || publicPlaceRegion(place, []);
+    if (place.source === 'KAKAO' && !creationCatalogPlaces({ region }, candidateCatalog).some(item => item.id === place.id)) region = place.area;
+    if (!plan || !firstDay || !creationCatalogPlaces({ region }, candidateCatalog).some(item => item.id === place.id)) {
+      return '현재 지역의 장소를 다시 선택해 주세요.';
     }
     const remaining = plan.placeIds.includes(place.id) ? firstDay.placeIds.filter(id => id !== place.id) : firstDay.placeIds.slice(1);
     const days = plan.days.map((row, index) => ({ ...row, placeIds: index === 0 ? [place.id, ...remaining] : row.placeIds.filter(id => id !== place.id) }));
-    updatePlan({ ...plan, days, placeIds: days.flatMap(row => row.placeIds) }, { ...brief, region });
-    setPicker(null); setVenueAssistantOpen(false); setSearch('');
+    updatePlan({ ...plan, days, placeIds: days.flatMap(row => row.placeIds) }, { ...brief, region }, candidateCatalog);
+    setPicker(null); setVenueAssistantOpen(false); setBusinessPickerOpen(false); setSearch('');
     return null;
   };
   const pickPlace = (id: string) => {
@@ -427,6 +444,7 @@ export default function CreationPlannerPanel({ places, initial, initialPrompt = 
   const appointmentPlaceActions = <div className="cplan-two cplan-venue-actions" role="group" aria-label="만나는 장소 정하기">
     <button type="button" aria-expanded={Boolean(picker?.asVenue)} onClick={() => openAppointmentPlace('manual')}><MapPin size={16} aria-hidden="true"/>장소 직접 선택</button>
     <button type="button" aria-expanded={venueAssistantOpen} onClick={() => openAppointmentPlace('assistant')}><Sparkles size={16} aria-hidden="true"/>AI 장소 추천</button>
+    {registration && <button type="button" aria-expanded={businessPickerOpen} onClick={() => openAppointmentPlace('business')}><MapPin size={16} aria-hidden="true"/>카카오 업체 검색</button>}
   </div>;
 
   const placeSequence = (ids: string[]) => ids.map(id => publicById.get(id)?.name ?? '공개 정보 확인 필요').join(' → ') || '장소 미정';
@@ -545,6 +563,8 @@ export default function CreationPlannerPanel({ places, initial, initialPrompt = 
               <summary><span>{venueId ? '만나는 장소 바꾸기' : '직접 고르거나 다른 장소 추천받기'}</span><ChevronDown size={17}/></summary>
               {appointmentPlaceActions}
             </details>
+            {businessPickerOpen && registration && <KakaoBusinessSearch userId={registration.userId} onLogin={() => {}} embedded
+              initialQuery={brief.region || ''} allowSave={false} useLabel="이곳으로 정하기" onUsePlace={chooseAppointmentPlace}/>}
             {venueAssistantOpen && <AppointmentPlaceSearch key={brief.region} places={brief.region ? catalog : publicPlaces} prompt={brief.prompt}
               region={appointmentLocality?.region || undefined} district={appointmentLocality?.district || undefined} selectedId={venueId} onSelect={chooseAppointmentPlace}/>}
           </>}
@@ -556,7 +576,7 @@ export default function CreationPlannerPanel({ places, initial, initialPrompt = 
               <details className="cplan-place-options"><summary aria-label={`${place.name} 편집`}>편집<ChevronDown size={15}/></summary><div><button type="button" onClick={() => { setPicker({ day: day.day, replaceId: id }); setSearch(''); }}>다른 장소</button>{plan.days.length > 1 && <label className="cplan-sr-only" htmlFor={`${regionId}-${id}`}>옮길 DAY</label>}{plan.days.length > 1 && <select id={`${regionId}-${id}`} aria-label={`${place.name} 옮길 DAY`} value={day.day} onChange={event => movePlace(id, Number(event.target.value))}>{plan.days.map(row => <option value={row.day} key={row.day}>DAY {row.day}</option>)}</select>}<button type="button" aria-label={`${place.name} 빼기`} onClick={() => removePlace(id)}><Trash2 size={16}/></button></div></details>
             </>}/> : <article key={id} className="cplan-invalid-place"><p>공개 정보가 바뀐 장소가 있어요. 다시 선택하거나 빼 주세요.</p><button type="button" onClick={() => removePlace(id)}>이 장소 빼기</button></article>;
           }) : <div className="cplan-empty"><MapPin size={24}/><strong>장소는 나중에 정해도 괜찮아요.</strong><p>{isTrip && brief.region && !plan.placeIds.length ? '자동으로 담긴 등록 장소가 없어요. 장소를 직접 고르거나 지역·조건을 바꿔 주세요.' : '음식점·카페·숙소를 담으면 방문 순서로 이어져요.'}</p></div>}</div>}
-          {(!isAppointment || hasPlaces) && <button type="button" className="cplan-add-place" onClick={() => { setPicker({ day: day?.day ?? 1 }); setVenueAssistantOpen(false); setSearch(''); }}><Plus size={17}/>{isAppointment ? '방문 장소 더하기' : '장소 추가'}</button>}
+          {(!isAppointment || hasPlaces) && <button type="button" className="cplan-add-place" onClick={() => { setPicker({ day: day?.day ?? 1 }); setVenueAssistantOpen(false); setBusinessPickerOpen(false); setSearch(''); }}><Plus size={17}/>{isAppointment ? '방문 장소 더하기' : '장소 추가'}</button>}
           {plan.placeIds.some(id => !catalogById.has(id)) && <div className="cplan-change-confirm"><p>지역이나 공개 정보가 바뀌었어요. 담은 장소를 유지한 채 확인 중이에요.</p><button type="button" onClick={clearPlaces}>담은 장소 비우고 장소 미정으로</button></div>}
           {picker && <section className="cplan-replace" aria-label="등록 장소 선택">
             <div className="cplan-replace-head"><div><h4>{picker.asVenue ? '만나는 장소 직접 선택' : picker.replaceId ? '바꿀 장소' : '함께 갈 장소'}</h4><small>{!picker.asVenue && `DAY ${picker.day} · `}{brief.region || '활동 지역을 먼저 선택해 주세요.'}</small></div><button type="button" className="cplan-icon" aria-label="장소 선택 닫기" onClick={() => setPicker(null)}><X size={18}/></button></div>

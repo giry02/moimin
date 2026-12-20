@@ -40,6 +40,7 @@ public final class MainActivity extends NativeUi {
     private String route="home", topic="", region="", district="", search="", placeSearch="", placeKind="", mineKind="";
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private volatile KoreanSearch model;
+    private long catalogRevision;
     private SharedPreferences prefs;
     private NativeAccount.Session account;
     private String authOrigin = "";
@@ -161,6 +162,7 @@ public final class MainActivity extends NativeUi {
     }
 
     private void loadAccountPlaces(NativeAccount.Session session) {
+        final long requestedRevision=catalogRevision;
         new Thread(() -> {
             final JSONArray places;
             try {
@@ -175,16 +177,37 @@ public final class MainActivity extends NativeUi {
             }
             if (rows(places).size() != places.length()) return;
             runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed() || NativeAccount.current != session) return;
-                if (places.toString().equals(state.optString("places"))) return;
-                put(state, "places", places);
-                save();
+                if (isFinishing() || isDestroyed() || NativeAccount.current != session || requestedRevision!=catalogRevision) return;
+                if (!replaceCatalog(places)) return;
                 if ((route.equals("places") || route.equals("saved")) && !(getCurrentFocus() instanceof EditText)) {
                     refresh();
                 }
             });
         }, "MoiminPlaceCatalog").start();
     }
+    boolean replaceCatalog(JSONArray places) {
+        if (places == null || places.length() == 0 || rows(places).size() != places.length()) return false;
+        for (JSONObject place : rows(places)) if (place.optString("id").isEmpty() || place.optString("name").isEmpty()) return false;
+        if (places.toString().equals(state.optString("places"))) return false;
+        catalogRevision++;
+        put(state,"places",places);
+        save();
+        return true;
+    }
+    void rememberBusiness(JSONObject place, boolean bookmark) {
+        String id=place.optString("id");
+        if (!id.startsWith("kakao-") || place.optString("name").isEmpty()) return;
+        JSONArray updated=new JSONArray();
+        for(JSONObject existing:rows("places"))if(!id.equals(existing.optString("id")))updated.put(existing);
+        updated.put(place);
+        catalogRevision++;
+        put(state,"places",updated);
+        if(bookmark && !has(bookmarks(),id))bookmarks().put(id);
+        save();
+    }
+    NativeBusinessSearch businessSearch() { return new NativeBusinessSearch(this,account,io); }
+    boolean canSearchBusinesses() { return account!=null && account==NativeAccount.current; }
+    List<JSONObject> rankBusinesses(String query,List<JSONObject> candidates) { return rankCandidates(query,true,"",candidates); }
     private JSONObject read(String name)throws Exception{return new JSONObject(new String(KoreanSearch.read(getAssets().open(name)),StandardCharsets.UTF_8));}
     private void shiftReviewDates(){
         long delta=ChronoUnit.DAYS.between(LocalDate.parse(state.optString("today")),today());
@@ -302,6 +325,7 @@ public final class MainActivity extends NativeUi {
         if(tabs.contains(next)){history.clear();}
         else{history.add(route);if(history.size()>32)history.remove(0);}
         route=next;refresh();
+        if(account!=null && ("places".equals(next)||"saved".equals(next)))loadAccountPlaces(account);
     }
     private String sharedTabScope(String target) {
         String[] parts = target.split(":", -1);
@@ -348,7 +372,7 @@ public final class MainActivity extends NativeUi {
             case "settlement":showSettlement(id,key.length>2?key[2]:"");break;
             case "calendar":calendar();break;
             case "places":browse(true);break;
-            case "businesses":new NativeBusinessSearch(this, account, io).show();break;
+            case "businesses":businessSearch().show();break;
             case "place":place(id);break;
             case "saved":savedPlaces();break;
             case "newgroup":if(signedIn())planner.group();else login();break;
@@ -1002,7 +1026,7 @@ public final class MainActivity extends NativeUi {
         }
         return text.toString();
     }
-    private String requestedKind(String query){
+    String requestedKind(String query){
         String[] terms={"명소|관광지|랜드마크|산책|공원","음식점|식당|맛집|한식|일식|중식|양식","카페|커피|찻집|베이커리","숙소|숙박|호텔|리조트|펜션","쇼핑|백화점|아울렛","레저|액티비티"};
         String found="";
         for(int i=0;i<terms.length;i++)if(Pattern.compile(terms[i]).matcher(query).find()){
@@ -1124,11 +1148,17 @@ public final class MainActivity extends NativeUi {
         List<JSONObject> list=ranked(places?placeSearch:search,places,places?placeKind:"");
         list.removeIf(x->places?!placeKind.isEmpty()&&!placeKind.equals(x.optString("kind")):
                 !matchesGroupFilter(x));
-        LinearLayout resultHeader=section(page,(places?"장소 ":"공개 모임 ")+list.size()+(places?"곳":"개"),"초기화",()->{
+        boolean liveBusinesses=places && canSearchBusinesses() && !placeSearch.isEmpty();
+        if(liveBusinesses) {
+            LinearLayout live=col();page.addView(live,MATCH,WRAP);
+            businessSearch().recommend(live,placeSearch,placeKind,null,null);
+            gap(page,14);line(page);gap(page,10);
+        }
+        LinearLayout resultHeader=section(page,(places?(liveBusinesses?"등록·저장 장소 ":"장소 "):"공개 모임 ")+list.size()+(places?"곳":"개"),"초기화",()->{
             if(places){placeSearch="";placeKind="";}else{topic="";subtopic="";region="";district="";search="";}refresh();
         });
         resultHeader.setMinimumHeight(dp(44));
-        if(list.isEmpty()){gap(page,20);page.addView(txt("조건에 맞는 결과가 없어요.\n지역이나 검색어를 바꿔보세요.",15,GRAY,false));return;}
+        if(list.isEmpty()){gap(page,16);page.addView(txt(liveBusinesses?"등록된 추천 장소가 없어요.":"조건에 맞는 결과가 없어요.\n지역이나 검색어를 바꿔보세요.",15,GRAY,false));return;}
         more(page,list,0,places);
     }
     private void more(LinearLayout page,List<JSONObject> list,int offset,boolean places){
@@ -1443,7 +1473,18 @@ public final class MainActivity extends NativeUi {
             gap(page,16);
         }
         page.addView(txt(placeLabel(p.optString("kind"))+"  ·  "+p.optString("area"),13,RED,true));gap(page,4);page.addView(txt(p.optString("name"),23,INK,true));gap(page,8);
-        page.addView(txt(p.optString("address"),14,GRAY,false));gap(page,16);page.addView(txt(p.optString("description"),15,INK,false));gap(page,24);
+        page.addView(txt(p.optString("address"),14,GRAY,false));gap(page,16);page.addView(txt(p.optString("description"),15,INK,false));
+        if("KAKAO".equals(p.optString("source"))){
+            gap(page,8);page.addView(txt("정보 제공 · 카카오맵",12,GRAY,false));
+            String phone=p.optString("phone");if(!phone.isEmpty())page.addView(link(phone,INK,()->{
+                try{startActivity(new Intent(Intent.ACTION_DIAL,Uri.fromParts("tel",phone,null)));}catch(ActivityNotFoundException ignored){toast("전화 앱을 열 수 없어요.");}
+            }),MATCH,WRAP);
+            Uri detail=Uri.parse(p.optString("url"));
+            if("https".equals(detail.getScheme())&&"place.map.kakao.com".equals(detail.getHost()))page.addView(link("카카오맵 상세·후기 보기",INK,()->{
+                try{startActivity(new Intent(Intent.ACTION_VIEW,detail));}catch(ActivityNotFoundException ignored){toast("카카오맵 상세를 열 수 없어요.");}
+            }),MATCH,WRAP);
+        }
+        gap(page,24);
         LinearLayout actions=row();boolean saved=has(bookmarks(),id);
         TextView b=btn(saved?"저장됨":"장소 저장",false,()->{togglePlace(id);refresh();});withIcon(b,saved?"circlecheck":"bookmark",saved?RED:INK,17);
         actions.addView(b,fill());gap(actions,8);TextView nav=btn("길찾기",true,()->map(p,p.optString("name")));withIcon(nav,"navigation",WHITE,17);actions.addView(nav,fill());page.addView(actions,MATCH,WRAP);
@@ -1453,7 +1494,7 @@ public final class MainActivity extends NativeUi {
             option(page,"star",rating.optInt("rating")+"점  ·  "+post.optString("title"),clean(post.optString("body").split("\n")[0]),()->go("board:"+post.optString("groupId")));
         }
     }
-    private void chooseAppointment(JSONObject place){
+    void chooseAppointment(JSONObject place){
         if(shared!=null){shared.offerPlace(place);return;}
         List<JSONObject> items=events("",true);items.removeIf(a->!editable(a));
         ArrayList<String> labels=new ArrayList<>();labels.add("+ 새 약속 만들기");

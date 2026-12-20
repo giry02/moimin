@@ -26,3 +26,10 @@
 .business-actions > * { flex:1; min-width:0; text-align:center; }
 .business-pagination { display:flex; align-items:center; justify-content:space-between; gap:8px; }
 @media(prefers-reduced-motion:reduce) { .business-spinner { animation:none; } }
+.kakao-business-search--embedded { padding:10px 0 0; }
+.kakao-business-search .business-actions--select > button { flex:1; white-space:normal; }
+.kakao-business-search .business-actions > * { overflow-wrap:anywhere; }
+.business-scope-title { display:grid; gap:4px; }
+.business-scope-title h4 { margin:0; font-size:16px; }
+.business-scope-title p { margin:0; font-size:13px; color:var(--muted,#6f6f69); line-height:1.45; }
+.business-ai-live { border-top:1px solid var(--line,#e5e5e1); padding-top:14px; margin-top:16px; }

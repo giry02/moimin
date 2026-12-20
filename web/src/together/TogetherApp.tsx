@@ -158,6 +158,8 @@ interface Props {
   onLoginForGroupCreation?: () => void;
   groupCreationRequest?: { id: string; actor: string; route: string } | null;
   onGroupCreationRequestHandled?: (id: string) => void;
+  venueCreationRequest?: { id: string; actorId: string; groupId: string; place: Place } | null;
+  onVenueCreationRequestHandled?: (id: string) => void;
   myRegionLabel?: string; onManageMyRegions?: () => void; onUseMyRegion?: () => void;
   calendarView?: CalendarView; onCalendarViewChange?: (view: CalendarView) => void;
 }
@@ -233,7 +235,7 @@ export function sharedAppointmentFields(activity: TogetherActivity): Record<stri
     venuePlaceId: activity.venuePlaceId, cover: activity.cover, journey: activity.journey };
 }
 
-export default function TogetherApp({ repository: suppliedRepository, cloudGroups, showDirectoryTabs = true, conversationAlert, onConversationAlertHandled, route, onNavigate, onBack, viewer, onLogin, places, journeys, onOpenJourney, onSavePlace, onCopyJourney, onCreateJournal, journalShareRequest, onJournalShareRequestHandled, decisionRequest, onDecisionRequestHandled, personalRouteRequest, onPersonalRouteRequestHandled, memberRecordRequest, onMemberRecordRequestHandled, onCreateTemporaryRoom, onSharePublicGroup, onSharedSource, sourceRoomLinks, onCreatePersonalPlan, onStartPersonalPlan, tripStartTitle: suppliedTripTitle, onTripStartTitleChange, onLoginForGroupCreation, groupCreationRequest, onGroupCreationRequestHandled, discoveryFilters, onDiscoveryFiltersChange, reviewRepository, myRegionLabel, onManageMyRegions, onUseMyRegion, calendarView, onCalendarViewChange }: Props) {
+export default function TogetherApp({ repository: suppliedRepository, cloudGroups, showDirectoryTabs = true, conversationAlert, onConversationAlertHandled, route, onNavigate, onBack, viewer, onLogin, places, journeys, onOpenJourney, onSavePlace, onCopyJourney, onCreateJournal, journalShareRequest, onJournalShareRequestHandled, decisionRequest, onDecisionRequestHandled, personalRouteRequest, onPersonalRouteRequestHandled, memberRecordRequest, onMemberRecordRequestHandled, onCreateTemporaryRoom, onSharePublicGroup, onSharedSource, sourceRoomLinks, onCreatePersonalPlan, onStartPersonalPlan, tripStartTitle: suppliedTripTitle, onTripStartTitleChange, onLoginForGroupCreation, groupCreationRequest, onGroupCreationRequestHandled, venueCreationRequest, onVenueCreationRequestHandled, discoveryFilters, onDiscoveryFiltersChange, reviewRepository, myRegionLabel, onManageMyRegions, onUseMyRegion, calendarView, onCalendarViewChange }: Props) {
   useConsumerDensity();
   const groupAiSearchMemory = useRef<GroupAiSearchMemory | null>(null);
   const repository = useMemo(() => suppliedRepository ?? (import.meta.env.DEV && reviewRepository ? reviewRepository : createTogetherRepository(viewer?.id ?? '', viewer?.name ?? '', places)), [suppliedRepository, viewer?.id, reviewRepository]);
@@ -282,6 +284,8 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
     };
   });
   const [creationInitial, setCreationInitial] = useState<Partial<CreationBrief>>(creationBoot.initial);
+  const [creationInitialVenue, setCreationInitialVenue] = useState<Place | undefined>();
+  const handledVenueCreation = useRef('');
   const [creationResume, setCreationResume] = useState<CreationPreviewDraft | undefined>(() => peekCreationHandoff(viewer?.id || '', route));
   const [creationRequestId, setCreationRequestId] = useState(creationBoot.requestId);
   const [creationGroupId, setCreationGroupId] = useState('');
@@ -727,6 +731,7 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
       setPreparedCreationRoute('');
       return;
     }
+    setCreationInitialVenue(undefined);
     setCreationInitial({ region: [discoveryFilters?.region, discoveryFilters?.district, discoveryFilters?.neighborhood].filter(Boolean).join(' ') });
     const remembered = pageCreationDraftMemory.read(uid, directDraftScope(route));
     setCreationRequestId(remembered?.requestId || togetherId('creation'));
@@ -735,12 +740,15 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
     setCreationTarget(remembered?.target || (directCreationPurpose === 'TRIP' ? 'PERSONAL' : 'TOGETHER'));
     setPreparedCreationRoute(JSON.stringify([uid, route]));
   }, [route, uid]);
-  const beginCreation = (initial: Partial<CreationBrief>, returnTo: Modal | null = null) => {
+  const beginCreation = (initial: Partial<CreationBrief>, returnTo: Modal | null = null, venue?: Place) => {
     if (!requireUser()) return;
     if (returnTo && modal !== returnTo && returnTo !== 'planning') setForm({});
     const firstIdea = initial.purpose !== 'GROUP' ? group?.introduction.split('첫 활동 아이디어 · 일정 미정\n')[1]?.trim() || '' : '';
     setCreationInitial({ region: activity?.journey?.region || [group?.region, group?.discovery?.district, group?.discovery?.neighborhood].filter(Boolean).join(' ') || [discoveryFilters?.region, discoveryFilters?.district, discoveryFilters?.neighborhood].filter(Boolean).join(' '), ...initial, prompt: initial.prompt?.trim() || firstIdea });
-    const remembered = pageCreationDraftMemory.read(uid, modalDraftScope(initial.purpose, returnTo));
+    const scope = modalDraftScope(initial.purpose, returnTo);
+    if (venue) pageCreationDraftMemory.remove(uid, scope);
+    setCreationInitialVenue(venue);
+    const remembered = pageCreationDraftMemory.read(uid, scope);
     setCreationRequestId(remembered?.requestId || togetherId('creation'));
     setCreationGroupId(initial.purpose !== 'GROUP' && group && group.spaceType !== 'ACTIVITY' ? group.id : '');
     setCreationReturn(returnTo);
@@ -748,6 +756,13 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
     setError('');
     setModal('creation');
   };
+  useEffect(() => {
+    if (!venueCreationRequest || venueCreationRequest.actorId !== uid || venueCreationRequest.groupId !== group?.id
+      || route !== `group-${group.id}` || handledVenueCreation.current === venueCreationRequest.id || !member || group.archived) return;
+    handledVenueCreation.current = venueCreationRequest.id;
+    beginCreation({ purpose: 'MEETUP', region: venueCreationRequest.place.area, prompt: venueCreationRequest.place.name }, null, venueCreationRequest.place);
+    onVenueCreationRequestHandled?.(venueCreationRequest.id);
+  }, [venueCreationRequest, uid, route, group?.id, member, group?.archived]);
   const mutate = (recipe: (draft: TogetherState) => void, success?: string) => {
     try { const ok = repository.update(recipe); if (!ok) { setError(repository.getError() || '저장하지 못했어요. 입력을 유지했으니 다시 시도해 주세요.'); return false; } if (success) setToast(success); setError(''); return true; }
     catch (reason) { setError(reason instanceof Error ? reason.message : '처리하지 못했어요. 다시 시도해 주세요.'); return false; }
@@ -792,6 +807,17 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
     const props: RoomBusinessWorkspaceProps = {
       state, userId: uid, groupId: selectedGroup.id, activityId: selectedActivity?.id, places, onSavePlace, initialTab,
       onAddCandidate: writable ? (placeId, revision) => addScopedPlace(selectedScope, placeId, revision, '이 공간의 장소 후보로 담았어요.') : undefined,
+      onUseBusiness: writable ? async registered => {
+        if (selectedActivity) {
+          const eligible = canEditActivity(state, uid, selectedActivity);
+          const type = eligible ? 'SET_VENUE' : 'ADD_CANDIDATE';
+          if (await changeActivityPlace({ type, groupId: selectedGroup.id, activityId: selectedActivity.id, expectedRevision: selectedActivity.revision, placeId: registered.id }, eligible ? '만나는 장소로 정했어요.' : '장소 후보로 제안했어요.')) { setModal(null); return null; }
+          return '약속을 다시 확인해 주세요.';
+        }
+        beginCreation({ purpose: 'MEETUP', region: registered.area, prompt: registered.name }, null, registered);
+        return null;
+      } : undefined,
+      businessUseLabel: selectedActivity ? canEditActivity(state, uid, selectedActivity) ? '이곳으로 정하기' : '장소 제안하기' : '이 장소로 약속 만들기',
       onSaveFeedback: (scope, input) => mutate(draft => { checkScope(scope); upsertPlaceFeedback(draft, uid, scope, input, places); }, '우리 모임의 업체 평가를 저장했어요.'),
       onWithdrawFeedback: (scope, revision) => mutate(draft => { checkScope(scope); withdrawPlaceFeedback(draft, uid, scope, revision); }, '내 업체 평가를 철회했어요.'),
       onSaveMenu: (scope, input) => mutate(draft => { checkScope(scope); savePlaceMenu(draft, uid, scope, input, places); }, '확인한 메뉴·가격 정보를 공유했어요.'),
@@ -921,14 +947,14 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
     const directTripEntry = purpose === 'TRIP' && route === 'together-plan-trip' && !reportSampleMode && Boolean(onStartPersonalPlan);
     const samplePrompt = reportSampleMode && route === 'together-plan-group' ? '부산에서 바다 사진을 찍고 산책하는 모임을 만들고 싶어요. 처음 참여하는 분도 환영해요.'
       : reportSampleMode && route === TRIP_DRAFT_ROUTE ? '부산 해운대구에서 가족 4명이 1박 2일 여행을 해요. 산책하고 점심 먹은 뒤 카페에 가고 싶어요.' : '';
-    return <CreationPlannerPanel key={`${uid}:${currentCreationScope}:${creationRequestId}`} places={places} initial={initial}
+    return <CreationPlannerPanel key={`${uid}:${currentCreationScope}:${creationRequestId}`} places={places} initial={initial} initialVenue={creationInitialVenue}
       initialName={backToTripStart || directTripEntry ? tripStartTitle : undefined} initialPrompt={samplePrompt || (backToTripStart || directTripEntry ? tripStartTitle : '')} initialSampleDraft={Boolean(samplePrompt)}
       onCreateEmptyTrip={directTripEntry && onStartPersonalPlan ? request => {
         const ok = onStartPersonalPlan(request);
         if (ok) { pageCreationDraftMemory.remove(uid, currentCreationScope); changeTripStartTitle(''); }
         return ok;
       } : undefined}
-      resumeLocalDraft={remembered?.draft}
+      resumeLocalDraft={creationInitialVenue ? undefined : remembered?.draft}
       onDraftChange={draft => { if (creationAccount.current === uid) pageCreationDraftMemory.write(uid, currentCreationScope, { draft, requestId: remembered?.requestId || creationRequestId, target: creationTarget }); }}
       previewOnly={!viewer} resumeDraft={viewer && creationAccount.current === uid && !creationGroupId && isCreationPlannerRoute(route) ? creationResume : undefined}
       onLoginRequired={draft => { if (!viewer && holdCreationHandoff(route, draft)) onLogin(); }}
