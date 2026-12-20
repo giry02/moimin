@@ -72,7 +72,7 @@ export function createSettlements(db,{check,member,replacePhoto}) {
   function current(gid, aid, uid) {
     const {club,profile,event} = scope(gid,aid,uid);
     const canEdit = profile.temporaryRoom?.disposition !== 'TRASH'
-      && (club.owner === uid || event && (event.leadId === uid || event.editorIds.includes(uid)));
+      && (club.owner === uid || profile.managerIds?.includes(uid) || event && (event.leadId === uid || event.editorIds.includes(uid)));
     const roster = members.all(Number(['HOBBY','GUIDE'].includes(profile.kind)),gid)
       .filter(person => !event || event.leadId === person.id || event.participants[person.id] === 'JOINED');
     const stored = readRow.get(gid,aid);

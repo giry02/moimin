@@ -1,6 +1,6 @@
+import { listenLoopback } from './helpers/listen-loopback.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { createAuth } from '../server/local/auth.mjs';
@@ -22,8 +22,7 @@ async function fixture(t, options = {}) {
     await auth.handle(req, res, req.url, body ? JSON.parse(body) : undefined);
     if (res.localsAccountSessionsRevokedUserId) revocations.push(res.localsAccountSessionsRevokedUserId);
   });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
+  await listenLoopback(server);
   t.after(async () => {
     await new Promise(resolve => server.close(resolve));
     db.close();

@@ -6,7 +6,8 @@ param(
     [ValidateRange(1024,65535)][int]$ApiPort = 8793,
     [ValidateRange(1024,65535)][int]$ModelPort = 11435,
     [ValidateRange(1024,65535)][int]$WebPort = 5217,
-    [switch]$RetrievalOnly
+    [switch]$RetrievalOnly,
+    [switch]$RefreshCatalog
 )
 
 $ErrorActionPreference = 'Stop'
@@ -59,7 +60,7 @@ foreach ($name in $settings.Keys) {
 }
 Push-Location -LiteralPath $project
 try {
-    if (-not (Test-Path -LiteralPath $catalog -PathType Leaf)) {
+    if ($RefreshCatalog -or -not $PSBoundParameters.ContainsKey('PublicCatalogFile') -or -not (Test-Path -LiteralPath $catalog -PathType Leaf)) {
         & node.exe web/server/exportPlanningCatalog.mjs $catalog
         if ($LASTEXITCODE -ne 0) { throw 'Public place catalog export failed. Run npm ci first.' }
     }
@@ -69,6 +70,7 @@ try {
         Write-Host "Starting RAG API at http://127.0.0.1:$ApiPort with model $modelAlias. Ctrl+C to stop."
     }
     Write-Host 'For Vite, set VITE_MOIMIN_BACKEND=local, VITE_ACCOUNT_REVIEW_MODE=0 and'
+    if (-not $RetrievalOnly) { Write-Host 'VITE_PLANNING_AI_ENDPOINT=/api/planning-ai, VITE_CHAT_AI_ENDPOINT=/api/chat-ai and' }
     Write-Host "SPOTLOG_DEV_API_TARGET=http://127.0.0.1:$ApiPort; use --host 127.0.0.1 --port $WebPort."
     & node.exe web/server/local/server.mjs
     if ($LASTEXITCODE -ne 0) { throw "Local API exited with code $LASTEXITCODE." }

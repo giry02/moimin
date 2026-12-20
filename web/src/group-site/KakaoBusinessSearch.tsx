@@ -40,7 +40,8 @@ export default function KakaoBusinessSearch({ userId, onLogin, initialQuery = ''
   const [result, setResult] = useState<SearchResult | null>(null);
   const [loading, setLoading] = useState(false), [message, setMessage] = useState('');
   const [searched, setSearched] = useState({ query: '', category: '', page: 1 });
-  const [choosing, setChoosing] = useState(''), [choiceError, setChoiceError] = useState(''), [savedIds, setSavedIds] = useState<string[]>([]);
+  const [choosing, setChoosing] = useState(''), [choiceError, setChoiceError] = useState('');
+  const savedIds = registration?.savedPlaceIds ?? [];
   const pending = useRef<AbortController | null>(null), selection = useRef<AbortController | null>(null);
   const authenticated = registration?.userId === userId;
   useEffect(() => () => { pending.current?.abort(); selection.current?.abort(); }, []);
@@ -100,8 +101,8 @@ export default function KakaoBusinessSearch({ userId, onLogin, initialQuery = ''
       const place = await registration.register(business.selectionToken, request.signal);
       if (request.signal.aborted) return;
       if (action === 'save') {
-        registration.save(place);
-        setSavedIds(ids => [...new Set([...ids, business.providerId])]);
+        await registration.save(place);
+        if (request.signal.aborted) return;
       } else {
         const problem = await onUsePlace?.(place);
         if (problem && !request.signal.aborted) setChoiceError(problem);
@@ -132,7 +133,7 @@ export default function KakaoBusinessSearch({ userId, onLogin, initialQuery = ''
         {onPickPosition && <div className="business-actions"><button type="button" className="business-primary" aria-label={`${place.name} 거리 기준으로 선택`} onClick={() => onPickPosition({name:place.name,lat:place.lat,lng:place.lng})}>거리 기준으로 선택</button></div>}
         {authenticated && place.selectionToken && (onUsePlace || allowSave) && <div className="business-actions business-actions--select">
           {onUsePlace && <button type="button" className="business-primary" disabled={Boolean(choosing)} aria-label={`${place.name} ${useLabel}`} onClick={() => void choose(place, 'use')}>{choosing === place.providerId ? '등록 중…' : useLabel}</button>}
-          {allowSave && <button type="button" disabled={Boolean(choosing) || savedIds.includes(place.providerId)} onClick={() => void choose(place, 'save')} aria-label={`${place.name} 장소 저장`}>{savedIds.includes(place.providerId) ? <Check size={16}/> : <Bookmark size={16}/>} {savedIds.includes(place.providerId) ? '저장됨' : '장소 저장'}</button>}
+          {allowSave && <button type="button" disabled={Boolean(choosing) || savedIds.includes('kakao-'+place.providerId)} onClick={() => void choose(place, 'save')} aria-label={`${place.name} 장소 저장`}>{savedIds.includes('kakao-'+place.providerId) ? <Check size={16}/> : <Bookmark size={16}/>} {savedIds.includes('kakao-'+place.providerId) ? '저장됨' : '장소 저장'}</button>}
         </div>}
         <div className="business-actions"><GoogleDirectionsButton place={{ name: place.name, address: place.address, lat: place.lat, lng: place.lng }} label="길찾기"/>
           <a href={place.url} target="_blank" rel="noopener noreferrer">카카오맵 상세·후기</a></div>

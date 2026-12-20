@@ -1,3 +1,4 @@
+import { listenLoopback } from './helpers/listen-loopback.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -25,7 +26,7 @@ async function fixture(t, ai) {
     groups: [{ name: 'Do not seed this group' }], members: [{ email: 'not-imported@example.test' }],
   }));
   const api = createLocalApi({ directory, origin: browserOrigin, publicCatalogFile, ai });
-  await new Promise(resolve => api.server.listen(0, '127.0.0.1', resolve));
+  await listenLoopback(api.server);
   t.after(async () => { await api.close(); rmSync(directory, { recursive: true, force: true }); });
   const base = 'http://127.0.0.1:' + api.server.address().port;
   function call(path, data, cookie, headers = {}) {

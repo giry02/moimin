@@ -2,6 +2,7 @@ import type { Place } from '../data';
 import { placeAssistantPromptLimit, preparePlaceAssistant } from '../placeAssistantModel.ts';
 import { creationBriefTopics, creationCatalogPlaces, type CreationBrief } from './creationPlanner.ts';
 import { parseGroupLocality } from './groupRegions.ts';
+import { isInPlanningLocality } from '../planningConditions.ts';
 
 const namedPlace = (prompt: string, name: string) => {
   const literal = name.normalize('NFKC').trim().replace(/\s+/gu, ' ').replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
@@ -19,6 +20,7 @@ export function selectCreationAiCandidates(brief: CreationBrief, places: Place[]
   const city = creationCatalogPlaces({ region: locality.region }, places);
   const prompt = [brief.prompt, brief.notes].filter(Boolean).join(' ').normalize('NFKC').replace(/\s+/gu, ' ').trim();
   const requested = new Set<Place['kind']>(), excluded = new Set<Place['kind']>(), districts = new Set<string>();
+  const districtLabels = new Set<string>();
   let hasFocusedSearch = false;
   const namedLodging = new Set<string>();
   const specificScopes: Array<Set<string>> = [];
@@ -32,6 +34,7 @@ export function selectCreationAiCandidates(brief: CreationBrief, places: Place[]
     scope.requestedKinds.forEach(kind => requested.add(kind));
     scope.excluded.forEach(kind => excluded.add(kind));
     if (scope.district) districts.add(scope.district);
+    scope.constraints.localityLabels.forEach(label => districtLabels.add(label));
     if (scope.cultureRequested && scope.eligiblePlaces.some(place=>place.kind==='LANDMARK')) requested.add('LANDMARK');
     if (scope.specificTerms.length || scope.cultureRequested) specificScopes.push(new Set(scope.eligiblePlaces.map(place=>place.id)));
     const named = scope.eligiblePlaces.filter(place => namedPlace(phrase, place.name));
@@ -39,8 +42,9 @@ export function selectCreationAiCandidates(brief: CreationBrief, places: Place[]
     named.filter(place => place.kind === 'STAY').forEach(place => namedLodging.add(place.id));
   }
   if (districts.size > 1) return [];
-  const district = [...districts][0];
-  const districtIds = district ? new Set(preparePlaceAssistant({ prompt: `${district}에서 만날 장소`, region: locality.region }, city).eligiblePlaces.map(place => place.id)) : null;
+  // Reuse the verified locality labels instead of constructing a second natural-language
+  // query. Ordinary verbs such as '만날' may be interpreted as literal venue names.
+  const districtIds = districts.size ? new Set(city.filter(place => isInPlanningLocality(place, [...districtLabels])).map(place => place.id)) : null;
   const filtered = base.filter(place => !excluded.has(place.kind) && (!requested.size || requested.has(place.kind))
     && (place.kind !== 'STAY' || requested.has('STAY') || namedLodging.has(place.id))
     && (!districtIds || districtIds.has(place.id)) && specificScopes.every(scope=>scope.has(place.id)));

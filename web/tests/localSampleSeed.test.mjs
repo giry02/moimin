@@ -1,3 +1,4 @@
+import { listenLoopback } from './helpers/listen-loopback.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -45,7 +46,7 @@ test('the bundled sample survives in SQLite and the account API serves each grou
   await api.close();
 
   api = createLocalApi({ directory: database });
-  await new Promise(done => api.server.listen(0, '127.0.0.1', done));
+  await listenLoopback(api.server);
   const origin = 'http://127.0.0.1:' + api.server.address().port;
   async function call(path, body, token, expected = 200) {
     const response = await fetch(origin + '/api/' + path, {
@@ -109,6 +110,12 @@ test('the bundled sample survives in SQLite and the account API serves each grou
   const next = { ...family, p_activity_id: 'sample-family-next' };
   const familyWorkspace = await rpc('workspace_feed', next, member);
   assert.equal(familyWorkspace.activities[0].meetingPoint, '부산역 2번 출구');
+  assert.equal(familyWorkspace.activities[0].kind, 'TRIP');
+  api.db.prepare("UPDATE appointments SET payload=json_remove(payload,'$.kind') WHERE id=?").run('sample-family-next');
+  const overview = (await rpc('workspace_feed', family, member)).activities.find(activity => activity.id === 'sample-family-next');
+  assert.equal(overview.kind, 'TRIP');
+  assert.equal(overview.journey, undefined);
+  assert.equal((await rpc('workspace_feed', next, member)).activities[0].kind, 'TRIP');
   assert.ok(familyWorkspace.activities[0].date >= '2027-01-01');
   const place = familyWorkspace.activities[0].journey.days.flatMap(day => day.places).find(place => place.image);
   assert.match((await call(place.image.slice(5), undefined, member)).headers.get('content-type'), /^image\//);

@@ -1,31 +1,92 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Check, ChevronDown, UserRound } from 'lucide-react';
 import type { TogetherState } from './model';
 import { MemberAvatar } from './GroupMembersPanel';
 import { TogetherPhotoPicker } from './ReviewPostComposer';
 import { selectMemberProfile, type MemberPresentationInput } from './memberProfile';
-import { getOwnRoomProfilePresets } from './roomIdentity';
+import { getOwnRoomProfilePresets, type RoomProfilePreset } from './roomIdentity';
+import { MAX_PHOTO_FILE_BYTES, readTogetherPhoto } from './contentMedia';
 import './member-profile.css';
 
-export function SharedRoomAvatarEditor({ name, groupName, avatar, onCancel, onSave }: {
-  name: string; groupName: string; avatar: string; onCancel: () => void; onSave: (url: string) => Promise<boolean>;
+export function SharedRoomAvatarEditor({ name, groupName, avatar, presets, viewerId, onCancel, onSave }: {
+  name: string; groupName: string; avatar: string; presets: RoomProfilePreset[]; viewerId: string; onCancel: () => void; onSave: (url: string, nickname: string) => Promise<boolean>;
 }) {
   const [photo, setPhoto] = useState(avatar);
+  const [nickname, setNickname] = useState(name);
   const [saving, setSaving] = useState(false);
+  const [loadingProfile, setLoadingProfile] = useState(false);
+  const [profileStatus, setProfileStatus] = useState('');
+  const [serverPresets, setServerPresets] = useState<RoomProfilePreset[]>([]);
+  useEffect(() => {
+    const controller = new AbortController();
+    const load = async () => {
+      try {
+        const response = await fetch('/api/rpc/moimin_room_profile_presets', {
+          method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal: controller.signal,
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'Spotlog', 'X-Moimin-Actor': viewerId }, body: '{}',
+        });
+        if (!response.ok) return;
+        const result: unknown = await response.json();
+        if (!controller.signal.aborted && Array.isArray(result) && result.length <= 8) setServerPresets(result.filter((item): item is RoomProfilePreset =>
+          typeof item?.nickname === 'string' && item.nickname.length <= 40 && !/[\u0000-\u001f\u007f]/u.test(item.nickname)
+          && typeof item.avatar === 'string' && (item.avatar === '' || /^\/api\/media\/[a-f0-9-]{36}$/i.test(item.avatar))));
+      } catch { /* The profiles already available in this session remain selectable. */ }
+    };
+    void load();
+    return () => controller.abort();
+  }, [viewerId]);
+  const choices = [...new Map([...serverPresets, ...presets].map(preset => [JSON.stringify([preset.nickname, preset.avatar]), preset])).values()]
+    .filter(preset => preset.nickname !== name || preset.avatar !== avatar).slice(0, 8);
+  const reuse = async (preset: RoomProfilePreset) => {
+    if (saving || loadingProfile) return;
+    if (preset.nickname.trim()) setNickname(preset.nickname);
+    setProfileStatus('');
+    if (!preset.avatar) {
+      setProfileStatus('이전에 쓴 이름을 불러왔어요. 지금 사진은 유지해요.');
+      return;
+    }
+    if (preset.avatar === avatar) {
+      setPhoto(preset.avatar);
+      setProfileStatus('이전에 쓴 프로필을 불러왔어요. 저장하면 이 모임에 적용돼요.');
+      return;
+    }
+    setLoadingProfile(true);
+    try {
+      const scopedMedia = /^\/api\/media\/[a-f0-9-]{36}$/i.test(preset.avatar);
+      if (!scopedMedia && !preset.avatar.startsWith('data:image/')) throw new Error('unavailable');
+      const response = await fetch(preset.avatar, { credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(8000) });
+      if (!response.ok || Number(response.headers.get('content-length')) > MAX_PHOTO_FILE_BYTES) throw new Error('unavailable');
+      const blob = await response.blob();
+      setPhoto(await readTogetherPhoto(new File([blob], 'profile-photo', { type: blob.type }), 'AVATAR'));
+      setProfileStatus('닉네임과 사진을 불러왔어요. 저장하면 이 모임에도 별도로 적용돼요.');
+    } catch {
+      setProfileStatus('이전 사진을 가져오지 못했어요. 현재 사진은 유지하고 이름만 불러왔어요.');
+    } finally { setLoadingProfile(false); }
+  };
+  const busy = saving || loadingProfile;
   return <form className="tg-form tg-member-profile-editor" onSubmit={async event => {
     event.preventDefault();
-    if (saving || photo === avatar) return;
+    if (busy || !nickname.trim() || photo === avatar && nickname.trim() === name) return;
     setSaving(true);
-    try { await onSave(photo); } finally { setSaving(false); }
+    try { await onSave(photo, nickname.trim()); } finally { setSaving(false); }
   }}>
     <div className="tg-member-profile-editor__context"><UserRound size={18}/><div><strong>{groupName}</strong><span>이 모임의 대화와 멤버 목록에 표시돼요.</span></div></div>
+    {choices.length > 0 && <details className="tg-profile-presets">
+      <summary>이전에 쓴 프로필<ChevronDown size={17} aria-hidden="true"/></summary>
+      <ul>{choices.map((preset, index) => <li key={index}><button type="button" disabled={busy} aria-label={`${preset.nickname || '사진만 있는 프로필'} 불러오기`} onClick={() => void reuse(preset)}>
+        <MemberAvatar name={preset.nickname || '사진 프로필'} avatar={preset.avatar}/><span>{preset.nickname || '사진만 있는 프로필'}</span>
+      </button></li>)}</ul>
+    </details>}
+    {loadingProfile && <p role="status">이전 사진을 불러오는 중…</p>}
+    {profileStatus && <p role="status" className="tg-profile-presets__status">{profileStatus}</p>}
     <section className="tg-member-profile-editor__photo">
-      <MemberAvatar name={name} avatar={photo} large/>
-      <div><TogetherPhotoPicker purpose="AVATAR" disabled={saving} label={photo ? '사진 바꾸기' : '내 사진 등록'} onSelect={setPhoto}/>
-      {photo && <button type="button" className="tg-text-button" disabled={saving} onClick={() => setPhoto('')}>사진 빼기</button>}</div>
+      <MemberAvatar name={nickname || name} avatar={photo} large/>
+      <div><TogetherPhotoPicker purpose="AVATAR" disabled={busy} label={photo ? '사진 바꾸기' : '내 사진 등록'} onSelect={setPhoto}/>
+      {photo && <button type="button" className="tg-text-button" disabled={busy} onClick={() => setPhoto('')}>사진 빼기</button>}</div>
     </section>
+    <label>이 모임에서 사용할 이름<input aria-label="모임 닉네임" required maxLength={40} value={nickname} onChange={event => setNickname(event.target.value)} disabled={busy}/></label>
     <div className="tg-member-profile-editor__actions"><button type="button" disabled={saving} onClick={onCancel}>취소</button>
-      <button type="submit" className="tg-primary" disabled={saving || photo === avatar}><Check size={17}/>{saving ? '저장 중…' : '사진 저장'}</button></div>
+      <button type="submit" className="tg-primary" disabled={busy || !nickname.trim() || photo === avatar && nickname.trim() === name}><Check size={17}/>{saving ? '저장 중…' : '프로필 저장'}</button></div>
   </form>;
 }
 

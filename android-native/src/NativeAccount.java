@@ -59,6 +59,18 @@ final class NativeAccount {
             http.setReadTimeout(35000);
             return new JSONObject(postText(http,body,128*1024));
         }
+        JSONObject planningDraft(JSONObject body) throws Exception {
+            if(this!=current)throw new Failure(401);
+            HttpURLConnection http=connect("/api/planning-ai");
+            http.setReadTimeout(45000);
+            JSONObject response=new JSONObject(postText(http,body,48000));
+            if(response.optInt("schemaVersion")!=1 || !body.getString("requestId").equals(response.optString("requestId"))
+                    || !body.getString("feature").equals(response.optString("feature")) || !"LLM".equals(response.optString("source")))
+                throw new IOException("Invalid planning response");
+            if("INSUFFICIENT_DATA".equals(response.optString("status")))return null;
+            if(!"READY".equals(response.optString("status")))throw new IOException("Invalid planning result");
+            return response.getJSONObject("result");
+        }
         Object read(String path, JSONObject body) throws Exception {
             try {
                 return request(path, body);
@@ -92,6 +104,22 @@ final class NativeAccount {
             try {
                 return new JSONArray(responseText(http, 6 * 1024 * 1024));
             } finally { http.disconnect(); }
+        }
+        JSONArray bookmarks(JSONObject action) throws Exception {
+            JSONObject response;
+            if(action==null){
+                HttpURLConnection http=get("/api/places/bookmarks","application/json");
+                try{response=new JSONObject(responseText(http,512*1024));}finally{http.disconnect();}
+            }else response=(JSONObject)request("/api/places/bookmarks",action);
+            JSONArray ids=response.getJSONArray("placeIds");
+            java.util.Set<String> unique=new java.util.HashSet<>();
+            if(ids.length()>1000)throw new IOException("Invalid bookmark list");
+            for(int index=0;index<ids.length();index++){
+                Object value=ids.get(index);
+                if(!(value instanceof String)||!((String)value).matches("[A-Za-z0-9_-]{1,180}")||!unique.add((String)value))
+                    throw new IOException("Invalid bookmark ID");
+            }
+            return ids;
         }
         void close(boolean delete, String password) throws Exception {
             JSONObject body = new JSONObject();

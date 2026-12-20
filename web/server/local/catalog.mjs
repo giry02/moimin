@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 
 const kinds = new Set(['LANDMARK', 'FOOD', 'CAFE', 'STAY', 'SHOP', 'LEISURE']);
 const fields = ['id', 'name', 'kind', 'area', 'address', 'image', 'description', 'duration', 'imageCredit', 'imageSourceUrl', 'imageLicenseUrl'];
@@ -7,8 +7,8 @@ const imagePath = value => typeof value === 'string' && /^\/?media\/catalog\/[A-
 
 export function seedPublicPlaces(db, filename) {
   if (!filename) return;
-  const existing = db.prepare("SELECT 1 FROM sample_catalog WHERE section='places'");
-  if (existing.get()) return;
+  const existing = db.prepare("SELECT payload FROM sample_catalog WHERE section='places'").get();
+  if (existing && !existsSync(filename)) return;
   const info = statSync(filename);
   if (!info.isFile() || info.size > 10 * 1024 * 1024) throw new Error('Invalid public place catalog.');
   const exported = JSON.parse(readFileSync(filename, 'utf8'));
@@ -34,6 +34,31 @@ export function seedPublicPlaces(db, filename) {
       place.lng = row.lng;
     }
     places.push(place);
+  }
+  if (existing) {
+    const current = JSON.parse(existing.payload);
+    const published = new Map(places.map(place => [place.id, place]));
+    // Older planning exports omitted addresses and the coordinate verification flag.
+    // Repair matching built-in records using the newly exported public metadata.
+    // Preserve full existing records and all other sources, including provider places.
+    let changed = false;
+    for (const place of current) {
+      const source = published.get(place.id);
+      if (!source || source.name !== place.name || source.kind !== place.kind || source.area !== place.area) continue;
+      if (!place.address && source.address) { place.address = source.address; changed = true; }
+      const missingCoordinates = !Number.isFinite(place.lat) || !Number.isFinite(place.lng);
+      const sameCoordinates = place.lat === source.lat && place.lng === source.lng;
+      if (place.locationVerified !== true && source.locationVerified && (missingCoordinates || sameCoordinates)) {
+        Object.assign(place, { lat: source.lat, lng: source.lng, locationVerified: true });
+        changed = true;
+      }
+    }
+    if (changed) {
+      const payload = JSON.stringify(current);
+      if (Buffer.byteLength(payload) > 2_000_000) throw new Error('Invalid public place catalog size.');
+      db.prepare("UPDATE sample_catalog SET payload=? WHERE section='places'").run(payload);
+    }
+    return;
   }
   const payload = JSON.stringify(places);
   if (!places.length || Buffer.byteLength(payload) > 2_000_000) throw new Error('Invalid public place catalog size.');

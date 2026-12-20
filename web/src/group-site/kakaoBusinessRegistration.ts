@@ -4,8 +4,9 @@ import type { Place } from '../data';
 /** Active only for an authenticated account in the shared group service. */
 export interface KakaoBusinessRegistration {
   userId: string;
+  savedPlaceIds: readonly string[];
   register: (selectionToken: string, signal: AbortSignal) => Promise<Place>;
-  save: (place: Place) => void;
+  save: (place: Place) => Promise<void>;
 }
 
 export const KakaoBusinessRegistrationContext = createContext<KakaoBusinessRegistration | null>(null);

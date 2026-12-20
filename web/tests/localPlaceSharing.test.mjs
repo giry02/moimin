@@ -1,3 +1,4 @@
+import { listenLoopback } from './helpers/listen-loopback.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -11,7 +12,7 @@ async function fixture(t) {
   const directory = mkdtempSync(join(tmpdir(), 'moimin-place-sharing-'));
   const errors = [];
   const api = createLocalApi({ directory, onError: error => errors.push(error) });
-  await new Promise(done => api.server.listen(0, '127.0.0.1', done));
+  await listenLoopback(api.server);
   t.after(async () => {
     await api.close();
     rmSync(directory, { recursive: true, force: true });

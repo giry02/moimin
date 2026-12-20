@@ -21,6 +21,7 @@ import { createVenueAnswer } from './venue-answer.mjs';
 import { createSemanticKnowledge } from './semantic-knowledge.mjs';
 import { createPersistentSemanticIndex } from './persistent-semantic-index.mjs';
 import { createRagIndexSourceReader } from './rag-index-sources.mjs';
+import { createPlaceBookmarks } from './place-bookmarks.mjs';
 
 async function bodyOf(req, max) {
   check(/^application\/json(?:;|$)/i.test(req.headers['content-type']||''),415);
@@ -38,7 +39,7 @@ async function bodyOf(req, max) {
   return body;
 }
 const commands=new Set(['moimin_group_command','moimin_workspace_command']);
-const changes=new Set(['edit-group','publish','unpublish','join','withdraw','leave','block','unblock','approve','decline','transfer','accept-invite','account-deleted','create-standalone','close-temporary','restore-temporary','expire-temporary']);
+const changes=new Set(['edit-group','publish','unpublish','join','withdraw','leave','block','unblock','approve','decline','transfer','set-role','accept-invite','account-deleted','create-standalone','close-temporary','restore-temporary','expire-temporary']);
 const localOrigin=/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/;
 export function createLocalApi(options={}) {
   const directory=resolve(options.directory || process.env.MOIMIN_DATA_DIR || '.local/moimin');
@@ -90,6 +91,7 @@ export function createLocalApi(options={}) {
   ) STRICT`);
   seedPublicPlaces(db, options.publicCatalogFile ?? process.env.MOIMIN_PUBLIC_CATALOG_FILE);
   const publicPlaces = db.prepare("SELECT payload FROM sample_catalog WHERE section='places' AND length(payload)<=2000000");
+  const bookmarks = createPlaceBookmarks(db, publicPlaces, businessCatalog);
   const venueEvidence = createVenueEvidence(db, groups, { now: options.now });
   const embedding = options.semanticKnowledge ?? (process.env.MOIMIN_RAG_SEMANTIC_ENABLED === '1' ? createSemanticKnowledge({ onError: options.onError }) : undefined);
   const vectorIndex = options.vectorIndex ?? (embedding && options.persistentSemantic !== false
@@ -347,6 +349,16 @@ export function createLocalApi(options={}) {
       return;
     }
     check(uid || path==='/api/rpc/moimin_group_feed',401,'ACCOUNT_CHANGED');
+    if(path==='/api/places/bookmarks') {
+      consume('place-bookmarks:'+uid,80); consume('place-bookmarks-ip:'+peer,240);
+      let result;
+      if(post) {
+        const input=await bodyOf(req,200000);
+        check(auth.actor(req)?.id===uid,401,'ACCOUNT_CHANGED');
+        result=bookmarks.write(uid,input);
+      } else result=bookmarks.read(uid);
+      res.end(JSON.stringify(result)); return;
+    }
     if(path==='/api/events' && !post) {
       if(cloud) { consume('events:'+uid,20); consume('events-ip:'+peer,60); }
       check(url.searchParams.get('actorId')===uid,403);

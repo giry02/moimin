@@ -265,12 +265,17 @@ final class NativeBusinessSearch {
                 // The selected place is private until the appointment command is confirmed.
                 JSONObject place=((JSONObject)session.request("/api/business/register",request)).getJSONObject("place");
                 app.runOnUiThread(()->{
-                    registering=false;
                     if(app.isDestroyed() || session!=NativeAccount.current)return;
-                    app.rememberBusiness(place,save);
+                    app.rememberBusiness(place);
+                    if(save){
+                        app.setPlaceBookmark(place.optString("id"),true,done->{
+                            registering=false;if(!button.isAttachedToWindow())return;
+                            button.setEnabled(true);button.setText(done?"저장됨":label);
+                        });return;
+                    }
+                    registering=false;
                     if(!button.isAttachedToWindow())return;
                     button.setEnabled(true);button.setText(label);
-                    if(save){app.toast("저장한 장소에 담았어요.");return;}
                     beforeSelection.run();
                     if(picker!=null)picker.dismiss();
                     if(selected!=null)selected.accept(place);else app.chooseAppointment(place);

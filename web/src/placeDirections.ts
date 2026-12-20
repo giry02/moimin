@@ -74,7 +74,7 @@ export type KakaoRouteStep = {
   from?: string;
   to?: string;
 };
-export type KakaoRoute = {
+type KakaoRouteDetails = {
   provider: 'kakao';
   distanceMeters: number;
   durationSeconds: number;
@@ -85,6 +85,7 @@ export type KakaoRoute = {
   fareKrw?: number;
   fareRangeKrw?: { min: number; max: number };
 };
+export type KakaoRoute = KakaoRouteDetails & { alternatives?: KakaoRouteDetails[] };
 
 export function directionsCoordinates(place: DirectionsPlace): RouteCoordinates | null {
   return hasVerifiedCoordinates(place) ? { lat: place.lat, lng: place.lng } : null;
@@ -112,7 +113,7 @@ export function placeDirectionsEndpoint(value: string | undefined, siteOrigin: s
   } catch { return null; }
 }
 
-function isKakaoRoute(value: unknown): value is KakaoRoute {
+function isKakaoRoute(value: unknown): value is KakaoRouteDetails {
   if (typeof value !== 'object' || !value) return false;
   const route = value as Partial<KakaoRoute>;
   const geometry = (points: unknown, minimum: number): points is [number, number][] => Array.isArray(points) && points.length >= minimum && points.length <= 20000
@@ -175,10 +176,13 @@ export function fetchKakaoDirections(endpoint: URL, mode: KakaoRouteMode, origin
     if (!response.ok) throw new ServiceError(response.status, 'Kakao directions request failed');
     const value: unknown = await response.json();
     if (!isKakaoRoute(value)) throw new Error('Invalid Kakao directions');
-    const matchesMode = mode === 'transit' ? value.mode === 'transit' && value.steps?.some(step => step.mode === 'BUS' || step.mode === 'SUBWAY')
+    const isTransit = (route: KakaoRouteDetails) => route.mode === 'transit' && route.steps?.some(step => step.mode === 'BUS' || step.mode === 'SUBWAY');
+    const matchesMode = mode === 'transit' ? isTransit(value)
       : mode === 'walking' ? (value.mode === undefined || value.mode === 'walking') && !value.steps?.some(step => step.mode !== 'WALKING')
       : value.mode === undefined && !value.steps;
     if (!matchesMode) throw new Error('Invalid Kakao directions');
-    return value;
+    const { alternatives: candidates, ...primary } = value as KakaoRoute;
+    const alternatives = mode === 'transit' && Array.isArray(candidates) ? candidates.slice(0, 4).filter(candidate => isKakaoRoute(candidate) && isTransit(candidate)) : [];
+    return alternatives.length ? { ...primary, alternatives } : primary;
   });
 }

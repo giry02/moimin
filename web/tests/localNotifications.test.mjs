@@ -1,3 +1,4 @@
+import { listenLoopback } from './helpers/listen-loopback.mjs';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomUUID, verify } from 'node:crypto';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
@@ -12,6 +13,8 @@ import { createLocalApi } from '../server/local/server.mjs';
 import { createEmptyState } from '../src/together/model.ts';
 import { selectConversationNotifications } from '../src/together/conversationNotifications.ts';
 import { selectRoomResources } from '../src/together/roomResources.ts';
+import { selectGroupHomeDashboard } from '../src/together/groupHomeDashboardModel.ts';
+import { selectChatChromeContext } from '../src/together/chatChrome.ts';
 
 const gid = 'after-work-reading';
 const aid = 'december-reading';
@@ -153,13 +156,16 @@ test('alert reads survive a service restart, are owned by the recipient, and hid
 test('a scoped server notice appears for a recipient and opens the exact room resource', () => {
   const state=createEmptyState('member','멤버');
   state.members.push({ id:'owner',name:'운영자' });
-  state.groups.push({ id:gid,name:'동네 책방',ownerId:'owner',memberIds:['owner','member'],sourceKind:'SERVER' });
+  state.groups.push({ id:gid,name:'동네 책방',ownerId:'owner',managerIds:[],memberIds:['owner','member'],sourceKind:'SERVER',kind:'HOBBY',region:'서울',introduction:'',createdAt:new Date().toISOString(),visibility:'PRIVATE' });
   state.posts.push({ id:'post-2',groupId:gid,authorId:'owner',title:'모임 안내',body:'정해진 시간에 만나요.',category:'NOTICE',createdAt:new Date(Date.now()-1000).toISOString(),likes:[],comments:[] });
   const [notice]=selectConversationNotifications(state,'member');
   assert.equal(notice.type,'NOTICE');
   assert.equal(notice.noticeId,'post-2');
   assert.equal(notice.roomId,room);
   assert.equal(selectRoomResources(state,'member',gid).notices[0].title,'모임 안내');
+  assert.deepEqual(selectGroupHomeDashboard(state,'member',gid,[]).notice,{id:'post-2',title:'모임 안내'});
+  assert.equal(selectChatChromeContext(state,'member',gid).notices[0].title,'모임 안내');
+  assert.equal(selectGroupHomeDashboard(state,'outsider',gid,[]),null);
   assert.deepEqual(selectConversationNotifications(state,'owner'),[]);
 });
 
@@ -168,7 +174,7 @@ test('local notification RPCs require matching sessions and signal only the read
   const root=realpathSync(tmpdir());
   const directory=mkdtempSync(join(root,'moimin-notify-'));
   const api=createLocalApi({ directory, notifications:{ vapidJwk:'',subject:'' } });
-  await new Promise(resolve=>api.server.listen(0,'127.0.0.1',resolve));
+  await listenLoopback(api.server);
   const origin='http://127.0.0.1:'+api.server.address().port;
   t.after(async()=>{
     await api.close();

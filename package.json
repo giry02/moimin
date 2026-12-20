@@ -8,7 +8,7 @@
   },
   "scripts": {
     "setup": "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File scripts/setup.ps1",
-    "dev": "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File scripts/dev.ps1",
+    "dev": "pwsh.exe -NoProfile -ExecutionPolicy RemoteSigned -File scripts/dev.ps1",
     "reports:local": "node web/server/local/moderate.mjs",
     "serve:local": "node web/server/local/server.mjs",
     "provision:local": "node web/server/local/provision.mjs",

@@ -1,3 +1,4 @@
+import { listenLoopback } from './helpers/listen-loopback.mjs';
 import { strict as assert } from 'node:assert';
 import { createServer } from 'node:http';
 import test from 'node:test';
@@ -16,7 +17,7 @@ async function startGateway(t, options = {}) {
     if (await handle(request, response)) return;
     response.writeHead(404).end();
   });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await listenLoopback(server);
   t.after(() => new Promise(resolve => server.close(resolve)));
   const endpoint = `http://127.0.0.1:${server.address().port}/api/place-directions`;
   return {

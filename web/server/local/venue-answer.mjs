@@ -52,7 +52,7 @@ export function createVenueAnswer({ generate, timeoutMs = 25_000 } = {}) {
     }
     return rows;
   }
-  const canAnswer = result => !result.criteria.issues.length && Boolean(result.candidates.length || result.budget.length);
+  const canAnswer = result => !result.criteria.issues.length && result.candidates.length > 0;
   const fallback = (result, reason) => ({ ...result, ai: { mode: 'retrieval', modelAvailable, ...(reason && { reason }) } });
   async function answer(result, disconnected) {
     if (!modelAvailable) return fallback(result, 'MODEL_NOT_CONFIGURED');
@@ -77,9 +77,11 @@ export function createVenueAnswer({ generate, timeoutMs = 25_000 } = {}) {
         outputTokens: 360, signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), disconnected]),
       });
       const amounts=[result.criteria.budgetPerPerson,...result.candidates.map(item=>item.menuPrice?.amount),...result.budget.flatMap(item=>[...Object.values(item.perPerson||{}),...Object.values(item.total||{}),...Object.values(item.unitPrice||{})])];
+      const placeCount = rows.filter(row => row.kind === 'place').length;
       if (!output || typeof output.answer !== 'string' || !clean(output.answer) || output.answer.length > 300
         || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(output.answer)
         || !groundedMoneyClaims(output.answer,[result.criteria.question],amounts)
+        || [...output.answer.matchAll(/(?:장소\s*)?후보\s*(\d+)\s*번?/gu)].some(([, number]) => Number(number) < 1 || Number(number) > placeCount)
         || !Array.isArray(output.refs) || !output.refs.length || output.refs.length > 5 || output.refs.some(ref => !Number.isInteger(ref) || ref < 1 || ref > rows.length)) return fallback(result, 'INVALID_MODEL_RESULT');
       return { ...result, ai: { mode: 'generated', modelAvailable: true, answer: clean(output.answer), references: [...new Set(output.refs)].map(ref => {
         const { kind, placeId, category, label } = rows[ref - 1];

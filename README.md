@@ -14,11 +14,11 @@
 - [장소·모임 추천 및 RAG 설계](docs/AI_RECOMMENDATION_KNOWLEDGE.md)
 - [Docker 실행 및 데이터 보관](docs/DOCKER.md)
 
-RAG 전용 실행은 `scripts/setup-local-ai.ps1`, `scripts/start-local-ai.ps1`, `scripts/start-local-rag-backend.ps1`을 사용합니다. 생성 모델 없이 벡터 색인과 검색부터 개발하려면 `scripts/start-local-rag-backend.ps1 -RetrievalOnly`로 실행합니다. 아래 기존 Windows 개발 명령은 별도 개발 경로입니다.
+RAG 전용 실행은 `scripts/setup-local-ai.ps1`, `scripts/start-local-ai.ps1`, `scripts/start-local-rag-backend.ps1`을 사용합니다. 생성 모델 없이 벡터 색인과 검색부터 개발하려면 `scripts/start-local-rag-backend.ps1 -RetrievalOnly`로 실행합니다. 아래 Windows 개발 명령도 같은 계정 API와 RAG를 사용합니다.
 
 ## Windows에서 시작하기
 
-Node.js 22.18 이상과 npm이 필요합니다. PowerShell에서 이 폴더를 연 뒤 실행합니다.
+Node.js 22.18 이상, npm, PowerShell 7이 필요합니다. PowerShell에서 이 폴더를 연 뒤 실행합니다.
 
 ```powershell
 npm run setup
@@ -27,7 +27,7 @@ npm run dev
 
 - 웹 화면은 [http://127.0.0.1:5217/](http://127.0.0.1:5217/)에서 열립니다.
 - 설정은 의존성을 설치하고 내장 공개 장소에서 AI용 자료를 생성합니다. npm 설치 이후에는 `npm run catalog`로 자료를 다시 만들 수 있습니다.
-- Windows 실행 스크립트가 이 프로젝트의 AI 서버를 8791에서 실행합니다. 모델은 별도의 OpenAI 호환 LLM 서비스가 응답해야 합니다. 이 PC의 기존 로컬 모델은 `127.0.0.1:11435`에서 사용하며 모델 파일과 키는 사용자 폴더에 보관합니다. 기본 로컬 모델에 연결할 때는 기존 사용자 폴더의 키 파일을 재사용합니다.
+- Windows 실행 스크립트는 계정 API와 영속 벡터 색인을 8793에서 실행하며, 별도 터미널에서 `scripts/start-local-ai.ps1`로 시작한 로컬 Qwen 모델(`127.0.0.1:11435`)을 연결합니다. 생성 모델을 실행하기 전에도 공개 장소 및 원본 기록 검색을 사용할 수 있습니다.
 - 다른 PC에서 모델을 연결하려면 `SPOTLOG_PLANNING_AI_MODEL_URL`, `SPOTLOG_PLANNING_AI_MODEL`을 실행 환경에 설정합니다. 인증이 필요한 경우 서버 환경의 `SPOTLOG_PLANNING_AI_MODEL_KEY` 또는 `SPOTLOG_PLANNING_AI_MODEL_KEY_FILE`을 설정합니다.
 - 프론트엔드만 시작할 때는 `npm ci` 후 `npm run dev:web`을 사용합니다. `web/.env.example`을 참고해 필요한 항목을 `web/.env.local`에 설정합니다.
 

@@ -37,6 +37,17 @@ test('Kakao transit does not show driving-shaped or invalid step responses as a 
   for(let index=0;index<2;index++)await assert.rejects(fetchKakaoDirections(new URL('https://directions.example.test/api/place-directions'),'transit',{lat:35.15,lng:129.12},{lat:35.16,lng:129.13},new AbortController().signal),/Invalid Kakao/);
 });
 
+test('Kakao transit client preserves validated selectable alternatives and discards invalid routes', async t => {
+  const geometry = [[129.12, 35.15], [129.13, 35.16]];
+  const transit = { provider: 'kakao', mode: 'transit', distanceMeters: 1000, durationSeconds: 600, geometry,
+    steps: [{ mode: 'BUS', guidance: '버스 탑승', distanceMeters: 1000, durationSeconds: 600, geometry, vehicles: ['100'] }] };
+  const alternative = { ...transit, durationSeconds: 800, steps: [{ ...transit.steps[0], vehicles: ['200'] }] };
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ ...transit, alternatives: [alternative, { ...transit, mode: 'walking' }, { ...transit, geometry: [[0, 0]] }] }));
+  const result = await fetchKakaoDirections(new URL('https://directions.example.test/api/place-directions'), 'transit',
+    { lat: 35.15, lng: 129.12 }, { lat: 35.16, lng: 129.13 }, new AbortController().signal);
+  assert.deepEqual(result.alternatives, [alternative]);
+});
+
 test('walking steps and optional transit fare ranges are validated without changing the selected mode', async t => {
   const endpoint = new URL('https://directions.example.test/api/place-directions');
   const origin = { lat: 35.15, lng: 129.12 }, destination = { lat: 35.16, lng: 129.13 };

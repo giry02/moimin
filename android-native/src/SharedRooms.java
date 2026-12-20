@@ -2561,8 +2561,83 @@ final class SharedRooms {
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->save.accept(dialog));
         return dialog;
     }
+    /** Keep the model's result editable in the creation form; publishing always requires an explicit tap. */
+    private void planningEditor(AlertDialog parent,String initialRegion,String feature,String topic,Consumer<JSONObject> apply){
+        LinearLayout form=form();
+        boolean group="GROUP_DRAFT".equals(feature);
+        EditText prompt=labeledField(form,"하고 싶은 일",group?"예: 마포구에서 맛집을 함께 탐방할 모임":"예: 해운대에서 저녁 식사하고 카페에 갈 약속",600);
+        prompt.setSingleLine(false);prompt.setMinLines(2);prompt.setGravity(Gravity.TOP|Gravity.START);
+        EditText region=labeledField(form,"지역 (문장에서 확인되면 자동 입력)","예: 부산 해운대구",80);
+        region.setText(initialRegion);
+        LinearLayout feedback=a.col();form.addView(feedback,MATCH,WRAP);
+        ScrollView scroll=new ScrollView(a);scroll.addView(form,MATCH,WRAP);
+        AlertDialog dialog=new AlertDialog.Builder(a).setTitle(group?"AI 모임 초안":"AI 약속 초안")
+            .setView(scroll).setNegativeButton("취소",null).setPositiveButton("초안 만들기",null).show();
+        TextView submit=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        submit.setOnClickListener(v->{
+            String sentence=prompt.getText().toString().trim();
+            if(sentence.isEmpty()){prompt.setError("원하는 활동을 입력해 주세요.");return;}
+            PlaceRecommendation.Criteria criteria=a.placeCriteria(sentence,"");
+            String area=region.getText().toString().trim();
+            if(area.isEmpty())area=criteria.regionLabel;
+            if(area.isEmpty()){region.setError("활동 지역을 입력해 주세요.");return;}
+            if(!criteria.regionLabel.isEmpty()&&!a.placeCriteria(area+" "+criteria.regionLabel,"").issue.isEmpty()){
+                region.setError("문장의 지역과 선택한 지역을 확인해 주세요.");return;
+            }
+            final String selectedRegion=area;
+            JSONObject body=object("schemaVersion",1,"requestId",key(),"feature",feature,"prompt",sentence,"region",selectedRegion);
+            JSONArray topics=new JSONArray();if(!topic.isEmpty())topics.put(topic);
+            if(group)put(body,"topics",topics);
+            final LinkedHashMap<String,JSONObject> candidates=new LinkedHashMap<>();
+            final PlaceRecommendation.Criteria scoped=group?null:a.placeCriteria(selectedRegion+" "+sentence,"");
+            if(!group){
+                if(!scoped.issue.isEmpty()||scoped.needsOrigin()){
+                    feedback.removeAllViews();note(feedback,scoped.issue.isEmpty()?"거리 조건은 장소 추천에서 설정할 수 있어요.":scoped.issue);return;
+                }
+                put(body,"conditions",object("purpose","MEETUP","topics",topics));
+            }
+            a.dismissKeys();submit.setEnabled(false);prompt.setEnabled(false);region.setEnabled(false);
+            feedback.removeAllViews();feedback.addView(NativeUi.loadingRow(a,"AI 초안을 만드는 중…"),MATCH,WRAP);
+            final Runnable restore=()->{submit.setEnabled(true);prompt.setEnabled(true);region.setEnabled(true);feedback.removeAllViews();};
+            knowledgeRequests.execute(()->{
+                try{
+                    if(!group){
+                        for(JSONObject place:a.recommendedPlaces(scoped)){
+                            String id=place.optString("id");
+                            if(id.isEmpty()||place.optBoolean("personal")||"KAKAO".equals(place.optString("source")))continue;
+                            candidates.put(id,place);if(candidates.size()>=60)break;
+                        }
+                        if(candidates.isEmpty()){
+                            ui.post(()->{if(dialog.isShowing()&&user==NativeAccount.current){restore.run();note(feedback,"이 조건에 맞는 등록 장소가 없어요. 장소 추천이나 카카오 업체 검색을 이용해 주세요.");}});return;
+                        }
+                        put(body,"eligiblePlaceIds",new JSONArray(candidates.keySet()));put(body,"dayCount",1);
+                    }
+                    JSONObject result=user.planningDraft(body);
+                    JSONObject proposal=object("region",selectedRegion,"result",result);
+                    if(result!=null&&!group){
+                        JSONArray days=result.optJSONArray("days");JSONArray ids=days!=null&&days.length()==1?days.getJSONObject(0).optJSONArray("placeIds"):null;
+                        JSONArray stops=new JSONArray();Set<String> seen=new HashSet<>();
+                        if(ids==null||ids.length()==0||ids.length()>3)throw new IOException("Invalid appointment draft");
+                        for(int i=0;i<ids.length();i++){
+                            String id=ids.getString(i);JSONObject place=candidates.get(id);
+                            if(place==null||!seen.add(id))throw new IOException("Unknown plan place");
+                            stops.put(place);
+                        }
+                        put(proposal,"places",stops);
+                    }
+                    ui.post(()->{if(!dialog.isShowing()||!parent.isShowing()||user!=NativeAccount.current)return;restore.run();
+                        if(result==null){note(feedback,"조건에 맞는 AI 초안이 없어요. 입력을 변경해 주세요.");return;}
+                        dialog.dismiss();apply.accept(proposal);
+                    });
+                }catch(Exception ex){ui.post(()->{if(!dialog.isShowing()||user!=NativeAccount.current)return;restore.run();
+                    if(ex instanceof NativeAccount.Failure&&((NativeAccount.Failure)ex).status==401){expire();return;}
+                    note(feedback,"AI 초안을 받지 못했어요. 다시 시도하거나 직접 입력해 주세요.");});}
+            });
+        });
+    }
     private void createGroup(){
         LinearLayout fields=form();
+        TextView ai=a.btn("AI로 모임 초안 만들기",false,()->{});fields.addView(ai,MATCH,WRAP);a.gap(fields,8);
         EditText title=labeledField(fields,"모임 이름","예: 주말 산책 모임",100);
         EditText region=labeledField(fields,"지역","예: 인천 미추홀구",100);
         EditText intro=labeledField(fields,"모임 소개","함께 하고 싶은 활동을 소개해 주세요.",5000);
@@ -2577,7 +2652,7 @@ final class SharedRooms {
         fields.addView(approval,MATCH,WRAP);
         note(fields,"선택한 지역과 소개를 공개하고 멤버를 모집해요.");
         String id=key();
-        editor("공개 모임 만들기","등록",fields,dialog->{
+        AlertDialog creation=editor("공개 모임 만들기","등록",fields,dialog->{
             for(EditText field:new EditText[]{title,region,intro})if(field.getText().toString().trim().isEmpty()){field.setError("입력해 주세요.");return;}
             JSONObject discovery=object("topics",new JSONArray().put(topics.get(category.getSelectedItemPosition()).optString("id")),
                 "joinMode",approval.isChecked()?"APPROVAL":"DIRECT","style","NEIGHBORHOOD","recruitment","OPEN","district","","welcome","","joinGuide","");
@@ -2585,6 +2660,14 @@ final class SharedRooms {
                 "introduction",intro.getText().toString().trim(),"discovery",discovery,"nickname",user.name,"cover","","publicActivities",new JSONArray()),
                 ()->{dialog.dismiss();a.go("shared-group:"+id);});
         });
+        ai.setOnClickListener(v->planningEditor(creation,region.getText().toString().trim(),"GROUP_DRAFT",
+            topics.get(category.getSelectedItemPosition()).optString("id"),proposal->{
+                JSONObject result=proposal.optJSONObject("result");if(result==null)return;
+                title.setText(result.optString("name"));region.setText(proposal.optString("region"));
+                String idea=result.optString("firstActivityIdea");
+                intro.setText(result.optString("introduction")+(idea.isEmpty()?"":"\n\n첫 활동 아이디어 (일정 미정)\n"+idea));
+                a.toast("AI 초안을 적용했어요. 내용을 확인하고 등록해 주세요.");
+            }));
     }
     void offerPlace(JSONObject place){
         requestWithFeedback("가입한 모임을 불러오는 중…",()->groups(""),list->{
@@ -2614,6 +2697,7 @@ final class SharedRooms {
     }
     private void appointment(JSONObject group,JSONObject place){
         LinearLayout fields=form();
+        TextView ai=a.btn("AI로 약속 초안 만들기",false,()->{});fields.addView(ai,MATCH,WRAP);a.gap(fields,8);
         EditText title=labeledField(fields,"약속 이름","예: 토요일 점심 모임",180);
         LinearLayout schedule=a.row();schedule.setGravity(Gravity.TOP);
         fields.addView(schedule,MATCH,WRAP);
@@ -2627,29 +2711,61 @@ final class SharedRooms {
         day.setOnClickListener(v->new android.app.DatePickerDialog(a,(p,y,m,d)->day.setText(LocalDate.of(y,m+1,d).toString()),today.getYear(),today.getMonthValue()-1,today.getDayOfMonth()).show());
         time.setOnClickListener(v->new android.app.TimePickerDialog(a,(p,h,m)->time.setText(String.format(Locale.ROOT,"%02d:%02d",h,m)),18,0,true).show());
         JSONObject[] venue={place};
+        JSONArray[] planned={null};String[] plannedRegion={""};
+        TextView draftStops=a.txt("",13,TEAL,true);draftStops.setVisibility(View.GONE);
         TextView address=a.txt(place==null?"":place.optString("address"),12,GRAY,false);
         address.setVisibility(place==null?View.GONE:View.VISIBLE); fields.addView(address,MATCH,WRAP);
         if(place!=null)where.setText(place.optString("name"));
         where.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence text,int start,int count,int after){}
             public void onTextChanged(CharSequence text,int start,int before,int count){
-                if(venue[0]!=null&&!venue[0].optString("name").contentEquals(text)){venue[0]=null;address.setVisibility(View.GONE);}
+                if(venue[0]!=null&&!venue[0].optString("name").contentEquals(text)){venue[0]=null;address.setVisibility(View.GONE);planned[0]=null;draftStops.setVisibility(View.GONE);}
             }
             public void afterTextChanged(Editable value){}
         });
         a.gap(fields,8);
         fields.addView(a.btn("카카오 업체 검색",false,()->a.businessSearch().pick(where.getText().toString().trim(),group.optString("id"),"이 장소 선택",selected->{
-            where.setText(selected.optString("name"));venue[0]=selected;address.setText(selected.optString("address"));address.setVisibility(View.VISIBLE);
+            where.setText(selected.optString("name"));venue[0]=selected;planned[0]=null;draftStops.setVisibility(View.GONE);address.setText(selected.optString("address"));address.setVisibility(View.VISIBLE);
         })),MATCH,WRAP);
+        a.gap(fields,8);fields.addView(a.btn("AI 장소·비용 추천",false,()->a.venueKnowledge().show(where.getText().toString(),"",group.optString("id"),"",null,id->{
+            JSONObject selected=a.find("places",id);if(selected==null){a.toast("장소를 불러오지 못했어요. 다시 검색해 주세요.");return;}
+            where.setText(selected.optString("name"));venue[0]=selected;planned[0]=null;draftStops.setVisibility(View.GONE);address.setText(selected.optString("address"));address.setVisibility(View.VISIBLE);
+        })),MATCH,WRAP);a.gap(fields,8);fields.addView(draftStops,MATCH,WRAP);
         String id=key();
-        editor("약속 만들기","등록",fields,dialog->{
+        AlertDialog creation=editor("약속 만들기","등록",fields,dialog->{
             if(title.getText().toString().trim().isEmpty()){title.setError("약속 이름을 입력해 주세요.");return;}
             JSONObject data=object("id",id,"title",title.getText().toString().trim(),"meetingPoint",where.getText().toString().trim(),"date",day.getText().toString());
             if(time.length()>0)put(data,"startTime",time.getText().toString());
             if(venue[0]!=null)put(data,"venuePlaceId",venue[0].optString("id"));
+            if(planned[0]!=null&&planned[0].length()>0){
+                JSONArray stops=new JSONArray();
+                for(JSONObject source:MainActivity.rows(planned[0])){
+                    JSONObject stop=object("id",source.optString("id"),"visitId",key(),"kind",source.optString("kind"),"name",source.optString("name"),
+                        "area",source.optString("area"),"address",source.optString("address"),"image",source.optString("image"),
+                        "description",source.optString("description"),"duration",source.optString("duration"),"note","");
+                    if(source.has("lat")&&source.has("lng")){put(stop,"lat",source.opt("lat"));put(stop,"lng",source.opt("lng"));}
+                    stops.put(stop);
+                }
+                String date=day.getText().toString();
+                JSONObject journey=object("id",key(),"title",title.getText().toString().trim(),"purpose","PLAN","planStage","READY","region",plannedRegion[0],"dateRange",date,
+                    "duration","1일","status","PLANNING","visibility","PRIVATE","cover","","summary","","story","","tags",new JSONArray(),"saves",0,"author",user.name,"isMine",false,
+                    "days",new JSONArray().put(object("dayId",key(),"day",1,"date",date,"title","DAY 1","story","","places",stops,"blocks",new JSONArray())));
+                if(!date.isEmpty())put(journey,"startDate",date);
+                put(data,"journey",journey);
+            }
             String club=group.optString("id");
             command(club,"create-appointment",data,()->{dialog.dismiss();a.go("shared-activity:"+club+":"+id);});
         });
+        ai.setOnClickListener(v->planningEditor(creation,group.optString("region"),"TRIP_DRAFT","",proposal->{
+            JSONObject result=proposal.optJSONObject("result");JSONArray stops=proposal.optJSONArray("places");
+            if(result==null||stops==null||stops.length()==0)return;
+            JSONObject first=stops.optJSONObject(0);if(first==null)return;
+            title.setText(result.optString("title"));where.setText(first.optString("name"));venue[0]=first;
+            address.setText(first.optString("address"));address.setVisibility(View.VISIBLE);planned[0]=stops;plannedRegion[0]=proposal.optString("region");
+            ArrayList<String> names=new ArrayList<>();for(JSONObject item:MainActivity.rows(stops))names.add(item.optString("name"));
+            draftStops.setText("AI 추천 동선 · "+String.join(" → ",names));draftStops.setVisibility(View.VISIBLE);
+            a.toast("AI 초안을 적용했어요. 날짜와 장소를 확인한 뒤 등록해 주세요.");
+        }));
     }
     void result(int requestCode,int resultCode,Intent data){
         if(requestCode!=PICK_ATTACHMENT || picked==null)return;

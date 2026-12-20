@@ -39,6 +39,7 @@ import { selectHomeAppointments } from './homeAppointmentModel';
 import { disableGroupBrowserNotifications, enableGroupBrowserNotifications, readGroupBrowserNotificationStatus, refreshGroupBrowserNotificationStatus, showGroupBrowserNotification, subscribeGroupBrowserNotificationClicks } from './groupBrowserNotifications';
 import { moiminWebPushConfigured, moiminWebPushSupported, syncMoiminPushMutedRooms } from './moiminWebPush';
 import { loadLocalAlertFeed, loadLocalAlertReads, saveLocalAlertReads } from './localNotificationReads';
+import { useAccountBookmarks } from './useAccountBookmarks';
 
 const TogetherApp = lazy(() => import('../together/TogetherApp'));
 const PlaceAssistant = lazy(() => import('../PlaceAssistantSheet'));
@@ -72,7 +73,6 @@ const readRoute = () => {
   return siteRoute.test(route) ? route : 'home';
 };
 const storage = () => { try { return customerStorage(); } catch { return null; } };
-const bookmarkKey = (actor: string) => `spotlog.groups.places.v1:${encodeURIComponent(actor)}`;
 const alertReadKey = (actor: string) => `spotlog.groups.alerts.read.v1:${encodeURIComponent(actor)}`;
 const emptyAlertReadIds = new Set<string>();
 const readAlertIds = (actor: string) => {
@@ -81,12 +81,6 @@ const readAlertIds = (actor: string) => {
     const value: unknown = JSON.parse(storage()?.getItem(alertReadKey(actor)) ?? '[]');
     return new Set(Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string').slice(-300) : []);
   } catch { return new Set<string>(); }
-};
-const readBookmarks = (actor: string): string[] => {
-  try {
-    const value: unknown = JSON.parse(storage()?.getItem(bookmarkKey(actor)) ?? '[]');
-    return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
-  } catch { return []; }
 };
 
 function readCatalog(value: unknown): Place[] {
@@ -149,9 +143,10 @@ export default function GroupSite() {
       const existing = bundled.get(place.id);
       // The desktop and Android catalog exports use different paths for images.
       const image = existing?.image || (/^media\/catalog\/[a-z0-9_./-]+$/i.test(place.image) ? '/' + place.image : '');
+      const verifiedPosition = place.locationVerified === true || Boolean(existing?.locationVerified && existing.lat === place.lat && existing.lng === place.lng);
       const next: Place = {
         ...existing, id: place.id, kind: place.kind, name: place.name, area: place.area,
-        address: place.address, lat: place.lat, lng: place.lng, description: place.description,
+        address: place.address || existing?.address || '', lat: place.lat, lng: place.lng, locationVerified: verifiedPosition, description: place.description,
         note: place.note, duration: place.duration, image,
         ...(place.source === 'KAKAO' && isKakaoPlaceUrl(place.url) ? { source: place.source, providerId: place.providerId, url: place.url,
           phone: place.phone, tags: place.tags, verifiedAt: place.verifiedAt, locationVerified: true } : {}),
@@ -273,7 +268,8 @@ export default function GroupSite() {
   const [detail, setDetail] = useState<Place | null>(null);
   const [usingSavedPlace, setUsingSavedPlace] = useState<Place | null>(null);
   const [venueCreationRequest, setVenueCreationRequest] = useState<{ id: string; actorId: string; groupId: string; place: Place } | null>(null);
-  const [bookmarks, setBookmarks] = useState(() => readBookmarks(regionOwner));
+  const bookmarkController = useAccountBookmarks(account.status === 'READY' ? uid : '', isLocalBackend(), storage);
+  const bookmarks = bookmarkController.ids;
   const [savedKind, setSavedKind] = useState<PlaceDisplayKind | 'ALL'>('ALL');
   const [inbox, setInbox] = useState(() => createConversationInboxView(uid));
   const [alertRead, setAlertRead] = useState(() => ({ actor: uid, ids: readAlertIds(uid) }));
@@ -306,7 +302,6 @@ export default function GroupSite() {
   useEffect(() => {
     setSavedRegion(readMyRegions(storage(), regionOwner).state);
     setHomeAppointmentView(initialHomeAppointmentView);
-    setBookmarks(readBookmarks(regionOwner));
     setSavedKind('ALL');
     setInbox(createConversationInboxView(uid));
     setAlertRead({ actor: uid, ids: readAlertIds(uid) });
@@ -522,27 +517,25 @@ export default function GroupSite() {
       if (browserRequest.current === controller) { browserRequest.current = null; setBrowserBusy(false); }
     }
   }
-  function writeBookmark(placeId: string, toggle = false) {
+  async function writeBookmark(placeId: string, toggle = false) {
     if (!account.requireMember('로그인하면 저장한 장소를 다시 볼 수 있어요.')) { setDetail(null); return; }
-    const currentStorage = storage();
-    if (!currentStorage || !places.some(place => place.id === placeId && !place.personal)) {
+    if (!places.some(place => place.id === placeId && !place.personal)) {
       setToast('이 장소를 저장할 수 없어요.');
       return;
     }
     try {
-      const saved = readBookmarks(regionOwner);
-      const remove = toggle && saved.includes(placeId);
-      const next = remove ? saved.filter(id => id !== placeId) : [...new Set([...saved, placeId])];
-      currentStorage.setItem(bookmarkKey(regionOwner), JSON.stringify(next));
-      setBookmarks(next); setToast(remove ? '저장한 장소에서 뺐어요.' : '마이의 저장한 장소에 담았어요.');
-      ragPreference?.track({action:remove ? 'UNSAVE' : 'SAVE', placeId});
-    } catch { setToast('저장 상태를 바꾸지 못했어요.'); }
+      const remove = await bookmarkController.save(placeId, toggle);
+      if (catalogActor.current === uid) {
+        setToast(remove ? '저장한 장소에서 뺐어요.' : '마이의 저장한 장소에 담았어요.');
+        ragPreference?.track({action:remove ? 'UNSAVE' : 'SAVE', placeId});
+      }
+    } catch { if (catalogActor.current === uid) setToast('저장 상태를 바꾸지 못했어요. 연결을 확인해 주세요.'); }
   }
-  function saveRegisteredBusiness(place: Place) {
-    if (catalogActor.current !== uid || !storage() || place.source !== 'KAKAO') throw new Error('현재 계정의 장소를 다시 확인해 주세요.');
-    const next = [...new Set([...readBookmarks(regionOwner), place.id])];
-    storage()?.setItem(bookmarkKey(regionOwner), JSON.stringify(next));
-    setBookmarks(next); setToast('마이의 저장한 장소에 담았어요.');
+  async function saveRegisteredBusiness(place: Place) {
+    if (catalogActor.current !== uid || place.source !== 'KAKAO') throw new Error('현재 계정의 장소를 다시 확인해 주세요.');
+    await bookmarkController.save(place.id, false);
+    if (catalogActor.current !== uid) throw new Error('현재 계정의 장소를 다시 확인해 주세요.');
+    setToast('마이의 저장한 장소에 담았어요.');
     ragPreference?.track({action:'SAVE',placeId:place.id});
   }
   function useSavedPlace(place: Place) {
@@ -588,7 +581,7 @@ export default function GroupSite() {
     : backgroundAvailable ? '알림을 켜면 앱을 닫아도 이 기기에서 모임과 약속의 새 대화를 받아요.'
     : '사이트가 열린 상태에서 받은 새 알림을 이 기기에 표시해요.';
 
-  return <KakaoBusinessRegistrationContext.Provider value={isLocalBackend() && uid ? { userId: uid, register: registerBusiness, save: saveRegisteredBusiness } : null}>
+  return <KakaoBusinessRegistrationContext.Provider value={isLocalBackend() && uid ? { userId: uid, savedPlaceIds: bookmarks, register: registerBusiness, save: saveRegisteredBusiness } : null}>
   <VenuePreferenceContext.Provider value={ragPreference}><AppMenuContext.Provider value={() => setMenu(true)}>
     <main className={`app-shell group-site group-site-shell${showTabs ? '' : ' detail-open'}`}>
       <section className="content" ref={content}>
@@ -631,7 +624,9 @@ export default function GroupSite() {
             <button type="button" aria-label={`${place.name} 약속에 사용`} onClick={() => useSavedPlace(place)}>약속에 사용</button>
           </div>)}
           {viewer && savedPlaces.length>0 && visibleSavedPlaces.length===0 && <p>이 종류로 저장한 장소가 아직 없어요.</p>}
-          {!viewer ? <button type="button" onClick={login}>로그인하고 저장한 장소 보기</button> : savedPlaces.length === 0 && <>
+          {viewer && bookmarkController.error && <p role="alert">{bookmarkController.error} <button type="button" onClick={bookmarkController.refresh}>다시 조회</button></p>}
+          {viewer && !bookmarkController.ready && !bookmarkController.error && <p role="status">저장한 장소를 불러오는 중…</p>}
+          {!viewer ? <button type="button" onClick={login}>로그인하고 저장한 장소 보기</button> : bookmarkController.ready && savedPlaces.length === 0 && <>
             <p>약속에서 다시 보고 싶은 장소를 저장해 보세요.</p>
             <button type="button" className="group-site-saved-explore" onClick={() => navigate('ai-places')}><MapPin size={16} aria-hidden="true"/>장소 찾기</button>
           </>}

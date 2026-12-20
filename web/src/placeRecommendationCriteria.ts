@@ -100,7 +100,7 @@ export function specificPlaceTerms(prompt: string, locationWords: readonly strin
   const removable = [...locationWords, '카페','커피','맛집','음식점','식당','식사','밥집','밥','점심','저녁','레스토랑','회식','가정식','숙소','호텔','명소','랜드마크','레저','쇼핑','관광지','문화','문화 시설','문화 공간','문화 예술','문화 생활','문화시설','문화공간','문화예술','문화생활','장소','업체','근처','주변','추천해줘','추천해 주세요','추천해줘요','추천','찾아줘','찾아 주세요','검색해줘','검색','어디','에서','으로'];
   for (const word of removable.filter(Boolean).sort((a,b)=>b.length-a.length)) remainder = remainder.replace(new RegExp(`(^|[^가-힣a-z0-9])${escapeRegex(normalizeText(word))}(?:에서|으로|에|의|은|는)?(?=$|[^가-힣a-z0-9])`,'gu'),'$1 ');
   const words = remainder.match(/[가-힣a-z][가-힣a-z0-9]+/gu) ?? [];
-  if (words.length !== 1 || /(?:좋은|가능|있는|없는|보이는|가까운|넓은|편한|할만한|맛있는|괜찮은|가볼|먹을|먹기|즐길|유명한|찾기|주세요|찾아|추천|주세요)$/u.test(words[0])) return [];
+  if (words.length !== 1 || /(?:좋은|가능|있는|없는|보이는|가까운|넓은|편한|할만한|맛있는|괜찮은|가볼|먹을|먹기|즐길|유명한|찾기|주세요|찾아|추천)$/u.test(words[0]) || ['만날','모일','만나는','모이는'].includes(words[0])) return [];
   return [{label:words[0],aliases:[words[0]],type:'NAME'}];
 }
 

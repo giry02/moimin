@@ -7,6 +7,7 @@ import { isPollClosed } from './polls.ts';
 import { memberName, type TogetherState } from './model.ts';
 import { selectGroupTasteMemory } from './groupTasteMemory.ts';
 import { memberActivityPhoto } from './groupPhotoAssets.ts';
+import { selectRoomResources } from './roomResources.ts';
 
 const image = (value?: string) => value && isSafeTogetherImageUrl(value) ? value : '';
 const validDay = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
@@ -46,7 +47,7 @@ export function selectGroupHomeDashboard(state: TogetherState, viewerId: string,
   const publicPlaces = new Map(catalog.filter(place => !place.personal).map(place => [place.id, place]));
   const places = [...placeIds].flatMap(id => { const place = publicPlaces.get(id); return place ? [place] : []; })
     .map(place => ({ id: place.id, name: place.name, kind: place.kind, displayLabel: placeDisplayLabel(place, '명소'), area: place.area, image: image(place.image) }));
-  const notices = state.notices.filter(item => item.groupId === groupId && !item.activityId).slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const notices = selectRoomResources(state, viewerId, groupId)?.notices ?? [];
   const polls = state.polls.filter(item => item.groupId === groupId && !item.activityId);
   const challenges = (state.challenges || []).filter(item => item.groupId === groupId && !item.activityId && !item.closed && item.endDate >= today);
   const journalCount = state.sharedJournals.filter(scope).filter(item => !item.journey.trash && item.journey.purpose === 'JOURNAL' && item.journey.status === 'PUBLISHED').length;

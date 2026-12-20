@@ -59,6 +59,28 @@ export function loadKakaoMaps(key: string): Promise<KakaoMaps> {
   return sdk;
 }
 
+// Use the provider's returned route even if the map tiles or SDK cannot load.
+function RouteGeometryPreview({ geometry, en }: { geometry: [number, number][]; en?: boolean }) {
+  const averageLatitude = geometry.reduce((sum, point) => sum + point[1], 0) / geometry.length;
+  const longitudeScale = Math.max(.01, Math.cos(averageLatitude * Math.PI / 180));
+  const points = geometry.map(([lng, lat]) => [lng * longitudeScale, lat]);
+  const xs = points.map(point => point[0]);
+  const ys = points.map(point => point[1]);
+  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+  const scale = Math.min(272 / Math.max(maxX - minX, .00001), 152 / Math.max(maxY - minY, .00001));
+  const projected = points.map(([x, y]) => [160 + (x - (minX + maxX) / 2) * scale, 100 - (y - (minY + maxY) / 2) * scale]);
+  const [startX, startY] = projected[0];
+  const [endX, endY] = projected[projected.length - 1];
+  return <div className="directions-geometry-preview">
+    <svg viewBox="0 0 320 200" role="img" aria-label={en ? 'Calculated route geometry without map tiles' : '지도 배경 없이 실제 검색 경로 위치도'}>
+      <polyline points={projected.map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(' ')} fill="none" stroke="#28775c" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"/>
+      <circle cx={startX} cy={startY} r="6" fill="#28775c" stroke="white" strokeWidth="2"/>
+      <circle cx={endX} cy={endY} r="6" fill="#242421" stroke="white" strokeWidth="2"/>
+    </svg>
+    <p><span><i className="directions-start-dot"/>{en ? 'Start' : '출발'}</span><span><i className="directions-end-dot"/>{en ? 'Destination' : '도착'}</span></p>
+  </div>;
+}
+
 export default function KakaoDirectionsMap({ sdkKey, route, origin, destination, en, mode, providerLabel }: {
   sdkKey: string;
   route?: KakaoRoute;
@@ -70,7 +92,10 @@ export default function KakaoDirectionsMap({ sdkKey, route, origin, destination,
 }) {
   const container = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
-  const directions = origin ? route : undefined;
+  const [selection, setSelection] = useState<{ route: KakaoRoute; index: number } | null>(null);
+  const options = origin && route ? [route, ...(mode === 'transit' ? route.alternatives ?? [] : [])] : [];
+  const selectedIndex = selection?.route === route ? selection?.index ?? 0 : 0;
+  const directions = options[selectedIndex] ?? options[0];
   const startLat = directions ? origin?.lat : undefined;
   const startLng = directions ? origin?.lng : undefined;
   const routeMode = directions ? mode : undefined;
@@ -141,7 +166,8 @@ export default function KakaoDirectionsMap({ sdkKey, route, origin, destination,
   }, [sdkKey, directions, startLat, startLng, destination.lat, destination.lng, destination.name, en, routeMode]);
 
   const mapStatus = status !== 'ready' && <p className="google-directions-note" role="status">{status === 'error'
-    ? (en ? 'The map could not be loaded. You can open KakaoMap below.' : '지도를 불러오지 못했어요. 아래에서 카카오맵을 열 수 있어요.')
+    ? directions ? (en ? 'Map tiles unavailable. Showing the calculated route geometry.' : '지도 배경 연결이 어려워 검색한 경로의 위치도를 표시해요.')
+      : (en ? 'The map could not be loaded. You can open KakaoMap below.' : '지도를 불러오지 못했어요. 아래에서 카카오맵을 열 수 있어요.')
     : (en ? 'Loading map…' : '지도를 불러오는 중이에요.')}</p>;
   const map = <div key="kakao-map" ref={container} className="kakao-directions-map" hidden={status === 'error'} data-kakao-map-state={status} />;
   if (!directions) return <section className="google-directions-preview google-directions-destination" aria-label={en ? 'Destination map' : '목적지 지도'}>
@@ -171,7 +197,18 @@ export default function KakaoDirectionsMap({ sdkKey, route, origin, destination,
   return <section className="google-directions-preview" aria-label={en ? `${travelLabel} route` : `${travelLabel} 경로`}>
     <p className="google-directions-result"><strong>{providerLabel || (en ? 'KakaoMap' : '카카오맵')}</strong>
       <span>{distance} · {en ? `${minutes} min` : `약 ${minutes}분`}</span></p>
-    {mapStatus}{map}
+    {options.length > 1 && route && <label className="directions-alternatives">
+      <span>{en ? `${options.length} transit routes` : `대중교통 경로 ${options.length}개`}</span>
+      <select aria-label={en ? 'Transit route options' : '대중교통 경로 선택'} value={selectedIndex} onChange={event => setSelection({ route, index: Number(event.target.value) })}>
+        {options.map((option, index) => {
+          const lines = [...new Set(option.steps?.flatMap(step => step.vehicles ?? []) ?? [])].join(' · ');
+          const time = `${Math.max(1, Math.ceil(option.durationSeconds / 60))}${en ? ' min' : '분'}`;
+          const transfers = option.transfers === undefined ? '' : en ? ` · ${option.transfers} transfers` : ` · 환승 ${option.transfers}회`;
+          return <option key={index} value={index}>{en ? `Route ${index + 1}` : `경로 ${index + 1}`} · {time}{lines ? ` · ${lines}` : ''}{transfers}</option>;
+        })}
+      </select>
+    </label>}
+    {mapStatus}{map}{status === 'error' && <RouteGeometryPreview geometry={directions.geometry} en={en}/>}
     {mode === 'transit' && steps && <div className="kakao-directions-transit">
       {(directions.transfers !== undefined || fareText) && <p className="kakao-directions-transit-meta">{[
         directions.transfers !== undefined ? en ? `${directions.transfers} transfers` : `환승 ${directions.transfers}회` : '',

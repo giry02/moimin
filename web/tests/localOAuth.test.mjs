@@ -1,3 +1,4 @@
+import { listenLoopback } from './helpers/listen-loopback.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
@@ -75,7 +76,7 @@ async function fixture(t, { policies = published, sendCode, libsql = false } = {
   };
   const db = libsql ? compatibleLibsqlDatabase(new Database(':memory:')) : undefined;
   const api = createLocalApi({directory,origin,db,auth:{policies,sendCode,now:()=>now,oauth:{env,fetcher,allowHttp:true}}});
-  await new Promise(resolve=>api.server.listen(0,'127.0.0.1',resolve));
+  await listenLoopback(api.server);
   const base = 'http://127.0.0.1:'+api.server.address().port;
   t.after(async()=>{
     await api.close();

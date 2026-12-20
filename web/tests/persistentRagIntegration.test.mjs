@@ -1,3 +1,4 @@
+import { listenLoopback } from './helpers/listen-loopback.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -28,7 +29,7 @@ test('persisted vectors follow live API permissions, source changes, and restart
   let api;
   const start = async () => {
     api = createLocalApi({ directory, origin, publicCatalogFile, ai: { modelUrl: '' }, semanticKnowledge: createSemanticKnowledge() });
-    await new Promise(resolve => api.server.listen(0, '127.0.0.1', resolve));
+    await listenLoopback(api.server);
   };
   const stop = async () => {
     if (api) await api.close();

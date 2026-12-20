@@ -1,3 +1,4 @@
+import { listenLoopback } from './helpers/listen-loopback.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -23,7 +24,7 @@ test('real local API uses semantic paraphrases without reading a different room,
   const publicCatalogFile = join(directory, 'catalog.json');
   writeFileSync(publicCatalogFile, JSON.stringify({ places: [{ id: 'library', name: '도서관', area: '부산', address: '부산', kind: 'LANDMARK', image: '', description: '공개 장소 설명', tags: ['독서'] }] }));
   const api = createLocalApi({ directory, origin, publicCatalogFile, ai: { modelUrl: '' }, semanticKnowledge: semantic });
-  await new Promise(resolve => api.server.listen(0, '127.0.0.1', resolve));
+  await listenLoopback(api.server);
   t.after(async () => { await api.close(); rmSync(directory, { recursive: true, force: true }); });
   const base = 'http://127.0.0.1:' + api.server.address().port + '/api/';
   const password = 'SemanticLocal-' + randomUUID();

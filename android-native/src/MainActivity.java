@@ -40,6 +40,8 @@ public final class MainActivity extends NativeUi {
     private final ArrayList<String> history=new ArrayList<>();
     private String route="home", topic="", region="", district="", search="", placeSearch="", placeKind="", mineKind="";
     private final ExecutorService io=Executors.newSingleThreadExecutor();
+    private final ExecutorService bookmarkIo=Executors.newSingleThreadExecutor();
+    private boolean loadingBookmarks,savingBookmark,bookmarksLoaded,bookmarkSyncFailed;
     private volatile KoreanSearch model;
     private NativePlaceDistance placeDistance, recommendationLocation;
     private long catalogRevision;
@@ -160,7 +162,7 @@ public final class MainActivity extends NativeUi {
             route=accountOnly ? "login" : "home";
         }
         refresh();
-        if (account != null) loadAccountPlaces(account);
+        if (account != null) {loadAccountPlaces(account);loadAccountBookmarks(account);}
     }
 
     private void loadAccountPlaces(NativeAccount.Session session) {
@@ -190,13 +192,34 @@ public final class MainActivity extends NativeUi {
     boolean replaceCatalog(JSONArray places) {
         if (places == null || places.length() == 0 || rows(places).size() != places.length()) return false;
         for (JSONObject place : rows(places)) if (place.optString("id").isEmpty() || place.optString("name").isEmpty()) return false;
+        // The server's public retrieval catalog may omit presentation-only fields. Restore those
+        // from the bundled public record of the same ID, while honoring server membership and fields.
+        Map<String,JSONObject> bundled=new HashMap<>();
+        try{for(JSONObject place:rows(read("seed.json").optJSONArray("places")))bundled.put(place.optString("id"),place);}
+        catch(Exception missingSeed){ /* The server catalog remains usable without bundled metadata. */ }
+        for(JSONObject place:rows(places)){
+            if("KAKAO".equals(place.optString("source")))continue;
+            JSONObject local=bundled.get(place.optString("id"));if(local==null)continue;
+            if(!local.optString("name").equals(place.optString("name"))||!local.optString("kind").equals(place.optString("kind"))
+                    ||!local.optString("area").equals(place.optString("area")))continue;
+            for(String field:new String[]{"image","photos","address","duration","note","hook","bestTime","video","motionImages"})
+                if(missingCatalogField(place.opt(field))&&!missingCatalogField(local.opt(field)))put(place,field,local.opt(field));
+            String image=place.optString("image").replaceFirst("^/","");
+            if(!image.isEmpty()&&image.equals(local.optString("image").replaceFirst("^/","")))
+                for(String field:new String[]{"imageCredit","imageSourceUrl","imageLicenseUrl"})
+                    if(missingCatalogField(place.opt(field))&&!missingCatalogField(local.opt(field)))put(place,field,local.opt(field));
+        }
         if (places.toString().equals(state.optString("places"))) return false;
         catalogRevision++;
         put(state,"places",places);
         save();
         return true;
     }
-    void rememberBusiness(JSONObject place, boolean bookmark) {
+    private static boolean missingCatalogField(Object value){
+        return value==null||value==JSONObject.NULL||value instanceof String&&((String)value).trim().isEmpty()
+            ||value instanceof JSONArray&&((JSONArray)value).length()==0;
+    }
+    void rememberBusiness(JSONObject place) {
         String id=place.optString("id");
         if (!id.startsWith("kakao-") || place.optString("name").isEmpty()) return;
         JSONArray updated=new JSONArray();
@@ -204,9 +227,6 @@ public final class MainActivity extends NativeUi {
         updated.put(place);
         catalogRevision++;
         put(state,"places",updated);
-        if(bookmark && !has(bookmarks(),id)) {
-            bookmarks().put(id);venueKnowledge().preference("SAVE",id);
-        }
         save();
     }
     NativeVenueKnowledge venueKnowledge() { return new NativeVenueKnowledge(this,account,io); }
@@ -269,6 +289,7 @@ public final class MainActivity extends NativeUi {
     private void startAccountServices() {
         if (restoringAccount || community == null) return;
         if (shared != null && !processingAccount) shared.start();
+        if(account!=null&&!processingAccount)loadAccountBookmarks(account);
         NativePush.resume(this);
         NativePush.handleIntent(this, getIntent());
     }
@@ -311,6 +332,7 @@ public final class MainActivity extends NativeUi {
         if (recommendationLocation != null) recommendationLocation.cancelLookup();
         if (oauth != null) oauth.destroy();
         if (shared != null) shared.destroy();
+        bookmarkIo.shutdownNow();
         io.shutdown();
         super.onDestroy();
     }
@@ -341,7 +363,7 @@ public final class MainActivity extends NativeUi {
         if(tabs.contains(next)){history.clear();}
         else{history.add(route);if(history.size()>32)history.remove(0);}
         route=next;refresh();
-        if(account!=null && ("places".equals(next)||"saved".equals(next)))loadAccountPlaces(account);
+        refreshBookmarkRoute();
     }
     private String sharedTabScope(String target) {
         String[] parts = target.split(":", -1);
@@ -363,7 +385,7 @@ public final class MainActivity extends NativeUi {
     }
     @Override public void onBackPressed(){back();}
     void back(){
-        if(!history.isEmpty()){route=history.remove(history.size()-1);refresh();}
+        if(!history.isEmpty()){route=history.remove(history.size()-1);refresh();refreshBookmarkRoute();}
         else if(route.equals("home")||route.equals("login"))super.onBackPressed();
         else go("home");
     }
@@ -1468,11 +1490,64 @@ public final class MainActivity extends NativeUi {
     private JSONArray bookmarks(){
         if(!state.has("savedPlaces"))put(state,"savedPlaces",new JSONArray());return state.optJSONArray("savedPlaces");
     }
-    private void togglePlace(String id){
-        JSONArray saved=bookmarks();boolean exists=has(saved,id);
-        if(exists){for(int i=0;i<saved.length();i++)if(id.equals(saved.optString(i))){saved.remove(i);break;}}
-        else saved.put(id);
-        save();venueKnowledge().preference(exists?"UNSAVE":"SAVE",id);toast(exists?"저장 목록에서 뺐어요.":"마이의 저장한 장소에 담았어요.");
+    private boolean isBookmarkRoute(){return "saved".equals(route)||"places".equals(route)||route.startsWith("place:");}
+    private boolean bookmarkSessionActive(NativeAccount.Session session){return !isDestroyed()&&!isFinishing()&&account==session&&NativeAccount.current==session;}
+    private void refreshBookmarkRoute(){
+        if(account!=null&&isBookmarkRoute()){
+            if("places".equals(route)||"saved".equals(route))loadAccountPlaces(account);
+            loadAccountBookmarks(account);
+        }
+    }
+    private JSONObject legacyBookmarkMigration(){
+        if(prefs.getBoolean("serverBookmarksInitialized",false)||bookmarks().length()==0)return null;
+        JSONArray legacy=new JSONArray();Set<String> unique=new LinkedHashSet<>();
+        for(int index=0;index<bookmarks().length()&&unique.size()<1000;index++){
+            String id=bookmarks().optString(index);if(id.matches("[A-Za-z0-9_-]{1,180}"))unique.add(id);
+        }
+        for(String id:unique)legacy.put(id);
+        if(legacy.length()==0)return null;
+        JSONObject body=new JSONObject();put(body,"action","MIGRATE");put(body,"placeIds",legacy);return body;
+    }
+    private boolean acceptServerBookmarks(JSONArray ids){
+        bookmarksLoaded=true;bookmarkSyncFailed=false;
+        prefs.edit().putBoolean("serverBookmarksInitialized",true).apply();
+        if(ids.toString().equals(bookmarks().toString()))return false;
+        put(state,"savedPlaces",ids);save();return true;
+    }
+    private void loadAccountBookmarks(NativeAccount.Session session){
+        if(!bookmarkSessionActive(session)||loadingBookmarks||savingBookmark)return;
+        loadingBookmarks=true;JSONObject migration=legacyBookmarkMigration();
+        bookmarkIo.execute(()->{
+            try{
+                JSONArray ids=session.bookmarks(migration);
+                runOnUiThread(()->{if(!bookmarkSessionActive(session))return;loadingBookmarks=false;
+                    boolean statusChanged=!bookmarksLoaded||bookmarkSyncFailed;boolean changed=acceptServerBookmarks(ids);
+                    if(!savingBookmark&&((changed&&isBookmarkRoute())||(statusChanged&&"saved".equals(route)))&&!(getCurrentFocus() instanceof EditText))refresh();});
+            }catch(Exception failure){runOnUiThread(()->{if(!bookmarkSessionActive(session))return;loadingBookmarks=false;bookmarkSyncFailed=true;
+                if(!savingBookmark&&"saved".equals(route))refresh();});}
+        });
+    }
+    void setPlaceBookmark(String id,boolean desired,Consumer<Boolean> complete){
+        if(account==null){
+            JSONArray ids=bookmarks();boolean exists=has(ids,id);
+            if(desired&&!exists)ids.put(id);
+            if(!desired&&exists)for(int i=0;i<ids.length();i++)if(id.equals(ids.optString(i))){ids.remove(i);break;}
+            save();toast(desired?"마이의 저장한 장소에 담았어요.":"저장 목록에서 뺐어요.");complete.accept(true);return;
+        }
+        NativeAccount.Session session=account;
+        if(!bookmarkSessionActive(session)||savingBookmark){toast("저장 상태를 확인 중이에요. 잠시 뒤 다시 시도해 주세요.");complete.accept(false);return;}
+        savingBookmark=true;JSONObject migration=legacyBookmarkMigration();
+        JSONObject body=new JSONObject();put(body,"action",desired?"SAVE":"UNSAVE");put(body,"placeId",id);
+        bookmarkIo.execute(()->{
+            try {
+                if(migration!=null)session.bookmarks(migration);
+                JSONArray ids=session.bookmarks(body);
+                if(has(ids,id)!=desired)throw new IOException("Bookmark not acknowledged");
+                runOnUiThread(()->{if(!bookmarkSessionActive(session))return;savingBookmark=false;acceptServerBookmarks(ids);
+                    venueKnowledge().preference(desired?"SAVE":"UNSAVE",id);toast(desired?"마이의 저장한 장소에 담았어요.":"저장 목록에서 뺐어요.");complete.accept(true);});
+            }catch(Exception failure){runOnUiThread(()->{if(!bookmarkSessionActive(session))return;savingBookmark=false;
+                toast("저장 상태를 확인하지 못했어요. 연결을 확인해 주세요.");complete.accept(false);loadAccountBookmarks(session);});}
+        });
     }
     private void placeRow(LinearLayout page,JSONObject p){placeRow(page,p,null);}
     private void placeRow(LinearLayout page,JSONObject p,PlaceRecommendation.Criteria criteria){
@@ -1485,8 +1560,11 @@ public final class MainActivity extends NativeUi {
         r.addView(text,fill());gap(r,4);
         ImageView b=action(has(bookmarks(),id)?"circlecheck":"bookmark",has(bookmarks(),id)?"저장 취소":"장소 저장",()->{});
         if(has(bookmarks(),id))b.setColorFilter(RED);b.setOnClickListener(v->{
-            togglePlace(id);if(route.equals("saved")){refresh();return;}
-            boolean kept=has(bookmarks(),id);b.setImageDrawable(iconDraw(kept?"circlecheck":"bookmark",kept?RED:INK,22));b.setContentDescription(kept?"저장 취소":"장소 저장");
+            b.setEnabled(false);setPlaceBookmark(id,!has(bookmarks(),id),done->{
+                if(done&&route.equals("saved")){refresh();return;}
+                if(!b.isAttachedToWindow())return;b.setEnabled(true);boolean kept=has(bookmarks(),id);
+                b.setImageDrawable(iconDraw(kept?"circlecheck":"bookmark",kept?RED:INK,22));b.setContentDescription(kept?"저장 취소":"장소 저장");
+            });
         });r.addView(b);tappable(r,()->go("place:"+id));page.addView(r,MATCH,WRAP);
     }
     private void place(String id){
@@ -1513,7 +1591,10 @@ public final class MainActivity extends NativeUi {
         }
         gap(page,24);
         LinearLayout actions=row();boolean saved=has(bookmarks(),id);
-        TextView b=btn(saved?"저장됨":"장소 저장",false,()->{togglePlace(id);refresh();});withIcon(b,saved?"circlecheck":"bookmark",saved?RED:INK,17);
+        TextView b=btn(saved?"저장됨":"장소 저장",false,()->{});withIcon(b,saved?"circlecheck":"bookmark",saved?RED:INK,17);
+        b.setOnClickListener(v->{b.setEnabled(false);setPlaceBookmark(id,!has(bookmarks(),id),done->{
+            if(done&&route.equals("place:"+id))refresh();else if(b.isAttachedToWindow())b.setEnabled(true);
+        });});
         actions.addView(b,fill());gap(actions,8);TextView nav=btn("길찾기",true,()->map(p,p.optString("name")));withIcon(nav,"navigation",WHITE,17);actions.addView(nav,fill());page.addView(actions,MATCH,WRAP);
         gap(page,8);page.addView(btn("약속에 사용하기",false,()->chooseAppointment(p)),MATCH,WRAP);
         if(canSearchBusinesses()){gap(page,8);page.addView(btn("방문 기록",false,()->venueKnowledge().visit(id)),MATCH,WRAP);}
@@ -1534,6 +1615,9 @@ public final class MainActivity extends NativeUi {
     private void savedPlaces(){
         LinearLayout page=scroll(screen("저장한 장소",true));header.addView(action("search","장소 추천",()->go("places")));
         gap(page,8);
+        if(account!=null&&bookmarkSyncFailed){page.addView(txt("서버에서 저장 목록을 가져오지 못했어요. 마지막으로 확인한 목록이에요.",13,RED,false),MATCH,WRAP);
+            page.addView(btn("다시 불러오기",false,()->loadAccountBookmarks(account)),MATCH,WRAP);gap(page,8);}
+        else if(account!=null&&!bookmarksLoaded){page.addView(loadingRow(this,"저장한 장소를 확인하는 중…"),MATCH,WRAP);gap(page,8);}
         JSONArray ids=bookmarks();for(int i=ids.length()-1;i>=0;i--){
             JSONObject p=find("places",ids.optString(i));if(p!=null){placeRow(page,p);line(page);}
         }

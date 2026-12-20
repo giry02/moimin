@@ -1,3 +1,4 @@
+import { listenLoopback } from './helpers/listen-loopback.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -50,7 +51,7 @@ test('separate cloud API instances deliver permission-filtered events and sessio
     notifications:{vapidJwk:'',subject:''},directory,
   });
   const apis=[makeApi(),makeApi()];
-  await Promise.all(apis.map(api=>new Promise(resolve=>api.server.listen(0,'127.0.0.1',resolve))));
+  await Promise.all(apis.map(api=>listenLoopback(api.server)));
   const urls=apis.map(api=>'http://127.0.0.1:'+api.server.address().port);
   const abort=new AbortController();
   t.after(async()=>{

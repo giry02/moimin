@@ -1,8 +1,8 @@
+import { listenLoopback } from './helpers/listen-loopback.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { createServer } from 'node:http';
-import { once } from 'node:events';
 import { createAuth } from '../server/local/auth.mjs';
 import { draftPolicies, signupConsentPayload } from '../src/accountPolicies.ts';
 import { clearLocalAccountData } from '../src/localAccountService.ts';
@@ -23,8 +23,7 @@ async function service(t, options = {}) {
     for await (const chunk of req) buf += chunk;
     await auth.handle(req, res, req.url, buf ? JSON.parse(buf) : undefined);
   });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
+  await listenLoopback(server);
   t.after(() => { server.close(); db.close(); });
   const origin = 'http://127.0.0.1:' + server.address().port;
   async function call(path, body, { token, cookie, native = false, from = origin } = {}) {

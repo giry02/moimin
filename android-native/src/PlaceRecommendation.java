@@ -255,7 +255,7 @@ final class PlaceRecommendation {
         }
         for(int i=0;i<words.size();i++)if(!used[i]){
             String word=words.get(i);
-            if(word.length()<2||ORDINARY.contains(word)||AMENITIES.matcher(word).find()||word.matches("[0-9.]+")||word.matches("(?:추천|찾아|알려|보여|골라|좋|갈|가고|회식|데이트|모임|약속|친구|가족|가능|원하는|먹고|마실|먹을|가볼|싶|있는|하자).*"))continue;
+            if(word.length()<2||ORDINARY.contains(word)||AMENITIES.matcher(word).find()||word.matches("[0-9.]+")||word.matches("(?:추천|찾아|알려|보여|골라|좋|갈|가고|회식|데이트|모임|약속|친구|가족|가능|원하는|먹고|마실|먹을|가볼|싶|있는|하자).*")||word.matches("가는|가서|가기|가려는|들르는|들러서|들르고|마시고|마시는|먹는|즐기는|즐기고"))continue;
             // Non-generic tokens are actual requested names/keywords, never replaced by semantic similarity alone.
             String key=compact(word);boolean branchName=false;
             for(Term known:TERMS)if(known.brand)for(String alias:known.aliases)if(key.startsWith(alias)&&!key.equals(alias))branchName=true;

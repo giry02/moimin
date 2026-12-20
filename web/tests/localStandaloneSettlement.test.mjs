@@ -1,3 +1,4 @@
+import { listenLoopback } from './helpers/listen-loopback.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -22,7 +23,7 @@ async function fixture(t) {
   const mediaDirectory=join(directory,'photo-files');
   const errors=[];
   const api=createLocalApi({directory,mediaDirectory,key:'',onError:error=>errors.push(error)});
-  await new Promise(resolve=>api.server.listen(0,'127.0.0.1',resolve));
+  await listenLoopback(api.server);
   const origin='http://127.0.0.1:'+api.server.address().port;
   t.after(async()=>{
     await api.close();

@@ -274,7 +274,7 @@ export async function seedSample(api, directory, { password, now = new Date() } 
       if (journey) journey.id = sampleId(journey.id);
       const { memberPresentations, waitlist, repeat, ...payload } = a;
       insertActivity.run(aid, gid, JSON.stringify({ ...payload, id: aid, groupId: gid, ...activityDates(a),
-        leadId: lead.id, cover: image(gid, lead.id, 'appointment:' + aid, a.cover) || undefined, journey,
+        leadId: lead.id, kind: a.kind || (journey ? 'TRIP' : 'MEETUP'), cover: image(gid, lead.id, 'appointment:' + aid, a.cover) || undefined, journey,
         editorIds: a.editorIds.map(id => account(id).id), arrivedIds: a.arrivedIds.map(id => account(id).id),
         participants: Object.fromEntries(Object.entries(a.participants).map(([id, status]) => [account(id).id, status])),
       }));

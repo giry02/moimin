@@ -63,10 +63,10 @@ export function createWorkspaceTools(db, { check, allowed, current, id, uuid, te
     allowed(profile.spaceType !== 'ACTIVITY' || activity);
     if (activity) allowed(active(activity));
     const members = all("SELECT uid AS id FROM people WHERE gid=? AND status='APPROVED'", g.id);
-    const group = { ...profile, id:g.id, ownerId:g.owner, managerIds:[], memberIds:members.map(person => person.id),
+    const group = { ...profile, id:g.id, ownerId:g.owner, managerIds:(profile.managerIds ?? []).filter(id=>members.some(person=>person.id===id)), memberIds:members.map(person => person.id),
       promotionActivitySnapshots:profile.publicActivities ?? [] };
     return { group, activity, state: { groups:[group], members, activities:activity ? [activity] : [], tasks:[], polls:[] },
-      roomId: aid ? roomIdForActivity(aid) : roomIdForGroup(g.id), manager: group.ownerId === uid };
+      roomId: aid ? roomIdForActivity(aid) : roomIdForGroup(g.id), manager: group.ownerId === uid || group.managerIds.includes(uid) };
   }
 
   function refs(gid, aid, sources, versions) {

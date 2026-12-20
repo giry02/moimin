@@ -1,3 +1,4 @@
+import { listenLoopback } from './helpers/listen-loopback.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -17,7 +18,7 @@ async function fixture(t,{separatePhotos=false,...opts}={}) {
   const directory=mkdtempSync(join(tmpdir(),'moimin-local-'));
   const mediaDirectory=join(directory,separatePhotos?'photo-store':'objects');
   const api=createLocalApi({directory,mediaDirectory,onError:error=>errors.push(error),...opts});
-  await new Promise(done=>api.server.listen(0,'127.0.0.1',done));
+  await listenLoopback(api.server);
   const origin='http://127.0.0.1:'+api.server.address().port;
   t.after(async()=>{await api.close(); rmSync(directory,{recursive:true,force:true}); assert.deepEqual(errors,[]);});
   async function call(path,body,session,expect=200,headers={}) {
@@ -133,11 +134,15 @@ test('a group profile photo is confined to its approved members and is removed f
   const avatar=group.members.find(person=>person.id===guest.id).avatar;
   assert.match(avatar,/^\/api\/media\//);
   assert.equal(group.members.find(person=>person.id===owner.id).avatar,undefined);
+  assert.deepEqual(await rpc('room_profile_presets',{},guest),[{nickname:'avatarvisitor',avatar}]);
+  assert.deepEqual(await rpc('room_profile_presets',{},owner),[{nickname:'avatarowner',avatar:''}]);
+  await rpc('room_profile_presets',{},null,401);
   assert.equal((await rpc('group_feed',scope))[0].members.length,0);
   assert.equal((await call(avatar.slice(5),undefined,owner)).headers.get('content-type'),'image/png');
   await call(avatar.slice(5),undefined,null,404);
   await command(guest,'avatar',{url:''});
   await call(avatar.slice(5),undefined,owner,404);
+  assert.deepEqual(await rpc('room_profile_presets',{},guest),[{nickname:'avatarvisitor',avatar:''}]);
   assert.deepEqual(db.prepare("SELECT id FROM media WHERE ref LIKE 'avatar:%'").all(),[]);
   assert.equal(readdirSync(mediaDirectory).length,1);
 
@@ -145,6 +150,39 @@ test('a group profile photo is confined to its approved members and is removed f
   await command(owner,'avatar',{url:pic},403,'family-avatar-check');
   [group]=await rpc('group_feed',{p_group_id:'family-avatar-check'},owner);
   assert.equal(group.members[0].name,'avatarowner');
+});
+
+test('owner appoints and revokes approved room managers; nickname and role persist across sessions',async t=>{
+  const {command,make,signIn,rpc,db}=await fixture(t);
+  const owner=await make('role-owner'), delegate=await make('role-delegate'), applicant=await make('role-applicant');
+  const scope={p_group_id:gid};
+  await command(owner,'publish',club);
+  await command(delegate,'join',{revision:1,joinMode:'APPROVAL'});
+  await command(owner,'set-role',{userId:delegate.id,role:'MANAGER'},403);
+  await command(owner,'approve',{userId:delegate.id});
+  await command(delegate,'set-role',{userId:owner.id,role:'MANAGER'},403);
+  await command(owner,'set-role',{userId:delegate.id,role:'MANAGER'});
+  let [group]=await rpc('group_feed',scope,await signIn(delegate.email));
+  assert.deepEqual(group.managerIds,[delegate.id]);
+  assert.deepEqual((await rpc('group_feed',scope))[0].managerIds,[]);
+  await command(delegate,'avatar',{nickname:'새 닉네임'});
+  [group]=await rpc('group_feed',scope,owner);
+  assert.equal(group.members.find(person=>person.id===delegate.id).name,'새 닉네임');
+  await command(delegate,'avatar',{nickname:'   '},400);
+  await command(applicant,'join',{revision:group.revision,joinMode:'APPROVAL'});
+  [group]=await rpc('group_feed',scope,delegate);
+  assert.ok(group.applications.some(item=>item.userId===applicant.id && item.status==='PENDING'));
+  await command(delegate,'approve',{userId:applicant.id});
+  await command(delegate,'post',{id:'delegate-notice',category:'NOTICE',title:'공지',body:'운영진 공지입니다.'});
+  await command(delegate,'transfer',{userId:applicant.id},403);
+  await command(delegate,'set-role',{userId:applicant.id,role:'MANAGER'},403);
+  await command(delegate,'block',{userId:owner.id},403);
+  await command(owner,'set-role',{userId:delegate.id,role:'MEMBER'});
+  await command(delegate,'post',{id:'revoked-notice',category:'NOTICE',title:'공지',body:'권한 해제 후 공지'},403);
+  [group]=await rpc('group_feed',scope,await signIn(delegate.email));
+  assert.deepEqual(group.managerIds,[]);
+  assert.deepEqual(JSON.parse(db.prepare('SELECT profile FROM clubs WHERE id=?').get(gid).profile).managerIds,[]);
+  assert.equal(db.prepare('SELECT nickname FROM people WHERE gid=? AND uid=?').get(gid,delegate.id).nickname,'새 닉네임');
 });
 
 test('approved requests remain in the private application history for the owner and applicant',async t=>{

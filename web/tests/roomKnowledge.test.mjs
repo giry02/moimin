@@ -1,3 +1,4 @@
+import { listenLoopback } from './helpers/listen-loopback.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -27,7 +28,7 @@ async function fixture(t, ai, cloud = false) {
     cloud: true, db: new DatabaseSync(join(directory, 'data.sqlite')),
     mediaStorage: { async put() {}, async read() { return null; }, async remove() {} },
   }) });
-  await new Promise(resolve => api.server.listen(0, '127.0.0.1', resolve));
+  await listenLoopback(api.server);
   t.after(async () => { await api.close(); rmSync(directory, { recursive: true, force: true }); });
   const base = 'http://127.0.0.1:' + api.server.address().port;
   const password = 'LocalBackend-' + randomUUID();

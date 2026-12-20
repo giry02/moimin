@@ -12,7 +12,7 @@ import { isChatEntityReference } from './chatEntities.ts';
 import { canUseRoomProfiles } from './roomIdentity.ts';
 import { isGroupJoinDraft, isGroupJoinFields } from './groupJoining.ts';
 
-export type MoiminGroupAction = 'create-group' | 'edit-group' | 'create-invite' | 'accept-invite' | 'revoke-invite' | 'publish' | 'unpublish' | 'transfer' | 'leave' | 'join' | 'withdraw' | 'approve' | 'decline' | 'block' | 'unblock' | 'send' | 'delete-message' | 'avatar';
+export type MoiminGroupAction = 'create-group' | 'edit-group' | 'create-invite' | 'accept-invite' | 'revoke-invite' | 'publish' | 'unpublish' | 'transfer' | 'set-role' | 'leave' | 'join' | 'withdraw' | 'approve' | 'decline' | 'block' | 'unblock' | 'send' | 'delete-message' | 'avatar';
 import { isTemporaryRoomSettings } from './temporaryRooms.ts';
 
 export type MoiminWorkspaceAction = 'create-standalone' | 'close-temporary' | 'restore-temporary' | 'create-appointment' | 'edit-appointment' | 'appointment-status' | 'repeat-appointment' | 'waitlist' | 'group-place' | 'activity-place' | 'send' | 'message-reaction' | 'rsvp' | 'arrival' | 'post' | 'comment' | 'like' | 'album-photo' | 'album-comment' | 'create-poll' | 'edit-poll' | 'vote-poll' | 'close-poll' | 'confirm-poll' | 'apply-poll' | 'create-task' | 'task-completion';
@@ -231,10 +231,12 @@ function readFeed(data: unknown, actorId: string, groupId?: string, previews = f
     const isMember = Boolean(actorId && records.some(member => member.id === actorId));
     if (!value.published && !isMember) return fail();
     const members = isMember ? records : [];
+    const managerIds = isMember && Array.isArray(value.managerIds) ? [...new Set(value.managerIds.filter(uuid))].filter(id => id !== value.ownerId && members.some(member => member.id === id)) : [];
+    const canManage = actorId === value.ownerId || managerIds.includes(actorId);
     const interestPlaceIds = isMember && Array.isArray(value.interestPlaceIds)
       ? [...new Set(value.interestPlaceIds.filter(id))].slice(0, 100) : undefined;
     const applications = (actorId ? value.applications : []).map(item => readApplication(item, value.id as string))
-      .filter(entry => actorId === value.ownerId || entry.member.id === actorId);
+      .filter(entry => canManage || entry.member.id === actorId);
     const groupProfiles = members.length
       ? Object.fromEntries(members.map(member => [member.id, {
         nickname: boundedText(withoutControl(member.name), 40), introduction: '', ...(member.avatar ? { avatar: member.avatar } : {}),
@@ -251,11 +253,11 @@ function readFeed(data: unknown, actorId: string, groupId?: string, previews = f
         promotionActivityIds: activities.map(item => item.id), promotionActivitySnapshots: activities,
         discovery: value.discovery as unknown as GroupDiscoveryProfile, archived: isMember && value.archived === true, sourceKind: 'SERVER',
         ...(isMember && isTemporaryRoomSettings(value.temporaryRoom) ? { temporaryRoom: value.temporaryRoom } : {}),
-        memberIds: [...new Set(members.map(member => member.id))], managerIds: [],
+        memberIds: [...new Set(members.map(member => member.id))], managerIds,
         ...(groupProfiles ? { memberPresentations: groupProfiles } : {}),
         ...(interestPlaceIds ? { interestPlaceIds } : {}),
         ...(isGroupJoinFields(value.joinFields) ? { joinFields: value.joinFields } : {}),
-        blockedMemberIds: actorId === value.ownerId && Array.isArray(value.blockedMemberIds) ? value.blockedMemberIds.filter(uuid) : [],
+        blockedMemberIds: canManage && Array.isArray(value.blockedMemberIds) ? value.blockedMemberIds.filter(uuid) : [],
         publicMemberCount: Number(value.memberCount) } };
   });
 }

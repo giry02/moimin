@@ -124,7 +124,7 @@ import PublicGroupIntroduction from './PublicGroupIntroduction';
 import { addGroupPost, changeGroupRole, selectReviewDraftFacts, withdrawPublicReviewPreview } from './groupContent';
 import { isSafeTogetherImageUrl, readTogetherPhoto } from './contentMedia';
 import { memberActivityPhoto, publicExampleActivityPhoto } from './groupPhotoAssets';
-import { canUseRoomProfiles, resolveRoomIdentity } from './roomIdentity';
+import { getOwnRoomProfilePresets, canUseRoomProfiles, resolveRoomIdentity } from './roomIdentity';
 import { generateScopedReviewDraft } from './reviewAiDraft';
 import GroupHomeDashboard from './GroupHomeDashboard';
 import { selectActivityWorkspace } from './activityWorkspace';
@@ -525,7 +525,7 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
     ? messages.find(item => item.id === form.proposalMessageId)
     : undefined;
   const chatProposal = chatProposalMessage ? readChatPlaceProposal(state, uid, roomId, chatProposalMessage, places) : null;
-  const notices = state.notices.filter(item => item.groupId === group?.id && (activity ? item.activityId === activity.id : !item.activityId));
+  const notices = group ? selectRoomResources(state, uid, group.id, activity?.id)?.notices.slice().reverse() ?? [] : [];
   const sourceJourney = journeys.find(item => item.id === (route.startsWith('together-share-') ? route.slice(15) : ''));
   const set = (key: string, value: string) => setForm(current => ({ ...current, [key]: value }));
   const open = (type: Modal, initial: Record<string, string> = {}) => {
@@ -537,7 +537,7 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
         topics: profile.topics.join(','), subtopics: (profile.subtopics || []).join(','), ...initial });
     } else if ((type === 'edit-group' || type === 'join-settings') && group?.sourceKind === 'SERVER' && cloudGroups && isLocalBackend()) {
       setForm({ ...initial, expectedRevision: String(cloudGroups.revision(group.id)) });
-    } else setForm(type === 'task' ? { requestId: crypto.randomUUID(), ...initial } : initial);
+    } else setForm(type === 'task' ? { requestId: crypto.randomUUID(), ...initial } : type === 'notice' ? { requestId: togetherId('notice'), ...initial } : initial);
     setError('');
     setSelectedIds(type === 'promotion' ? [...(group?.promotionActivityIds || [])] : type === 'edit-activity' ? [...(activity?.editorIds || [])] : []);
   };
@@ -1602,10 +1602,13 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
       };
       if (onlineGroup && isLocalBackend() && canUseRoomProfiles(group)) {
         const identity = resolveRoomIdentity(state, uid, group.id);
-        return <SharedRoomAvatarEditor key={group.id} name={identity.name} groupName={group.name} avatar={identity.avatar} onCancel={finish}
-          onSave={async url => {
-            const saved = await runCloud(group.id, 'avatar', { url });
-            if (saved) { setToast('모임 프로필 사진을 저장했어요.'); finish(); }
+        const ownMedia = new Set(state.groups.filter(item => item.sourceKind === 'SERVER' && !item.archived && item.memberIds.includes(uid) && !item.blockedMemberIds?.includes(uid))
+          .map(item => item.memberPresentations?.[uid]?.avatar).filter(Boolean));
+        const presets = getOwnRoomProfilePresets(state, uid).filter(item => !item.avatar.startsWith('/api/media/') || ownMedia.has(item.avatar));
+        return <SharedRoomAvatarEditor key={`${uid}:${group.id}`} name={identity.name} groupName={group.name} avatar={identity.avatar} presets={presets} viewerId={uid} onCancel={finish}
+          onSave={async (url, nickname) => {
+            const saved = await runCloud(group.id, 'avatar', { url, nickname });
+            if (saved) { setToast('모임 프로필을 저장했어요.'); finish(); }
             return saved;
           }}/>;
       }
@@ -1886,23 +1889,14 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
         <p>{chatProposal.body || '공유된 추가 정보가 없어요.'}</p>
       </section>;
     }
-    if (modal === 'managers' && group && member && onlineGroup && isLocalBackend()) {
-      const candidates = group.memberIds.filter(id => id !== uid);
-      if (group.ownerId !== uid) return denied();
-      return <div className="tg-form">
-        <p>다른 멤버에게 모임장을 넘기면 내 계정은 일반 멤버로 남아요. 새 모임장이 가입 승인과 모임 설정을 관리해요.</p>
-        {candidates.length ? <>
-          <label>새 모임장<select value={form.successor || ''} onChange={event => { set('successor', event.target.value); set('confirmOwner', ''); }}>
-            <option value="">멤버 선택</option>
-            {candidates.map(id => <option key={id} value={id}>{memberName(state, id, group.id)}</option>)}
-          </select></label>
-          <button type="button" className="tg-primary" disabled={!candidates.includes(form.successor)} onClick={async () => {
-            if (form.confirmOwner !== form.successor) { set('confirmOwner', form.successor); return; }
-            if (await runCloud(group.id, 'transfer', { userId: form.successor })) { setModal(null); setToast('모임장을 넘겼어요.'); }
-          }}>{form.successor && form.confirmOwner === form.successor ? '확인하고 위임하기' : '모임장 위임'}</button>
-        </> : <p>다른 멤버가 없어 위임할 필요가 없어요.</p>}
-      </div>;
-    }
+    if (modal === 'managers' && group && member && onlineGroup && isLocalBackend()) return <GroupManagersPanel state={state} viewerId={uid} groupId={group.id} onChangeRole={async (userId, role) => {
+      const ok = await runCloud(group.id, role === 'OWNER' ? 'transfer' : 'set-role', { userId, ...(role !== 'OWNER' ? { role } : {}) });
+      if (ok) {
+        setToast(role === 'OWNER' ? '모임장을 위임했어요.' : role === 'MANAGER' ? '운영진으로 임명했어요.' : '운영진 권한을 해제했어요.');
+        if (role === 'OWNER') setModal(null);
+      }
+      return ok;
+    }}/>;
     if (modal === 'managers' && group && member) return <GroupManagersPanel state={state} viewerId={uid} groupId={group.id} onChangeRole={(memberId, role) => mutate(draft => { changeGroupRole(draft, uid, group.id, memberId, role); }, role === 'OWNER' ? '모임장을 위임했어요.' : role === 'MANAGER' ? '운영진으로 임명했어요.' : '운영진 권한을 해제했어요.')}/>;
     if (modal === 'members' && group && member) return <div className="tg-stack"><GroupMembersPanel state={state} viewerId={uid} groupId={group.id} activityId={activity?.id} onViewRecords={memberId => open('member-records', { memberId, recordActivityId: activity?.id || '' })} onEditProfile={canUseRoomProfiles(group) && activity?.status !== 'CANCELLED' ? () => open('member-profile-edit', { recordActivityId: activity?.id || '' }) : undefined} onOpenManagers={() => open('managers')} onManageMember={memberId => open('remove-member', { memberId })} onOpenApplications={() => open('applications')}/>{manager && Boolean(group.blockedMemberIds?.length) && <><h3>가입 제한 중</h3>{group.blockedMemberIds!.map(id => <div className="tg-member" key={id}><div><strong>{memberName(state, id, group.id)}</strong><small>기존 초대로 다시 가입할 수 없어요.</small></div><button type="button" onClick={() => open('restore-member', { memberId: id })}>제한 해제</button></div>)}</>}</div>;
     if ((modal === 'remove-member' || modal === 'restore-member') && group && manager) return <div className="tg-stack"><h3>{memberName(state, form.memberId, group?.id)}</h3><p>{modal === 'remove-member' ? '이 모임에서 내보낼까요? 모임·일정·채팅 접근이 중단되고 기존 초대로 다시 가입할 수 없어요. 작성한 기록과 개인 여행 원본은 유지돼요.' : '가입 제한을 해제할까요? 해제해도 모임에 자동으로 가입되지 않아요. 이후 초대를 수락하거나 새 가입 신청을 해야 해요.'}</p><button className={modal === 'remove-member' ? 'tg-danger' : 'tg-primary'} onClick={async () => { if (onlineGroup) { if (await runCloud(group.id, modal === 'remove-member' ? 'block' : 'unblock', { userId: form.memberId })) open('members'); return; } if (mutate(draft => { if (modal === 'remove-member') removeGroupMember(draft, group.id, uid, form.memberId); else restoreGroupMemberAccess(draft, group.id, uid, form.memberId); }, modal === 'remove-member' ? '모임에서 내보냈어요.' : '가입 제한을 해제했어요. 자동 가입되지는 않아요.')) open('members'); }}>{modal === 'remove-member' ? '내보내기 확인' : '가입 제한 해제 확인'}</button><button onClick={() => open('members')}>취소하고 멤버로</button></div>;
@@ -1977,7 +1971,20 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
         }}>공개 소개 내리기</button></details>}
       </form>;
     }
-    if (modal === 'notice' && group && canApply) return <form className="tg-form" onSubmit={event => submit(event, () => { const id = togetherId('notice'); if (mutate(draft => { draft.notices.push({ id, groupId: group.id, activityId: activity?.id, title: form.title.trim(), body: form.body || '', createdAt: now() }); shareChatEntity(draft, uid, { type: 'NOTICE', id }); }, '공지를 등록했어요.')) open('notice-view', { id }); })}><section className="tg-publish-context"><small>공지가 표시될 공간</small><strong>{activity?.title || group.name}</strong><p>{activity ? '이 약속의 공지와 대화에서 확인해요. 모임 전체 공지에는 표시하지 않아요.' : '모임 홈과 전체 대화에서 함께 확인해요.'}</p></section>{field('title', '공지 제목', 'text', true)}{area('body', '공지 내용')}<small>등록하면 이 공간의 멤버에게 공지 내용을 보여줘요.</small><button className="tg-primary" type="submit">공지 등록하고 확인</button></form>;
+    if (modal === 'notice' && group && canApply) return <form className="tg-form" onSubmit={event => submit(event, async () => {
+      const id = form.requestId || togetherId('notice');
+      const title = (form.title || '').trim(), body = (form.body || '').trim();
+      if (!title) return setError('공지 제목을 입력해 주세요.');
+      if (onlineWorkspace && (!activity || onlineActivity)) {
+        if (!body) return setError('공지 내용을 입력해 주세요.');
+        if (await runWorkspace(group.id, 'post', { id, activityId: activity?.id, title, body, category: 'NOTICE' }, '공지를 등록했어요.')) open('notice-view', { id });
+        return;
+      }
+      if (mutate(draft => {
+        draft.notices.push({ id, groupId: group.id, activityId: activity?.id, title, body, createdAt: now() });
+        shareChatEntity(draft, uid, { type: 'NOTICE', id });
+      }, '공지를 등록했어요.')) open('notice-view', { id });
+    })}><section className="tg-publish-context"><small>공지가 표시될 공간</small><strong>{activity?.title || group.name}</strong><p>{activity ? '이 약속의 공지와 대화에서 확인해요. 모임 전체 공지에는 표시하지 않아요.' : '모임 홈과 전체 대화에서 함께 확인해요.'}</p></section>{field('title', '공지 제목', 'text', true)}{area('body', '공지 내용')}<small>등록하면 이 공간의 멤버에게 공지 내용을 보여줘요.</small><button className="tg-primary" type="submit">공지 등록하고 확인</button></form>;
     if (modal === 'post' && group && member) {
       const scopeId = form.recordReturn === 'yes' ? memberRecordScopeId : activity?.id;
       const endpoint = import.meta.env.VITE_CHAT_AI_ENDPOINT?.trim() || '';

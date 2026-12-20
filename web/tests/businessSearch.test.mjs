@@ -1,3 +1,4 @@
+import { listenLoopback } from './helpers/listen-loopback.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -19,7 +20,7 @@ async function fixture(t, { fetcher = async () => result(), apiKey = key, now = 
   const publicCatalogFile = join(directory, 'catalog.json');
   writeFileSync(publicCatalogFile, JSON.stringify({ places: [{ id: 'catalog-place', name: '도서관', area: '부산', address: '중앙로', kind: 'LANDMARK', image: 'media/catalog/places/library.jpg', description: '등록 장소 테스트', tags: ['독서'] }] }));
   const api = createLocalApi({ directory, origin, key: apiKey, fetcher, publicCatalogFile, now });
-  await new Promise(resolve => api.server.listen(0, '127.0.0.1', resolve));
+  await listenLoopback(api.server);
   t.after(async () => { await api.close(); rmSync(directory, { recursive: true, force: true }); });
   const base = 'http://127.0.0.1:' + api.server.address().port;
   const call = (path, body, cookie, headers = {}) => fetch(base + '/api/' + path, { method: body === undefined ? 'GET' : 'POST', body: JSON.stringify(body),

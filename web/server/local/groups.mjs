@@ -172,6 +172,14 @@ export function createGroups(db, objects, options = {}) {
     WHERE p.gid=? AND p.uid=? AND p.status='APPROVED'
       AND (c.owner=p.uid OR coalesce(json_extract(c.profile,'$.temporaryRoom.disposition'),'')<>'TRASH')`);
   const member = (gid,uid) => !!uid && !!membershipForRead.get(gid,uid);
+  const profileManagers = g => JSON.parse(g.profile).managerIds ?? [];
+  const manager = (g,uid) => member(g.id,uid) && (g.owner===uid || profileManagers(g).includes(uid));
+  function removeManager(gid, uid) {
+    const g=one('SELECT * FROM clubs WHERE id=?',gid), profile=JSON.parse(g.profile);
+    if (!profile.managerIds?.includes(uid)) return;
+    profile.managerIds=profile.managerIds.filter(id=>id!==uid);
+    run('UPDATE clubs SET profile=?,revision=revision+1 WHERE id=?',encode(profile),gid);
+  }
   const settlements = createSettlements(db,{check,member,replacePhoto:cover});
   async function media(key, uid) {
     check(uuid(key),404);
@@ -284,9 +292,9 @@ export function createGroups(db, objects, options = {}) {
     const rows=gid ? all('SELECT * FROM clubs WHERE id=?',gid)
       : all("SELECT * FROM clubs WHERE published=1 OR id IN (SELECT gid FROM people WHERE uid=? AND status='APPROVED') ORDER BY id IN (SELECT gid FROM people WHERE uid=? AND status='APPROVED') DESC, created DESC LIMIT 300",uid,uid);
     return rows.flatMap(g=>{
-      const joined=member(g.id,uid), owner=g.owner===uid;
+      const joined=member(g.id,uid), owner=manager(g,uid);
       if (!joined && !g.published || uid && one("SELECT 1 FROM people WHERE gid=? AND uid=? AND status='BLOCKED'",g.id,uid)) return [];
-      const { interestPlaceIds, standaloneCreationDigest: _creation, ...profile }=JSON.parse(g.profile);
+      const { interestPlaceIds, managerIds: storedManagers = [], standaloneCreationDigest: _creation, ...profile }=JSON.parse(g.profile);
       const ownRoom=['HOBBY','GUIDE'].includes(profile.kind);
       const members=joined?all(`
         SELECT p.uid AS id,CASE WHEN ? THEN coalesce(nullif(p.nickname,''),u.display_name) ELSE u.display_name END AS name,
@@ -302,7 +310,7 @@ export function createGroups(db, objects, options = {}) {
       `,g.id,uid,+owner)
         .map(({payload,...a})=>({...a,id:g.id+':'+a.userId,groupId:g.id,...(payload ? JSON.parse(payload) : {})})):[];
       return [{...profile,id:g.id,ownerId:g.owner,published:!!g.published,revision:g.revision,createdAt:g.created,
-        members,applications,memberCount:one("SELECT count(*) n FROM people WHERE gid=? AND status='APPROVED'",g.id).n,
+        members,applications,managerIds:joined ? storedManagers.filter(id=>id!==g.owner && members.some(person=>person.id===id)) : [],memberCount:one("SELECT count(*) n FROM people WHERE gid=? AND status='APPROVED'",g.id).n,
         blockedMemberIds:owner?all("SELECT uid FROM people WHERE gid=? AND status='BLOCKED'",g.id).map(x=>x.uid):[],
         messages:joined?page(g.id,'','messages',null,null,gid?30:1).items:[],
         ...(joined ? {interestPlaceIds:interestPlaceIds ?? [], unread:unread(g.id,'',uid)} : {}),
@@ -312,9 +320,9 @@ export function createGroups(db, objects, options = {}) {
   function membershipRequests(uid) {
     const received = all("SELECT c.id AS groupId, json_extract(c.profile,'$.name') AS name,"
       + " sum(p.status='PENDING') AS pending, sum(p.status<>'PENDING') AS processed"
-      + " FROM clubs c JOIN people p ON p.gid=c.id WHERE c.owner=? AND p.mode='APPROVAL'"
+      + " FROM clubs c JOIN people p ON p.gid=c.id WHERE (c.owner=? OR EXISTS(SELECT 1 FROM json_each(c.profile,'$.managerIds') j JOIN people m ON m.gid=c.id AND m.uid=j.value AND m.status='APPROVED' WHERE j.value=?)) AND p.mode='APPROVAL'"
       + " AND p.status IN ('PENDING','APPROVED','DECLINED') GROUP BY c.id"
-      + ' ORDER BY pending DESC, c.created DESC, c.id LIMIT 150',uid);
+      + ' ORDER BY pending DESC, c.created DESC, c.id LIMIT 150',uid,uid);
     const sent = all("SELECT c.id AS groupId, p.status, p.created AS createdAt,"
       + " (c.published=1 OR p.status='APPROVED') AS openable,"
       + " CASE WHEN c.published=1 OR p.status='APPROVED' THEN json_extract(c.profile,'$.name')"
@@ -352,7 +360,7 @@ export function createGroups(db, objects, options = {}) {
       run("INSERT OR REPLACE INTO people VALUES(?,?,'APPROVED',?,'','DIRECT',?)",g.id,actor.id,text(actor.displayName.slice(0,40).replace(/[\ud800-\udbff]$/u,''),40,true),now());
       return invite.aid;
     }
-    allowed(g.owner===actor.id && member(g.id,actor.id));
+    allowed(manager(g,actor.id));
     const digest=inviteDigest(d.token);
     if (action==='revoke-invite') {
       const previous=one('SELECT aid FROM group_invites WHERE gid=? AND digest=?',g.id,digest);
@@ -381,6 +389,15 @@ export function createGroups(db, objects, options = {}) {
     check((!gid||id(gid)) && (!aid||id(aid)));
     if(name==='moimin_group_feed') return groupFeed(uid,gid,args.p_room_tools===true);
     allowed(uid);
+    if(name==='moimin_room_profile_presets') {
+      check(!gid && !aid);
+      return all(`SELECT coalesce(nullif(p.nickname,''),u.display_name) nickname,
+        coalesce((SELECT '/api/media/' || m.id FROM media m WHERE m.gid=p.gid AND m.uid=p.uid AND m.ref='avatar:' || p.uid ORDER BY m.rowid DESC LIMIT 1),'') avatar
+        FROM people p JOIN clubs c ON c.id=p.gid JOIN users u ON u.id=p.uid
+        WHERE p.uid=? AND p.status='APPROVED' AND json_extract(c.profile,'$.kind') IN ('HOBBY','GUIDE')
+          AND coalesce(json_extract(c.profile,'$.archived'),0)=0 AND coalesce(json_extract(c.profile,'$.spaceType'),'GROUP')<>'ACTIVITY'
+        ORDER BY p.created DESC,p.gid LIMIT 8`,uid);
+    }
     if(name==='moimin_group_invite') {
       check(gid && !aid);
       const { invite, appointment }=inviteInfo(gid,args.p_token,uid);
@@ -399,7 +416,10 @@ export function createGroups(db, objects, options = {}) {
       return membershipRequests(uid);
     }
     if(name==='moimin_workspace_feed') {
-      const projection=aid ? 'a.payload' : "json_remove(a.payload,'$.journey')";
+      // Older appointments stored the journey without a kind. Keep its inferred
+      // label when the lightweight feed omits the journey itself.
+      const typedPayload="CASE WHEN json_extract(a.payload,'$.kind') IN ('MEETUP','TRIP') THEN a.payload ELSE json_set(a.payload,'$.kind',CASE WHEN json_type(a.payload,'$.journey')='object' THEN 'TRIP' ELSE 'MEETUP' END) END";
+      const projection=aid ? typedPayload : `json_remove(${typedPayload},'$.journey')`;
       const activities=all('SELECT '+projection+" AS payload FROM appointments a JOIN people p ON p.gid=a.gid JOIN clubs c ON c.id=a.gid WHERE p.uid=? AND p.status='APPROVED' AND (c.owner=p.uid OR coalesce(json_extract(c.profile,'$.temporaryRoom.disposition'),'')<>'TRASH') "+(aid?'AND a.id=? ':'')+(gid?'AND a.gid=? ':'')+'ORDER BY a.rowid DESC LIMIT 150',uid,...(aid?[aid]:[]),...(gid?[gid]:[])).map(a=>JSON.parse(a.payload));
       const group=gid || activities[0]?.groupId || '';
       const access=(gid || aid) && member(group,uid) && (!aid || activities.length);
@@ -424,13 +444,13 @@ export function createGroups(db, objects, options = {}) {
     check(false,404);
   }
   function saveGroup(gid, actor, g, d, action) {
-    if (g) allowed(g.owner===actor.id);
+    if (g) allowed(manager(g,actor.id));
     if (action==='edit-group') check(g,404,'P0002');
     const previous=g ? JSON.parse(g.profile) : {};
     allowed(previous.spaceType!=='ACTIVITY');
     const published=action==='publish' || action==='edit-group' && Boolean(g.published);
     const metadata=['name','kind','region','introduction','discovery','joinFields'];
-    const profile={...pick(previous,['interestPlaceIds','sampleSourceId','joinFields']),
+    const profile={...pick(previous,['interestPlaceIds','sampleSourceId','joinFields','managerIds']),
       ...pick(d,['name','kind','region','introduction'])};
     text(profile.name,100,true); text(profile.region,100,published); text(profile.introduction,5000,published);
     check(d.discovery && Array.isArray(d.discovery.topics));
@@ -541,6 +561,7 @@ export function createGroups(db, objects, options = {}) {
   }
 
   function releaseSeats(gid,uid) {
+    removeManager(gid,uid);
     workspaceTools.removeMember(gid,uid);
     for (const row of all('SELECT id,payload FROM appointments WHERE gid=?',gid)) {
       const data=JSON.parse(row.payload);
@@ -579,14 +600,27 @@ export function createGroups(db, objects, options = {}) {
     } else if(action==='withdraw'||action==='leave') {
       allowed(uid!==g.owner && run('DELETE FROM people WHERE gid=? AND uid=? AND status=?',gid,uid,action==='leave'?'APPROVED':'PENDING').changes);
     } else {
-      allowed(g.owner===uid);
+      allowed(manager(g,uid));
       if(action==='unpublish') run('UPDATE clubs SET published=0,revision=revision+1 WHERE id=?',gid);
       else {
         check(uuid(d.userId) && d.userId!==uid);
-        if(action==='transfer') {
-          allowed(member(gid,d.userId));
-          run('UPDATE clubs SET owner=?,revision=revision+1 WHERE id=?',d.userId,gid);
+        allowed(d.userId!==g.owner);
+        if(action==='transfer' || action==='set-role') {
+          allowed(g.owner===uid && member(gid,d.userId));
+          if(action==='transfer') {
+            removeManager(gid,d.userId);
+            run('UPDATE clubs SET owner=?,revision=revision+1 WHERE id=?',d.userId,gid);
+          } else {
+            check(['MANAGER','MEMBER'].includes(d.role));
+            const profile=JSON.parse(g.profile);
+            const roles=new Set(profile.managerIds ?? []);
+            if(d.role==='MANAGER') { check(roles.size<100 || roles.has(d.userId)); roles.add(d.userId); }
+            else roles.delete(d.userId);
+            profile.managerIds=[...roles];
+            run('UPDATE clubs SET profile=?,revision=revision+1 WHERE id=?',encode(profile),gid);
+          }
         } else {
+          allowed(g.owner===uid || !profileManagers(g).includes(d.userId));
           const steps={approve:['PENDING','APPROVED'],decline:['PENDING','DECLINED'],block:['APPROVED','BLOCKED'],unblock:['BLOCKED','DECLINED']};
           check(Object.hasOwn(steps,action));
           const [from,to]=steps[action];
@@ -634,13 +668,13 @@ export function createGroups(db, objects, options = {}) {
       ADD_STOP:['placeId','dayId'],REMOVE_STOP:['dayId','visitId'],MOVE_STOP:['dayId','visitId','direction'],
     };
     check(typeof d.type==='string' && Object.hasOwn(fields,d.type));
-    allowed(d.type==='ADD_CANDIDATE' || g.owner===actor.id || activity.leadId===actor.id || activity.editorIds.includes(actor.id));
+    allowed(d.type==='ADD_CANDIDATE' || manager(g,actor.id) || activity.leadId===actor.id || activity.editorIds.includes(actor.id));
     if (fields[d.type].includes('placeId')) check(d.type==='SET_VENUE' && d.placeId===undefined || id(d.placeId));
     if (fields[d.type].includes('dayId')) check(d.type==='ADD_STOP' && d.dayId===undefined || id(d.dayId) || typeof d.dayId==='string' && /^day:\d{1,3}$/.test(d.dayId));
     if (fields[d.type].includes('visitId')) check(id(d.visitId));
     if (d.type==='MOVE_STOP') check(d.direction===1 || d.direction===-1);
     const {kind,region}=JSON.parse(g.profile);
-    const state={...empty, groups:[{id:g.id,ownerId:g.owner,kind,region,memberIds:[actor.id],managerIds:[],archived:false}],
+    const state={...empty, groups:[{id:g.id,ownerId:g.owner,kind,region,memberIds:[actor.id],managerIds:profileManagers(g),archived:false}],
       members:[{id:actor.id,name:actor.displayName}], activities:[activity]};
     const places=catalogPlaces(actor.id);
     try {
@@ -660,7 +694,7 @@ export function createGroups(db, objects, options = {}) {
   }
   function participationState(g, activities) {
     const approved=all("SELECT uid AS id FROM people WHERE gid=? AND status='APPROVED'",g.id);
-    return {...empty, groups:[{id:g.id,ownerId:g.owner,managerIds:[],memberIds:approved.map(row=>row.id),archived:false}],
+    return {...empty, groups:[{id:g.id,ownerId:g.owner,managerIds:profileManagers(g),memberIds:approved.map(row=>row.id),archived:false}],
       members:approved, activities};
   }
   function repeatAppointments(g, uid, d) {
@@ -670,7 +704,7 @@ export function createGroups(db, objects, options = {}) {
     const row=one('SELECT payload FROM appointments WHERE gid=? AND id=?',g.id,activityId);
     check(row,404,'P0002');
     const source=JSON.parse(row.payload);
-    allowed(active(source) && (g.owner===uid || source.leadId===uid || source.editorIds.includes(uid)));
+    allowed(active(source) && (manager(g,uid) || source.leadId===uid || source.editorIds.includes(uid)));
     const existing=all("SELECT payload FROM appointments WHERE gid=? AND json_extract(payload,'$.repeat.seriesId')=? LIMIT 9",g.id,preview.seriesId)
       .map(item=>JSON.parse(item.payload));
     const state=participationState(g,[source,...existing]);
@@ -720,7 +754,7 @@ export function createGroups(db, objects, options = {}) {
       }
       if (item.revision===revision) return;
     } else {
-      allowed(create || g.owner===uid || item.leadId===uid || item.editorIds.includes(uid));
+      allowed(create || manager(g,uid) || item.leadId===uid || item.editorIds.includes(uid));
       current(create || d.revision===item.revision);
       if(action==='appointment-status') item.status=d.status;
       else {
@@ -730,13 +764,13 @@ export function createGroups(db, objects, options = {}) {
         for(const date of [item.date,item.endDate]) if(date) check(/^\d{4}-\d\d-\d\d$/.test(date) && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0,10)===date);
         check(!item.endDate || !!item.date && item.endDate>=item.date);
         item.startTime=d.startTime||undefined; item.endTime=d.endTime||undefined;
-        item.kind=d.kind||item.kind||'MEETUP';
+        item.kind=d.kind||item.kind||(item.journey?'TRIP':'MEETUP');
         item.capacity=d.capacity ? Number(d.capacity) : undefined;
         current(!item.capacity || Object.values(item.participants).filter(v=>v==='JOINED').length<=item.capacity);
         item.venuePlaceId=d.venuePlaceId||undefined;
         if(d.editorIds) {
           check(Array.isArray(d.editorIds) && d.editorIds.length<=100 && d.editorIds.every(v=>uuid(v)&&member(g.id,v)));
-          if(g.owner!==uid && item.leadId!==uid) allowed(JSON.stringify(item.editorIds)===JSON.stringify(d.editorIds));
+          if(!manager(g,uid) && item.leadId!==uid) allowed(JSON.stringify(item.editorIds)===JSON.stringify(d.editorIds));
           item.editorIds=[...new Set(d.editorIds)];
         }
         if(d.journey) {
@@ -813,7 +847,7 @@ export function createGroups(db, objects, options = {}) {
           item.mentions=d.mentions;
         }
       } else {
-        if(d.category==='NOTICE') allowed(g.owner===uid || appointment?.leadId===uid);
+        if(d.category==='NOTICE') allowed(manager(g,uid) || appointment?.leadId===uid || appointment?.editorIds?.includes(uid));
         Object.assign(item,{groupId:gid,activityId:aid||undefined,category:d.category,title:text(d.title,180,true),placeRatings:d.placeRatings?.length?d.placeRatings:undefined});
         validate('posts',{...item,authorId:uid,likes:[],comments:[]});
         const photos=d.attachments??[];
@@ -836,7 +870,7 @@ export function createGroups(db, objects, options = {}) {
     if (board && aid) allowed(row.aid===aid);
     if (board && !aid && row.aid) scoped(row.aid);
     if(action==='delete-message') {
-      allowed(row.author===uid || g.owner===uid);
+      allowed(row.author===uid || manager(g,uid));
       redact(row);
     } else if(action==='comment'||album) {
       check(id(d.id) && one('SELECT count(*) n FROM comments WHERE post=?',key).n<200);
@@ -878,7 +912,7 @@ export function createGroups(db, objects, options = {}) {
     else if (['publish','create-group','edit-group'].includes(action)) saveGroup(gid,actor,g,d,action);
     else {
       check(g,404,'P0002');
-      if(['join','withdraw','leave','approve','decline','block','unblock','unpublish','transfer'].includes(action)) membership(g,actor,action,d);
+      if(['join','withdraw','leave','approve','decline','block','unblock','unpublish','transfer','set-role'].includes(action)) membership(g,actor,action,d);
       else if (['create-invite','accept-invite','revoke-invite'].includes(action)) aid=manageInvite(g,actor,action,d);
       else if (action==='close-temporary' || action==='restore-temporary') return manageTemporary(g,uid,aid,action,d);
       else {
@@ -901,8 +935,16 @@ export function createGroups(db, objects, options = {}) {
         } else if (action==='avatar') {
           allowed(['HOBBY','GUIDE'].includes(JSON.parse(g.profile).kind));
           const ref='avatar:'+uid;
-          check(typeof d.url==='string' && (d.url==='' || d.url.startsWith('data:image/') || d.url.startsWith('/api/media/')));
-          cover(gid,uid,ref,d.url);
+          if(Object.hasOwn(d,'nickname')) {
+            const nickname=text(d.nickname,40,true).trim();
+            check(nickname && !/[\u0000-\u001f\u007f]/u.test(nickname));
+            run('UPDATE people SET nickname=? WHERE gid=? AND uid=?',nickname,gid,uid);
+          }
+          if(Object.hasOwn(d,'url')) {
+            check(typeof d.url==='string' && (d.url==='' || d.url.startsWith('data:image/') || d.url.startsWith('/api/media/')));
+            cover(gid,uid,ref,d.url);
+          }
+          check(Object.hasOwn(d,'nickname') || Object.hasOwn(d,'url'));
         } else if (action==='repeat-appointment') {
           repeatAppointments(g,uid,d);
         } else if(['create-appointment','edit-appointment','appointment-status','rsvp','arrival','waitlist'].includes(action)) {
