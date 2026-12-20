@@ -86,6 +86,7 @@ Google AI Studio에서 개발용 프로젝트의 API 키와 실제 사용 가능
 ```powershell
 $env:MOIMIN_AI_PROVIDER = 'gemini'
 $env:MOIMIN_AI_GEMINI_DEVELOPMENT_ENABLED = '1'
+$env:MOIMIN_AI_MODEL_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'
 $env:MOIMIN_AI_MODEL = Read-Host 'AI Studio에서 확인한 모델 ID'
 $env:MOIMIN_AI_MODEL_KEY = [Net.NetworkCredential]::new('', (Read-Host 'Gemini API 키' -AsSecureString)).Password
 try {

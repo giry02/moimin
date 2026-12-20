@@ -84,6 +84,7 @@ services:
 
 - 장소 추천과 모임·일정 초안을 웹에서 연결하려면 빌드할 때 `VITE_PLANNING_AI_ENDPOINT=/api/planning-ai`를 지정합니다.
 - 대화 요약·검색과 후기 초안 도우미를 켜려면 `MOIMIN_CHAT_AI_ENABLED=1`과 `VITE_CHAT_AI_ENDPOINT=/api/chat-ai`를 함께 지정합니다. 요청한 사용자의 세션, 모임 가입 상태, 선택한 원문을 서버에서 검사합니다. 원문 요청을 보낼 모델의 운영 정책을 확인한 뒤 활성화합니다.
+- 모임 질문·기록 검색은 모델 설정 없이 사용할 수 있습니다. 승인된 모델의 근거 기반 생성 답변은 `MOIMIN_ROOM_AI_ENABLED=1`로 설정합니다. Gemini 합성 데이터 개발 검수는 `MOIMIN_AI_PROVIDER=gemini`, `MOIMIN_AI_GEMINI_DEVELOPMENT_ENABLED=1`, 공식 호환 주소, 발급한 모델명과 서버 키를 로컬 환경에 설정합니다. [AI·RAG 인수인계](AI_RAG_HANDOFF.md)
 - 모델 키는 런타임의 서버 환경에만 설정합니다. 모델 공급자가 정해지지 않은 환경에서는 브라우저·기기의 기본 도구를 사용할 수 있습니다.
 
 ## 팀에서 HTTPS로 연결
