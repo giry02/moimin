@@ -113,8 +113,8 @@ const unconfirmedJoinRequirements = /예약|신청|승인|조건|선발|정원|�
 const placeInstruction = '요청과 관련 있는 장소 후보의 ref 정수만 적합한 순서대로 최대 12개 골라 refs에 넣으세요. 관련 있는 장소가 없으면 refs는 빈 배열입니다. 후보에 없는 장소와 확인하지 않은 영업시간, 요금, 예약, 접근성은 판단하지 마세요.';
 const tripInstruction = 'days에는 요청한 dayCount와 정확히 같은 수의 배열을 첫 날부터 순서대로 넣으세요. 여행은 하루 2~5곳 정도를 골라 방문 순서대로 ref 정수만 넣으세요. conditions.purpose가 MEETUP 또는 OUTING인 약속·나들이는 요청한 활동마다 한 곳씩, 하루 1~3곳의 간단한 일정으로 만드세요. 식사와 카페만 요청하면 음식점 한 곳과 카페 한 곳으로 충분하며 다른 관광 활동을 덧붙이지 마세요. 가까운 후보를 같은 날에 두고 요청한 관심사와 식사·휴식을 반영하세요. 전체 일정에서 같은 ref는 한 번만 넣으세요. 맞는 장소가 없는 날은 그 날 배열만 비우세요. title은 자연스러운 한국어로 짧게 작성하세요. 경로, 소요시간, 가격, 영업시간, 예약은 확정하지 마세요.';
 
-function modelInput(input, candidates) {
-  if (input.feature === 'CHAT_SUMMARY') return chatSummaryModelInput(input);
+function modelInput(input, candidates, correction = false) {
+  if (input.feature === 'CHAT_SUMMARY') return chatSummaryModelInput(input, correction);
   if (input.feature === 'CHAT_SEARCH') return chatSearchModelInput(input);
   if (input.feature === 'REVIEW_DRAFT') return reviewDraftModelInput(input);
   if (input.feature === 'GROUP_SEARCH') return groupSearchModelInput(input.prompt, candidates);
@@ -395,8 +395,8 @@ export function createPlanningAiHandler({
   }
   let activeRequests = 0;
 
-  async function generate(input, candidates, signal) {
-    const { instruction, schema, data, outputTokens } = modelInput(input, candidates);
+  async function generate(input, candidates, signal, correction = false) {
+    const { instruction, schema, data, outputTokens } = modelInput(input, candidates, correction);
     const output = await generateStructured({
       name: input.feature.toLowerCase(), instruction, schema, data, outputTokens, signal,
       privateData: ['CHAT_SUMMARY', 'CHAT_SEARCH', 'REVIEW_DRAFT'].includes(input.feature),
@@ -441,7 +441,13 @@ export function createPlanningAiHandler({
       activeRequests++;
       started = true;
       const signal = AbortSignal.any([disconnected.signal, AbortSignal.timeout(timeoutMs)]);
-      const result = await generate(input, candidates, signal);
+      let result;
+      try { result = await generate(input, candidates, signal); }
+      catch (error) {
+        if (input.feature !== 'CHAT_SUMMARY' || error?.code !== 'INVALID_MODEL_RESULT' || signal.aborted) throw error;
+        if (verifyScopedInput) verifyScopedInput(input, request);
+        result = await generate(input, candidates, signal, true);
+      }
       if (input.feature === 'TRIP_DRAFT' && result) {
         const empty = result.days.filter(day => !day.placeIds.length);
         const used = new Set(result.days.flatMap(day => day.placeIds));

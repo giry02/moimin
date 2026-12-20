@@ -1627,26 +1627,59 @@ final class SharedRooms {
     }
     private void comments(JSONObject club,String groupId,JSONObject item,String action,Runnable done,boolean writable) {
         LinearLayout fields = form();
-        for (JSONObject comment : MainActivity.rows(item.optJSONArray("comments"))) {
+        LinearLayout composer = a.col();
+        String[] parent = {""};
+        TextView target = a.link("",RED,()->{});
+        a.limit(target,2);
+        target.setVisibility(View.GONE);
+        target.setOnClickListener(v->{parent[0]="";target.setVisibility(View.GONE);});
+        composer.addView(target,MATCH,WRAP);
+        EditText copy = field(composer, "댓글 입력", 1000);
+        List<JSONObject> entries = MainActivity.rows(item.optJSONArray("comments"));
+        List<JSONObject> ordered = new ArrayList<>();
+        for(JSONObject root:entries){
+            if(!root.optString("parentId").isEmpty())continue;
+            ordered.add(root);
+            for(JSONObject child:entries)if(root.optString("id").equals(child.optString("parentId")))ordered.add(child);
+        }
+        for(JSONObject comment:entries)if(!ordered.contains(comment))ordered.add(comment);
+        for (JSONObject comment : ordered) {
             String uid = comment.optString("authorId");
+            String parentId = comment.optString("parentId");
+            String author = name(club, uid);
             String text = comment.optString("body", "삭제된 댓글");
-            TextView line = a.txt((comment.has("parentId") ? "↳ " : "") + name(club, uid) + "  " + text, 14, INK, false);
-            a.pad(line, 0, 12);
-            fields.addView(line);
-            if (!user.id.equals(uid) && !"former-member".equals(uid)) {
-                fields.addView(a.link("신고", GRAY, () -> report(comment, "COMMENT")));
+            LinearLayout thread = a.col();
+            thread.setPadding(a.dp(parentId.isEmpty()?0:20),a.dp(8),0,a.dp(4));
+            TextView line = a.txt((parentId.isEmpty() ? "" : "↳ ") + author + "  " + text,14,INK,false);
+            thread.addView(line,MATCH,WRAP);
+            LinearLayout actions = a.row();
+            if(writable && !"former-member".equals(uid)) {
+                actions.addView(a.link("답글 쓰기",TEAL,()->{
+                    parent[0]=parentId.isEmpty()?comment.optString("id"):parentId;
+                    target.setText(author+"님에게 답글 · 취소 ×");
+                    target.setVisibility(View.VISIBLE);
+                    copy.requestFocus();
+                    copy.post(()->a.getSystemService(android.view.inputmethod.InputMethodManager.class)
+                        .showSoftInput(copy,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT));
+                }),WRAP,WRAP);
             }
+            if (!user.id.equals(uid) && !"former-member".equals(uid)) {
+                actions.addView(a.link("신고", GRAY, () -> report(comment, "COMMENT")),WRAP,WRAP);
+            }
+            if(actions.getChildCount()>0)thread.addView(actions,MATCH,WRAP);
+            fields.addView(thread,MATCH,WRAP);
         }
         if(!writable){
             ScrollView scroll=new ScrollView(a);scroll.addView(fields,MATCH,WRAP);
             new AlertDialog.Builder(a).setTitle("댓글").setView(scroll).setPositiveButton("닫기",null).show();return;
         }
-        EditText copy = field(fields, "댓글 입력", 1000);
+        fields.addView(composer,MATCH,WRAP);
         editor("댓글", "등록", fields, dialog -> {
             String value = copy.getText().toString().trim();
             if (value.isEmpty()) { copy.setError("댓글을 입력해 주세요."); return; }
-            command(groupId, action, object("postId",item.optString("id"),"id",key(),"body",value,"activityId",item.optString("activityId")),
-                () -> { dialog.dismiss(); done.run(); });
+            JSONObject data=object("postId",item.optString("id"),"id",key(),"body",value,"activityId",item.optString("activityId"));
+            if(!parent[0].isEmpty())put(data,"parentId",parent[0]);
+            command(groupId,action,data,()->{dialog.dismiss();done.run();});
         });
     }
     private void photoOption(LinearLayout page, String path, String icon, String title, String description, Runnable open) {
@@ -2810,7 +2843,7 @@ final class SharedRooms {
         private EditText input,filter;
         private ListView list;
         private TextView info,reply,heading,roomContext,readOnly;
-        private LinearLayout progress,composer,roomNav,quickBar,boardFilters;
+        private LinearLayout progress,composer,roomNav,quickBar,boardFilters,mentionSuggestions;
         private String loadedCursor;
         private View composeAction;
         private int postCategory,unread;
@@ -2883,6 +2916,10 @@ final class SharedRooms {
             if(chat){
                 composer=a.col();
                 a.line(composer);
+                mentionSuggestions=a.col();
+                a.pad(mentionSuggestions,12,0);
+                mentionSuggestions.setVisibility(View.GONE);
+                composer.addView(mentionSuggestions,MATCH,WRAP);
                 LinearLayout entry=a.row();entry.setGravity(Gravity.BOTTOM);entry.setBaselineAligned(false);
                 a.pad(entry,12,8);composer.addView(entry,MATCH,WRAP);
                 composer.setVisibility(View.GONE);
@@ -2902,6 +2939,12 @@ final class SharedRooms {
                 input.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
                 input.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI);
                 input.setBackgroundColor(Color.TRANSPARENT);a.pad(input,12,8);
+                input.addTextChangedListener(new TextWatcher(){
+                    public void beforeTextChanged(CharSequence text,int start,int count,int after){}
+                    public void onTextChanged(CharSequence text,int start,int before,int count){}
+                    public void afterTextChanged(Editable text){input.post(()->showMentionSuggestions());}
+                });
+                input.setOnClickListener(v->showMentionSuggestions());
                 messageField.addView(input,a.fill());
                 ImageView emoji=a.action("smile","이모티콘 선택",this::openEmojiPicker);
                 LinearLayout.LayoutParams emojiSize=a.lp(a.dp(44),a.dp(44));emojiSize.bottomMargin=a.dp(5);
@@ -3473,12 +3516,77 @@ final class SharedRooms {
             field.post(()->a.getSystemService(android.view.inputmethod.InputMethodManager.class)
                     .showSoftInput(field,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT));
         }
+        private final class MentionToken {
+            final String uid,text;
+            MentionToken(String uid,String text){this.uid=uid;this.text=text;}
+        }
+        private boolean mentionBoundary(String text,int offset){
+            return offset==0 || Character.isWhitespace(text.charAt(offset-1)) || "([{".indexOf(text.charAt(offset-1))>=0;
+        }
+        private void showMentionSuggestions(){
+            mentionSuggestions.removeAllViews();
+            mentionSuggestions.setVisibility(View.GONE);
+            if(!writable||club==null)return;
+            Editable draft=input.getText();
+            String text=draft.toString();
+            int caret=input.getSelectionStart();
+            if(caret<=0||caret!=input.getSelectionEnd())return;
+            int start=text.lastIndexOf('@',caret-1);
+            if(start<0||!mentionBoundary(text,start))return;
+            for(MentionToken token:draft.getSpans(0,draft.length(),MentionToken.class)){
+                int tokenStart=draft.getSpanStart(token),tokenEnd=draft.getSpanEnd(token);
+                if(tokenStart<0||tokenEnd<=tokenStart||!text.substring(tokenStart,tokenEnd).equals(token.text))draft.removeSpan(token);
+                else if(tokenStart<=start&&start<tokenEnd)return;
+            }
+            String query=text.substring(start+1,caret);
+            if(query.length()>80||query.matches("(?s).*[\\r\\n@.,!?;:<>/\\\\].*"))return;
+            int count=0;
+            for(JSONObject member:MainActivity.rows(club.optJSONArray("members"))){
+                String uid=member.optString("id"),display=member.optString("name").trim();
+                if(uid.isEmpty()||uid.equals(user.id)||display.isEmpty()||display.length()>120
+                    ||display.matches("(?s).*[\\x00-\\x1f\\x7f].*")||!display.toLowerCase(Locale.ROOT).contains(query.toLowerCase(Locale.ROOT)))continue;
+                TextView choice=a.link("@"+display,TEAL,()->{
+                    if(!text.equals(input.getText().toString())||input.getSelectionStart()!=caret)return;
+                    Editable value=input.getText();
+                    String tokenText="@"+display;
+                    if(value.length()-(caret-start)+tokenText.length()+1>4000){a.toast("메시지 길이를 확인해 주세요.");return;}
+                    value.replace(start,caret,tokenText+" ");
+                    value.setSpan(new MentionToken(uid,tokenText),start,start+tokenText.length(),Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    input.setSelection(start+tokenText.length()+1);
+                    mentionSuggestions.setVisibility(View.GONE);
+                });
+                a.limit(choice,1);mentionSuggestions.addView(choice,MATCH,WRAP);
+                if(++count==3)break;
+            }
+            mentionSuggestions.setVisibility(count==0?View.GONE:View.VISIBLE);
+        }
+        private JSONArray selectedMentions(String text){
+            Editable value=input.getText();
+            String raw=value.toString();
+            int leading=0;while(leading<raw.length()&&raw.charAt(leading)<=32)leading++;
+            MentionToken[] tokens=value.getSpans(0,value.length(),MentionToken.class);
+            Arrays.sort(tokens,Comparator.comparingInt(value::getSpanStart));
+            JSONArray result=new JSONArray();
+            int previousEnd=0;
+            for(MentionToken token:tokens){
+                int start=value.getSpanStart(token)-leading,end=value.getSpanEnd(token)-leading;
+                if(start<previousEnd||end<=start||end>text.length()||!text.substring(start,end).equals(token.text)
+                    ||!mentionBoundary(text,start)||person(club,token.uid)==null)continue;
+                result.put(object("groupId",group,"roomId",activity.isEmpty()?"group:"+group:"activity:"+activity,
+                    "userId",token.uid,"start",start,"end",end,"text",token.text));
+                previousEnd=end;
+                if(result.length()==50)break;
+            }
+            return result;
+        }
         private void send(){
             if(!writable)return;
             String text=input.getText().toString().trim();
             if(text.isEmpty()){input.setError("메시지를 입력해 주세요.");return;}
             JSONObject data=object("id",key(),"body",text,"activityId",activity);
             if(!replyTo.isEmpty())put(data,"replyTo",replyTo);
+            JSONArray mentions=selectedMentions(text);
+            if(mentions.length()>0)put(data,"mentions",mentions);
             command(group,"send",data,()->{
                 if(input.getText().toString().trim().equals(text))input.setText("");
                 reply.performClick();filter.setText("");before="";showLatest=true;pages.clear();load();

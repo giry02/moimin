@@ -31,6 +31,12 @@ export function isChallengePhoto(value: unknown): value is ChallengePhoto {
   return data.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(data)
     && data.length / 4 * 3 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0) === value.size;
 }
+function isStoredChallengePhoto(value: unknown): value is ChallengePhoto {
+  return record(value) && keys(value, ['name', 'mime', 'size', 'dataUrl']) && text(value.name, 160, true)
+    && ['image/jpeg','image/png','image/webp'].includes(String(value.mime)) && Number.isInteger(value.size)
+    && Number(value.size) > 0 && Number(value.size) <= 768 * 1024 && typeof value.dataUrl === 'string'
+    && /^\/api\/media\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value.dataUrl);
+}
 export function isTogetherChallenge(value: unknown): value is TogetherChallenge {
   if (!record(value) || !keys(value, ['id','groupId','activityId','template','title','description','startDate','endDate','frequency','weeklyTarget','participantIds','certifications','closed','createdBy','createdAt','closedAt','revision'])
     || !identifier(value.id) || !identifier(value.groupId) || (value.activityId !== undefined && !identifier(value.activityId))
@@ -45,7 +51,7 @@ export function isTogetherChallenge(value: unknown): value is TogetherChallenge 
   return value.certifications.every(item => {
     if (!record(item) || !keys(item, ['id','userId','date','text','photo','createdAt']) || !identifier(item.id) || !identifier(item.userId)
       || !validCalendarDay(item.date) || item.date < startDate || item.date > endDate || !text(item.text, 1000, true)
-      || !instant(item.createdAt) || challengeToday(new Date(item.createdAt)) !== item.date || item.photo !== undefined && !isChallengePhoto(item.photo)) return false;
+      || !instant(item.createdAt) || challengeToday(new Date(item.createdAt)) !== item.date || item.photo !== undefined && !isChallengePhoto(item.photo) && !isStoredChallengePhoto(item.photo)) return false;
     const key = `${item.userId}:${item.date}`;
     if (seen.has(key) || ids.has(item.id)) return false;
     seen.add(key); ids.add(item.id); return true;

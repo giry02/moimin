@@ -122,7 +122,7 @@ export function createGroups(db, objects, options = {}) {
   const one = (sql,...args) => db.prepare(sql).get(...args);
   const all = (sql,...args) => db.prepare(sql).all(...args);
   const run = (sql,...args) => db.prepare(sql).run(...args);
-  const workspaceTools = createWorkspaceTools(db, {check,allowed,current,id,uuid,text,encode,validate,active,member:(gid,uid)=>member(gid,uid),setVenueCoordinates,catalogPlaces,shareBusinessPlace});
+  const workspaceTools = createWorkspaceTools(db, {check,allowed,current,id,uuid,text,encode,validate,active,member:(gid,uid)=>member(gid,uid),setVenueCoordinates,catalogPlaces,shareBusinessPlace,photo});
   function garbage() {
     // An ambiguous remote commit must never delete an object with committed metadata.
     return all('SELECT id FROM garbage WHERE NOT EXISTS (SELECT 1 FROM media WHERE media.id=garbage.id) LIMIT 200');
@@ -178,6 +178,7 @@ export function createGroups(db, objects, options = {}) {
     const g=one('SELECT * FROM clubs WHERE id=?',gid), profile=JSON.parse(g.profile);
     if (!profile.managerIds?.includes(uid)) return;
     profile.managerIds=profile.managerIds.filter(id=>id!==uid);
+    run('DELETE FROM group_invites WHERE gid=? AND issuer=?',gid,uid);
     run('UPDATE clubs SET profile=?,revision=revision+1 WHERE id=?',encode(profile),gid);
   }
   const settlements = createSettlements(db,{check,member,replacePhoto:cover});
@@ -338,10 +339,10 @@ export function createGroups(db, objects, options = {}) {
   };
   function inviteInfo(gid, token, uid) {
     const invite=one(`
-      SELECT i.*, c.profile FROM group_invites i JOIN clubs c ON c.id=i.gid
-      WHERE i.digest=? AND i.gid=? AND i.issuer=c.owner AND i.expires>?
+      SELECT i.*, c.id, c.owner, c.profile FROM group_invites i JOIN clubs c ON c.id=i.gid
+      WHERE i.digest=? AND i.gid=? AND i.expires>?
     `,inviteDigest(token),gid,Date.now());
-    check(invite && !JSON.parse(invite.profile).archived
+    check(invite && manager(invite,invite.issuer) && !JSON.parse(invite.profile).archived
       && (!invite.consumed || invite.issuer===uid || invite.accepted_by===uid && member(gid,uid)),404,'P0002');
     allowed(!one("SELECT 1 FROM people WHERE gid=? AND uid=? AND status='BLOCKED'",gid,uid));
     const activity=invite.aid ? one('SELECT payload FROM appointments WHERE gid=? AND id=?',gid,invite.aid) : null;
@@ -426,9 +427,9 @@ export function createGroups(db, objects, options = {}) {
       const previews=!gid && !aid ? activities.flatMap(a=>page(a.groupId,a.id,'messages',null,null,1).items) : [];
       const media=access?all("SELECT id,payload,author FROM entries WHERE gid=? AND kind='album' "+(aid?'AND aid=? ':'')+'ORDER BY seq DESC LIMIT 60',group,...(aid?[aid]:[]))
         .map(row=>({...JSON.parse(row.payload),authorId:row.author,comments:comments(row.id)})).reverse():[];
-      const {tasks,polls}=workspaceTools.feed(gid||aid ? group : '',aid,uid,access);
+      const {tasks,polls,games,challenges}=workspaceTools.feed(gid||aid ? group : '',aid,uid,access);
       return {activities:activities.map(a=>({...a,unread:unread(a.groupId,a.id,uid)})),
-        ...(tasks.length ? {tasks} : {}), ...(polls.length ? {polls} : {}),
+        ...(tasks.length ? {tasks} : {}), ...(polls.length ? {polls} : {}), ...(games.length ? {games} : {}), ...(challenges.length ? {challenges} : {}),
         previews,media,posts:access?page(group,aid,'posts').items:[],messages:aid && access?page(group,aid,'messages').items:[]};
     }
     allowed(member(gid,uid));
@@ -580,7 +581,6 @@ export function createGroups(db, objects, options = {}) {
   }
   function membership(g,actor,action,d) {
     const gid=g.id,uid=actor.id;
-    if(action==='leave' && member(gid,uid) && uid!==g.owner) releaseSeats(gid,uid);
     if(action==='join') {
       const {discovery,joinFields}=JSON.parse(g.profile);
       const prev=one('SELECT status FROM people WHERE gid=? AND uid=?',gid,uid);
@@ -599,6 +599,9 @@ export function createGroups(db, objects, options = {}) {
         encode({joinProfile,joinQuestions:fields.questions},4000));
     } else if(action==='withdraw'||action==='leave') {
       allowed(uid!==g.owner && run('DELETE FROM people WHERE gid=? AND uid=? AND status=?',gid,uid,action==='leave'?'APPROVED':'PENDING').changes);
+      // A trashed temporary room hides its approved members from member().
+      // Leaving still has to remove their attendance, assignments and votes.
+      if(action==='leave') releaseSeats(gid,uid);
     } else {
       allowed(manager(g,uid));
       if(action==='unpublish') run('UPDATE clubs SET published=0,revision=revision+1 WHERE id=?',gid);
@@ -609,13 +612,14 @@ export function createGroups(db, objects, options = {}) {
           allowed(g.owner===uid && member(gid,d.userId));
           if(action==='transfer') {
             removeManager(gid,d.userId);
+            run('DELETE FROM group_invites WHERE gid=? AND issuer=?',gid,uid);
             run('UPDATE clubs SET owner=?,revision=revision+1 WHERE id=?',d.userId,gid);
           } else {
             check(['MANAGER','MEMBER'].includes(d.role));
             const profile=JSON.parse(g.profile);
             const roles=new Set(profile.managerIds ?? []);
             if(d.role==='MANAGER') { check(roles.size<100 || roles.has(d.userId)); roles.add(d.userId); }
-            else roles.delete(d.userId);
+            else if (roles.delete(d.userId)) run('DELETE FROM group_invites WHERE gid=? AND issuer=?',gid,d.userId);
             profile.managerIds=[...roles];
             run('UPDATE clubs SET profile=?,revision=revision+1 WHERE id=?',encode(profile),gid);
           }
@@ -968,7 +972,7 @@ export function createGroups(db, objects, options = {}) {
       UNION SELECT e.gid FROM marks m JOIN entries e ON e.id=m.entry WHERE m.uid=?`,uid,uid,uid,uid,uid,uid);
     run('DELETE FROM clubs WHERE owner=?',uid);
     for (const {gid} of all('SELECT gid FROM people WHERE uid=?',uid)) releaseSeats(gid,uid);
-    workspaceTools.removeAuthor(uid);
+    for(const group of workspaceTools.removeAuthor(uid)) if(!affected.some(item=>item.gid===group.gid)) affected.push(group);
     run("DELETE FROM entries WHERE author=? AND kind='album'",uid);
     for(const row of all('SELECT * FROM entries WHERE author=?',uid)) redact(row);
     run("UPDATE comments SET body='',uid=NULL WHERE uid=?",uid);

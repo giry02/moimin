@@ -1,7 +1,7 @@
 import { listenLoopback } from './helpers/listen-loopback.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -183,6 +183,135 @@ test('owner appoints and revokes approved room managers; nickname and role persi
   assert.deepEqual(group.managerIds,[]);
   assert.deepEqual(JSON.parse(db.prepare('SELECT profile FROM clubs WHERE id=?').get(gid).profile).managerIds,[]);
   assert.equal(db.prepare('SELECT nickname FROM people WHERE gid=? AND uid=?').get(gid,delegate.id).nickname,'새 닉네임');
+});
+
+test('only current approved managers may issue invitations, which expire on loss of authority',async t=>{
+  const {command,make,signIn,rpc}=await fixture(t);
+  const owner=await make('invite-owner'), delegate=await make('invite-manager'), guest=await make('invite-guest');
+  const scope={p_group_id:gid};
+  const token=()=>randomBytes(32).toString('hex');
+  const preview=(s,value,status=200)=>rpc('group_invite',{...scope,p_token:value},s,status);
+  await command(owner,'publish',club);
+  await command(delegate,'join',{revision:1,joinMode:'APPROVAL'});
+  await command(delegate,'create-invite',{token:token()},403);
+  await command(owner,'set-role',{userId:delegate.id,role:'MANAGER'},403);
+  await command(owner,'approve',{userId:delegate.id});
+  await command(delegate,'create-invite',{token:token()},403);
+  await command(owner,'set-role',{userId:delegate.id,role:'MANAGER'});
+
+  const invitation=token();
+  await command(delegate,'create-invite',{token:invitation});
+  const guestSession=await signIn(guest.email);
+  assert.equal((await preview(guestSession,invitation)).alreadyMember,false);
+  await command(guestSession,'accept-invite',{token:invitation});
+  const [group]=await rpc('group_feed',scope,guestSession);
+  assert.equal(group.ownerId,owner.id);
+  assert.deepEqual(group.managerIds,[delegate.id]);
+  assert.ok(group.members.some(person=>person.id===guest.id));
+  assert.equal((await preview(guestSession,invitation)).alreadyMember,true);
+
+  // A manager cannot retain an active invitation after losing authority or
+  // reactivate it simply by being reappointed.
+  const revoked=token();
+  await command(delegate,'create-invite',{token:revoked});
+  await command(owner,'set-role',{userId:delegate.id,role:'MEMBER'});
+  await preview(guestSession,revoked,404);
+  await command(owner,'set-role',{userId:delegate.id,role:'MANAGER'});
+  await preview(guestSession,revoked,404);
+  await command(delegate,'transfer',{userId:guest.id},403);
+
+  const transferred=token();
+  await command(owner,'create-invite',{token:transferred});
+  await preview(guestSession,transferred);
+  await command(owner,'transfer',{userId:delegate.id});
+  await preview(guestSession,transferred,404);
+  await command(owner,'create-invite',{token:token()},403);
+  const newOwnerInvitation=token();
+  await command(delegate,'create-invite',{token:newOwnerInvitation});
+  await preview(guestSession,newOwnerInvitation);
+});
+
+test('room games and photo challenges persist across accounts and respect room authority and withdrawal',async t=>{
+  const {command,make,signIn,rpc,db,call,mediaDirectory}=await fixture(t,{separatePhotos:true});
+  const owner=await make('participation-owner'), guest=await make('participation-guest'), stranger=await make('participation-stranger');
+  const scope={p_group_id:gid};
+  await command(owner,'publish',club);
+  await command(guest,'join',{revision:1,joinMode:'APPROVAL',nickname:'게스트 별명'});
+  await command(owner,'approve',{userId:guest.id});
+  await command(guest,'avatar',{nickname:'게스트 별명'});
+  const workspace=s=>rpc('workspace_feed',scope,s);
+  const game={id:'shared-ladder',type:'LADDER',title:'준비 역할',memberIds:[owner.id,guest.id],options:['음료','간식']};
+  const gameCommand={id:game.id,messageId:randomUUID(),input:game};
+  await command(stranger,'create-game',gameCommand,403);
+  await command(owner,'create-game',gameCommand);
+  await command(owner,'create-game',gameCommand);
+  const original=(await workspace(guest)).games[0];
+  assert.equal(original.members.find(person=>person.id===guest.id).name,'게스트 별명');
+  assert.equal(original.result.assignments.length,2);
+  assert.deepEqual((await workspace(await signIn(guest.email))).games[0],original);
+  assert.equal((await workspace(stranger)).games,undefined);
+  const rerun={id:'second-ladder',previousId:game.id,messageId:randomUUID()};
+  await command(guest,'rerun-game',rerun);
+  await command(guest,'rerun-game',rerun);
+  const games=(await workspace(owner)).games;
+  assert.equal(games.length,2);
+  assert.equal(games.find(item=>item.id===rerun.id).round,2);
+  assert.deepEqual(games.find(item=>item.id===game.id),original);
+  await command(owner,'create-appointment',{id:aid,title:'개별 약속',date:new Date(Date.now()+86400000).toISOString().slice(0,10),meetingPoint:'시청'});
+  await command(owner,'rerun-game',{id:'wrong-scope',previousId:game.id,messageId:randomUUID(),activityId:aid},404);
+
+  const activityScope={...scope,p_activity_id:aid};
+  const activityFeed=(await rpc('workspace_feed',activityScope,owner));
+  const eventGame={id:'event-draw',type:'DRAW',title:'이 약속의 진행자',memberIds:[owner.id,guest.id]};
+  const eventGameCommand={id:eventGame.id,messageId:randomUUID(),input:eventGame,activityId:aid};
+  await command(owner,'create-game',eventGameCommand);
+  const eventDay=activityFeed.activities[0].date;
+  const eventChallenge={id:'event-photo',template:'TRAVEL_PHOTO',title:'오늘의 사진',description:'이 약속의 인증',startDate:eventDay,endDate:eventDay,frequency:'WEEKLY',weeklyTarget:1};
+  await command(owner,'create-challenge',{id:eventChallenge.id,messageId:randomUUID(),input:eventChallenge,activityId:aid});
+  assert.equal((await rpc('workspace_feed',activityScope,guest)).games[0].id,eventGame.id);
+  assert.equal((await rpc('workspace_feed',activityScope,guest)).challenges[0].id,eventChallenge.id);
+  await command(owner,'appointment-status',{activityId:aid,revision:activityFeed.activities[0].revision,status:'CANCELLED'});
+  await command(guest,'rerun-game',{id:'cancelled-draw',previousId:eventGame.id,messageId:randomUUID(),activityId:aid},403);
+  await command(guest,'join-challenge',{id:eventChallenge.id,activityId:aid},403);
+  assert.equal((await rpc('workspace_feed',activityScope,guest)).games[0].id,eventGame.id);
+  assert.equal((await rpc('workspace_feed',activityScope,guest)).challenges[0].id,eventChallenge.id);
+
+  const day=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'}).format(new Date());
+  const challenge={id:'shared-walk',template:'WALK',title:'같이 산책',description:'오늘의 인증',startDate:day,endDate:day,frequency:'WEEKLY',weeklyTarget:1};
+  const challengeCommand={id:challenge.id,messageId:randomUUID(),input:challenge};
+  await command(owner,'create-challenge',challengeCommand);
+  await command(owner,'create-challenge',challengeCommand);
+  await command(guest,'certify-challenge',{id:challenge.id,input:{text:'가입하지 않은 인증'}},400);
+  await command(guest,'join-challenge',{id:challenge.id});
+  await command(guest,'join-challenge',{id:challenge.id});
+  const png={name:'walk.png',mime:'image/png',size:Buffer.from(pic.split(',')[1],'base64').length,dataUrl:pic};
+  await command(guest,'certify-challenge',{id:challenge.id,input:{text:'공원 한 바퀴',photo:png}});
+  await command(guest,'certify-challenge',{id:challenge.id,input:{text:'두 번째 인증'}},400);
+  await command(guest,'close-challenge',{id:challenge.id},403);
+  const record=(await workspace(owner)).challenges[0];
+  assert.deepEqual(record.participantIds,[guest.id]);
+  assert.equal(record.certifications[0].text,'공원 한 바퀴');
+  const photoUrl=record.certifications[0].photo.dataUrl;
+  assert.match(photoUrl,/^\/api\/media\//);
+  assert.equal((await call(photoUrl.slice(5),undefined,owner)).headers.get('content-type'),'image/png');
+  await call(photoUrl.slice(5),undefined,stranger,404);
+  assert.ok(db.prepare('SELECT payload FROM room_participation WHERE id=?').get(challenge.id).payload.includes(photoUrl));
+  assert.ok(!db.prepare('SELECT payload FROM room_participation WHERE id=?').get(challenge.id).payload.includes('base64'));
+  const entities=db.prepare("SELECT payload FROM entries WHERE gid=? AND aid='' AND kind='messages'").all(gid).map(row=>JSON.parse(row.payload).entity).filter(Boolean);
+  assert.deepEqual(entities.map(item=>item.type),['GAME','GAME','CHALLENGE']);
+  await command(owner,'close-challenge',{id:challenge.id});
+  assert.equal((await workspace(guest)).challenges[0].closed,true);
+  await command(guest,'certify-challenge',{id:challenge.id,input:{text:'종료 뒤 인증'}},400);
+  await call('account/delete',{confirmed:true,password,expectedUserId:guest.id},guest);
+  const remaining=await workspace(owner);
+  assert.equal(remaining.games.length,1);
+  assert.ok(remaining.games[0].members.some(person=>person.name==='탈퇴 회원'));
+  assert.ok(!JSON.stringify(remaining.games).includes(guest.id));
+  assert.deepEqual(remaining.challenges[0].participantIds,[]);
+  assert.deepEqual(remaining.challenges[0].certifications,[]);
+  await call(photoUrl.slice(5),undefined,owner,404);
+  assert.equal(readdirSync(mediaDirectory).length,1);
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
 });
 
 test('approved requests remain in the private application history for the owner and applicant',async t=>{

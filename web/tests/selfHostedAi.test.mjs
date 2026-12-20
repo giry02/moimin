@@ -85,14 +85,20 @@ test('model generation is account gated and chat text and membership are verifie
   const generated = await call('planning-ai', placeSearch, owner.cookie);
   assert.equal(generated.status, 200);
   assert.deepEqual((await generated.json()).result.placeIds, ['public-place']);
+  const publicDate = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
   await command(owner, 'publish', { revision: 0, name: '책 읽는 모임', kind: 'HOBBY', region: '부산', introduction: '책을 읽어요',
-    publicActivities: [], cover: '', discovery: { topics: ['BOOK'], district: '', style: 'NEIGHBORHOOD', recruitment: 'OPEN',
-      welcome: '', joinGuide: '', joinMode: 'APPROVAL' } });
+    publicActivities: [{ id: 'public-book-meeting', groupId, title: '공개 독서 정모', date: publicDate, endDate: publicDate, description: '책 이야기', status: 'PLANNED', kind: 'MEETUP', startTime: '19:30' }], cover: '',
+    discovery: { topics: ['BOOK'], subtopics: ['BOOK_FREE'], district: '부산진구', style: 'NEIGHBORHOOD', recruitment: 'OPEN',
+      welcome: '처음 독서 모임에 오는 분도 환영해요.', joinGuide: '', joinMode: 'APPROVAL' } });
   const modelSearch = { schemaVersion: 1, requestId: 'public-groups', feature: 'GROUP_SEARCH', prompt: '부산에서 책 모임',
     candidates: [{ id: groupId, name: '클라이언트의 임시 이름', region: '제주', topics: ['BOOK'] }] };
   const ranked = await call('planning-ai', modelSearch, owner.cookie);
   assert.equal(ranked.status, 200, await ranked.clone().text());
   assert.equal(calls[1].groups[0].name, '책 읽는 모임');
+  assert.match(calls[1].groups[0].introduction, /처음 독서 모임에 오는 분도 환영해요/);
+  assert.deepEqual(calls[1].groups[0].subtopics, ['자유 독서']);
+  assert.equal(calls[1].groups[0].nextActivity.title, '공개 독서 정모');
+  assert.equal(calls[1].groups[0].nextActivity.date, publicDate);
   assert.doesNotMatch(JSON.stringify(calls[1]), /임시 이름/);
   const id = randomUUID();
   await command(owner, 'send', { id, body: '서면역에서 만나요.' });
@@ -113,4 +119,42 @@ test('model generation is account gated and chat text and membership are verifie
   assert.equal(result.output.sections[0].items[0].sourceIds[0], id);
   assert.equal(calls[2].sources[0].body, body);
   assert.doesNotMatch(JSON.stringify(calls[2]), new RegExp(owner.id));
+});
+
+test('chat summary retries an invalid attribution once without weakening source verification', async t => {
+  const calls = [];
+  let alwaysInvalid = false;
+  const gateway = await fixture(t, { modelUrl: runtimeUrl, enableChat: true, fetchImpl: async (_url, init) => {
+    const request = JSON.parse(init.body);
+    calls.push(request.messages);
+    const rejected = { title: '모임 요약', sections: [{ kind: 'CHANGED',
+      items: [{ text: 'p1가 예약하기로 결정함', refs: [1], speaker: 'p1', volunteered: false }] }] };
+    const corrected = { title: '모임 요약', sections: [{ kind: 'PREPARATION',
+      items: [{ text: '물병 지참', refs: [1], speaker: '', volunteered: false }] }] };
+    const output = alwaysInvalid || calls.length === 1 ? rejected : corrected;
+    return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(output) } }] });
+  } });
+  const { account, call, command } = gateway;
+  const owner = await account('summary-owner');
+  await command(owner, 'publish', { revision: 0, name: '독서 모임', kind: 'HOBBY', region: '부산', introduction: '책을 읽어요',
+    publicActivities: [], cover: '', discovery: { topics: ['BOOK'], district: '', style: 'NEIGHBORHOOD', recruitment: 'OPEN',
+      welcome: '', joinGuide: '', joinMode: 'APPROVAL' } });
+  await command(owner, 'send', { id: randomUUID(), body: '물병을 가져와요.' });
+  const [group] = await (await call('rpc/moimin_group_feed', { p_group_id: groupId }, owner.cookie)).json();
+  const { id, authorId, body, createdAt, roomId } = group.messages[0];
+  const draft = { schemaVersion: 1, requestId: 'correct-summary', feature: 'CHAT_SUMMARY',
+    scope: { userId: owner.id, groupId, roomId }, payload: { purpose: 'KEY_POINTS', filters: { scope: 'latest' },
+      cutoff: new Date().toISOString(), sources: [{ id, authorId, body, createdAt, roomId }] } };
+  const response = await call('chat-ai', draft, owner.cookie);
+  assert.equal(response.status, 200, await response.clone().text());
+  assert.deepEqual((await response.json()).output.sections[0].items, [{ text: '물병 지참', sourceIds: [id] }]);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0][1].content, calls[1][1].content);
+  assert.match(calls[1][0].content, /검증을 통과하지 못했습니다/);
+  assert.doesNotMatch(JSON.stringify(calls), new RegExp(owner.id));
+  alwaysInvalid = true;
+  const failed = await call('chat-ai', { ...draft, requestId: 'invalid-twice' }, owner.cookie);
+  assert.equal(failed.status, 502);
+  assert.equal((await failed.json()).error, 'INVALID_MODEL_RESULT');
+  assert.equal(calls.length, 4);
 });

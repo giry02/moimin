@@ -5,13 +5,14 @@ import { readRoomTask } from '../../src/together/chatEntities.ts';
 import { assistantSourceVersion } from '../../src/together/activityAssistant.ts';
 import { canEditActivity, roomIdForActivity, roomIdForGroup } from '../../src/together/model.ts';
 import { validCalendarDay } from '../../src/together/calendarPlans.ts';
+import { createParticipationTools, participationActions } from './participation-tools.mjs';
 
 export const workspaceToolActions = new Set([
-  'create-poll', 'edit-poll', 'vote-poll', 'close-poll', 'confirm-poll', 'apply-poll', 'create-task', 'task-completion',
+  'create-poll', 'edit-poll', 'vote-poll', 'close-poll', 'confirm-poll', 'apply-poll', 'create-task', 'task-completion', ...participationActions,
 ]);
 
 // The caller owns the transaction and publishes its change to the live session feed.
-export function createWorkspaceTools(db, { check, allowed, current, id, uuid, text, encode, validate, active, member, setVenueCoordinates, catalogPlaces, shareBusinessPlace }) {
+export function createWorkspaceTools(db, { check, allowed, current, id, uuid, text, encode, validate, active, member, setVenueCoordinates, catalogPlaces, shareBusinessPlace, photo }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS workspace_tools (
       id TEXT PRIMARY KEY, gid TEXT NOT NULL REFERENCES clubs ON DELETE CASCADE, aid TEXT NOT NULL,
@@ -26,6 +27,7 @@ export function createWorkspaceTools(db, { check, allowed, current, id, uuid, te
   const one = (sql, ...args) => db.prepare(sql).get(...args);
   const all = (sql, ...args) => db.prepare(sql).all(...args);
   const run = (sql, ...args) => db.prepare(sql).run(...args);
+  const participation=createParticipationTools(db,{check,allowed,current,id,uuid,encode,scope,photo});
   const read = row => ({ ...JSON.parse(row.payload),
     ...(row.kind === 'poll' && row.author ? { creatorId: row.author } : {}),
     ...(row.kind === 'task' && row.assignee ? { assigneeId: row.assignee } : {}),
@@ -49,7 +51,7 @@ export function createWorkspaceTools(db, { check, allowed, current, id, uuid, te
         options: poll.options.map(option => ({ ...option, voteCount: option.voterIds.length,
           voterIds: option.voterIds.filter(uid => uid === actorId) })) };
     });
-    return { tasks, polls };
+    return { tasks, polls, ...participation.feed(gid,aid,access) };
   }
 
   function scope(g, uid, aid, at) {
@@ -62,8 +64,9 @@ export function createWorkspaceTools(db, { check, allowed, current, id, uuid, te
     const activity = row ? JSON.parse(row.payload) : undefined;
     allowed(profile.spaceType !== 'ACTIVITY' || activity);
     if (activity) allowed(active(activity));
-    const members = all("SELECT uid AS id FROM people WHERE gid=? AND status='APPROVED'", g.id);
+    const members = all("SELECT p.uid AS id,u.display_name AS name,p.nickname FROM people p JOIN users u ON u.id=p.uid WHERE p.gid=? AND p.status='APPROVED'", g.id);
     const group = { ...profile, id:g.id, ownerId:g.owner, managerIds:(profile.managerIds ?? []).filter(id=>members.some(person=>person.id===id)), memberIds:members.map(person => person.id),
+      memberPresentations:Object.fromEntries(members.map(person=>[person.id,{nickname:person.nickname||person.name,introduction:''}])), sourceKind:'SERVER',
       promotionActivitySnapshots:profile.publicActivities ?? [] };
     return { group, activity, state: { groups:[group], members, activities:activity ? [activity] : [], tasks:[], polls:[] },
       roomId: aid ? roomIdForActivity(aid) : roomIdForGroup(g.id), manager: group.ownerId === uid || group.managerIds.includes(uid) };
@@ -136,6 +139,7 @@ export function createWorkspaceTools(db, { check, allowed, current, id, uuid, te
   }
 
   function command(g, uid, action, d) {
+    if(participationActions.has(action)) return participation.command(g,uid,action,d);
     const at = new Date(), aid = d.activityId ?? '', gid = g.id;
     check((aid === '' || id(aid)) && id(d.id));
     const ctx = scope(g,uid,aid,at);
@@ -212,6 +216,7 @@ export function createWorkspaceTools(db, { check, allowed, current, id, uuid, te
   }
 
   function removeMember(gid, uid) {
+    participation.removeMember(gid,uid);
     run("UPDATE workspace_tools SET assignee=NULL,original=json_remove(original,'$.assigneeId') WHERE gid=? AND assignee=? AND kind='task'",gid,uid);
     const polls = all(`SELECT w.* FROM workspace_tools w WHERE gid=? AND kind='poll' AND EXISTS (
       SELECT 1 FROM json_each(w.payload,'$.options') option, json_each(option.value,'$.voterIds') voter WHERE voter.value=?
@@ -223,6 +228,9 @@ export function createWorkspaceTools(db, { check, allowed, current, id, uuid, te
       run('UPDATE workspace_tools SET payload=? WHERE id=?',encode(poll),row.id);
     }
   }
-  const removeAuthor = uid => run('DELETE FROM workspace_tools WHERE author=?',uid);
+  const removeAuthor = uid => {
+    run('DELETE FROM workspace_tools WHERE author=?',uid);
+    return participation.removeAuthor(uid);
+  };
   return { command, feed, removeMember, removeAuthor };
 }

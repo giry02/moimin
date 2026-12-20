@@ -162,6 +162,36 @@ test('a late detail response cannot restore private messages after navigating to
   assert.deepEqual(repository.getSnapshot().messages, []);
 });
 
+test('a scoped group refresh does not invalidate unrelated one-off rooms whose appointments are not loaded', async () => {
+  const temporaryId = 'oneoff-sample', activityId = 'oneoff-appointment';
+  const ownerRow = { id: owner, name: '모임장' };
+  const temporary = cloud({ id: temporaryId, name: '일회성 식사', ownerId: owner, published: false,
+    spaceType: 'ACTIVITY', temporaryRoom: { purpose: 'DINNER' }, members: [ownerRow], publicActivities: [], archived: false });
+  const regular = cloud({ members: [ownerRow], publicActivities: [] });
+  const appointment = { ...meeting, id: activityId, groupId: temporaryId, meetingPoint: '', leadId: owner,
+    editorIds: [], participants: {}, arrivedIds: [], revision: 1 };
+  const transport = async (_actor, rpc, args) => {
+    if (rpc === 'moimin_group_feed') return args.p_group_id === groupId ? [regular]
+      : args.p_group_id === temporaryId ? [temporary] : [temporary, regular];
+    if (rpc === 'moimin_workspace_feed') return { activities: args.p_group_id === groupId ? [] : [appointment], posts: [], messages: [] };
+    throw new Error('Unexpected workspace request');
+  };
+  const repository = createMoiminCloudRepository(memory(owner), owner, transport, true, true);
+  assert.equal(await repository.refresh(), true);
+  assert.deepEqual(repository.getSnapshot().groups.find(group => group.id === temporaryId).temporaryRoom, { purpose: 'DINNER' });
+  assert.equal(await repository.refresh(groupId), true);
+  const partial = repository.getSnapshot().groups.find(group => group.id === temporaryId);
+  assert.equal(partial.spaceType, 'ACTIVITY');
+  assert.equal(partial.temporaryRoom, undefined);
+  assert.equal(repository.getSnapshot().activities.some(activity => activity.id === activityId), false);
+  assert.equal(repository.getError() ?? null, null);
+  assert.equal(await repository.refresh(), true);
+  assert.deepEqual(repository.getSnapshot().groups.find(group => group.id === temporaryId).temporaryRoom, { purpose: 'DINNER' });
+  assert.equal(await repository.refresh(undefined, activityId), true);
+  assert.equal(repository.getSnapshot().activities[0].id, activityId);
+  assert.deepEqual(repository.getSnapshot().groups.find(group => group.id === temporaryId).temporaryRoom, { purpose: 'DINNER' });
+});
+
 test('private appointment and board records stay scoped, update across accounts and never persist in device storage', async () => {
   let approved = true;
   let sent = false;
@@ -208,6 +238,36 @@ test('private appointment and board records stay scoped, update across accounts 
   assert.deepEqual(memberRepository.getSnapshot().activities, []);
   assert.deepEqual(memberRepository.getSnapshot().posts, []);
   assert.deepEqual(await memberRepository.loadPhotos(groupId, post.id, new AbortController().signal), []);
+});
+
+test('room games and challenges are protected server records and vanish when group access is lost', async () => {
+  const game = { id: 'game-1', groupId, version: 1, title: '책 고르기', type: 'WHEEL', source: 'OPTIONS', createdBy: owner,
+    createdAt: date, round: 1, members: [], options: [{ id: 'book', label: '책' }, { id: 'coffee', label: '커피' }], result: { optionId: 'book' } };
+  const challenge = { id: 'challenge-1', groupId, template: 'READING', title: '매일 독서', description: '', startDate: '2026-12-14', endDate: '2026-12-31',
+    frequency: 'WEEKLY', weeklyTarget: 3, participantIds: [owner], certifications: [], closed: false, createdBy: owner, createdAt: date, revision: 1 };
+  let approved = true;
+  const transport = async (_actor, rpc, args) => {
+    if (rpc === 'moimin_group_feed') return [cloud({ members: approved ? [{ id: owner, name: '모임장' }, member] : [],
+      messages: approved && args.p_group_id ? [{ ...message, body: '', entity: { type: 'GAME', id: game.id } }] : [] })];
+    if (rpc === 'moimin_workspace_feed') return { activities: [], posts: [], messages: [],
+      games: approved && args.p_group_id ? [game] : [], challenges: approved && args.p_group_id ? [challenge] : [] };
+    throw new Error('Unexpected workspace request');
+  };
+  const base = memory(applicant);
+  const repository = createMoiminCloudRepository(base, applicant, transport, true, true);
+  assert.equal(await repository.refresh(groupId), true);
+  assert.deepEqual(repository.getSnapshot().games, [game]);
+  assert.deepEqual(repository.getSnapshot().challenges, [challenge]);
+  assert.deepEqual(repository.getSnapshot().messages[0].entity, { type: 'GAME', id: game.id });
+  assert.equal(repository.update(state => { state.games[0].title = '기기에서 덮어쓰기'; }), false);
+  assert.equal(repository.update(state => { state.readCursors[message.roomId] = date; }), true);
+  assert.equal(base.getSnapshot().games?.length ?? 0, 0);
+  assert.equal(base.getSnapshot().challenges?.length ?? 0, 0);
+  approved = false;
+  assert.equal(await repository.refresh(groupId), true);
+  assert.equal(repository.getSnapshot().games?.length ?? 0, 0);
+  assert.equal(repository.getSnapshot().challenges?.length ?? 0, 0);
+  assert.deepEqual(repository.getSnapshot().messages, []);
 });
 import { historyFilters, filterRecentPosts } from '../src/together/historySearch.ts';
 import { selectChatSearchMessages } from '../src/together/chatSearch.ts';

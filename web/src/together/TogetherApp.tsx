@@ -400,6 +400,7 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
   const member = group ? isMember(state, uid, group.id) && !group.blockedMemberIds?.includes(uid) : false;
   const canWriteRoom = Boolean(member && !group?.archived && (!activity || activity.status === 'PLANNED' && (!(activity.endDate || activity.date) || (activity.endDate || activity.date) >= dayKey())));
   const manager = Boolean(group && member && (group.ownerId === uid || group.managerIds.includes(uid)) && !group.archived);
+  const canManagePromotion = manager && (!cloudGroups || group?.ownerId === uid || (isLocalBackend() && group?.sourceKind === 'SERVER'));
   const editor = Boolean(activity && canEditActivity(state, uid, activity));
   const roomId = activity ? roomIdForActivity(activity.id) : group ? roomIdForGroup(group.id) : '';
   const preparedSummary = reportSampleMode && uid === TOGETHER_REVIEW_MEMBER_ID && group?.id === 'family-busan'
@@ -1870,8 +1871,8 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
         <section><h3>모임 설정</h3><div className="tg-manage-nav">
           <button type="button" onClick={() => open('edit-group')}><span>기본 정보·가입 방식</span><ChevronRight size={16}/></button>
           <button type="button" onClick={() => open('join-settings')}><span>가입 질문·환영 안내</span><ChevronRight size={16}/></button>
-          <button type="button" onClick={() => open('promotion', { introduction: group.introduction })}><span>공개 모집·홍보<small>{publicState}</small></span><ChevronRight size={16}/></button>
-          {owner && <button type="button" onClick={() => open('managers')}><span>운영진·권한 관리<small>{onlineGroup && isLocalBackend() ? '모임장 위임' : '운영진 임명 · 모임장 위임'}</small></span><ChevronRight size={16}/></button>}
+          {canManagePromotion && <button type="button" onClick={() => open('promotion', { introduction: group.introduction })}><span>공개 모집·홍보<small>{publicState}</small></span><ChevronRight size={16}/></button>}
+          {owner && <button type="button" onClick={() => open('managers')}><span>운영진·권한 관리<small>운영진 임명 · 모임장 위임</small></span><ChevronRight size={16}/></button>}
         </div></section></>}
         {(manager || !owner) && <details className="tg-manage-lifecycle"><summary>보관·나가기<ChevronDown size={16}/></summary><div>
           {manager && <button type="button" onClick={() => open('manage', { confirmAction: 'ARCHIVE' })}>모임 보관</button>}
@@ -1904,7 +1905,8 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
       const targets = state.sharedJournals.filter(item => item.authorId === uid && (form.all === 'yes' || withdrawIds.includes(item.id)));
       return <div className="tg-stack"><p>{form.all === 'yes' ? '모든 모임에 공유한 내 여행기를 해제할까요?' : '선택한 여행기의 모임 공유를 해제할까요?'} 개인 원본은 삭제하거나 변경하지 않아요.</p>{targets.map(item => <div className="tg-card" key={item.id}><small>{state.groups.find(value => value.id === item.groupId)?.name || '기존 모임'}</small><h3>{item.journey.title}</h3></div>)}<button className="tg-danger" disabled={!targets.length} onClick={() => { const ids = new Set(targets.map(item => item.id)); if (mutate(draft => { draft.sharedJournals = draft.sharedJournals.filter(item => item.authorId !== uid || !ids.has(item.id)); }, `${targets.length}개 공유를 해제했어요. 개인 원본은 유지돼요.`)) { setWithdrawIds([]); setModal(null); } }}>확인 · {targets.length}개 공유 해제</button><button onClick={() => setModal(null)}>취소</button></div>;
     }
-    if (modal === 'promotion' && group && manager) {
+    if (modal === 'promotion' && !canManagePromotion) return denied();
+    if (modal === 'promotion' && group && canManagePromotion) {
       const chosenTopics = (form.topics || '').split(',').filter(Boolean);
       const parentTopics = topicOptions.filter(topic => chosenTopics.includes(topic.id)).map(topic => topic.id);
       const chosenSubtopics = normalizeGroupSubtopics(parentTopics, (form.subtopics || '').split(','));
@@ -1917,7 +1919,6 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
         if (!form.introduction?.trim()) return setError('가입 전에 볼 모임 소개를 적어 주세요.');
         if (form.confirmPublic !== 'yes') return setError('공개할 내용과 범위를 확인해 주세요.');
         if (cloudGroups) {
-          if (group.ownerId !== uid) return setError('온라인 공개 모집은 모임장이 관리할 수 있어요.');
           const rawCover = form.cover ?? group.cover;
           const cover = rawCover ? new URL(rawCover, window.location.href) : null;
           const publicActivities = groupActivities.filter(item => selectedIds.includes(item.id) && item.status !== 'CANCELLED')
@@ -2051,23 +2052,32 @@ export default function TogetherApp({ repository: suppliedRepository, cloudGroup
         return ok;
       }}/>}</div>;
     }
-    if (modal === 'games' && group && member) return <><p className="tg-room-scope">{activity?.title || group.name} · {activity ? '약속 대화' : '모임 전체 대화'}</p><RoomGamesPanel state={state} userId={uid} groupId={group.id} activityId={activity?.id} initialId={form.id} onCreate={input => {
+    if (modal === 'games' && group && member) return <><p className="tg-room-scope">{activity?.title || group.name} · {activity ? '약속 대화' : '모임 전체 대화'}</p><RoomGamesPanel state={state} userId={uid} groupId={group.id} activityId={activity?.id} initialId={form.id} onCreate={async input => {
+      if (serverRoomTools(group.id)) return await runWorkspace(group.id, 'create-game', { id: input.id, input, messageId: toolShareId(input.id), activityId: activity?.id }, '놀이 결과를 이 대화방에 올렸어요.') ? input.id : false;
       let id = '';
       const ok = mutate(draft => { const game = createRoomGame(draft, uid, { groupId: group.id, activityId: activity?.id }, input); id = game.id; shareChatEntity(draft, uid, { type: 'GAME', id }); }, '놀이 결과를 이 대화방에 올렸어요.');
       return ok ? id : false;
-    }} onRerun={previousId => {
+    }} onRerun={async previousId => {
+      if (serverRoomTools(group.id)) {
+        const pendingKey = `rerun:${previousId}`;
+        const id = toolShareId(pendingKey);
+        const ok = await runWorkspace(group.id, 'rerun-game', { id, previousId, messageId: toolShareId(id), activityId: activity?.id }, '이전 결과를 남기고 새 회차를 올렸어요.');
+        if (ok) toolShareIds.current.delete(pendingKey);
+        return ok ? id : false;
+      }
       let id = '';
       const ok = mutate(draft => { checkRoomItem(draft.games?.find(item => item.id === previousId)); const game = rerunRoomGame(draft, uid, previousId); id = game.id; shareChatEntity(draft, uid, { type: 'GAME', id }); }, '이전 결과를 남기고 새 회차를 올렸어요.');
       return ok ? id : false;
     }}/></>;
     if (modal === 'challenges' && group && member) {
       const scope = { groupId: group.id, activityId: activity?.id };
-      return <><p className="tg-room-scope">{activity?.title || group.name} · {activity ? '약속 대화' : '모임 전체 대화'}</p><ChallengesPanel state={state} userId={uid} {...scope} initialId={form.id}
-        onCreate={input => mutate(draft => { const id = createRoomChallenge(draft, uid, scope, input); shareChatEntity(draft, uid, { type: 'CHALLENGE', id }); }, '챌린지를 이 대화방에 올렸어요. 참가는 직접 선택해요.')}
-        onJoin={id => mutate(draft => { joinRoomChallenge(draft, uid, scope, id); })}
-        onLeave={id => mutate(draft => { leaveRoomChallenge(draft, uid, scope, id); })}
-        onCertify={(id, input) => mutate(draft => { certifyRoomChallenge(draft, uid, scope, id, input); }, '오늘의 인증을 저장했어요.')}
-        onClose={id => mutate(draft => { closeRoomChallenge(draft, uid, scope, id); }, '챌린지를 종료했어요. 인증 기록은 계속 볼 수 있어요.')}
+      const shared = Boolean(serverRoomTools(group.id));
+      return <><p className="tg-room-scope">{activity?.title || group.name} · {activity ? '약속 대화' : '모임 전체 대화'}</p><ChallengesPanel state={state} userId={uid} {...scope} initialId={form.id} shared={shared}
+        onCreate={input => shared ? runWorkspace(group.id, 'create-challenge', { id: input.id, input, messageId: toolShareId(input.id), activityId: activity?.id }, '챌린지를 이 대화방에 올렸어요. 참가는 직접 선택해요.') : mutate(draft => { const id = createRoomChallenge(draft, uid, scope, input); shareChatEntity(draft, uid, { type: 'CHALLENGE', id }); }, '챌린지를 이 대화방에 올렸어요. 참가는 직접 선택해요.')}
+        onJoin={id => shared ? runWorkspace(group.id, 'join-challenge', { id, activityId: activity?.id }) : mutate(draft => { joinRoomChallenge(draft, uid, scope, id); })}
+        onLeave={id => shared ? runWorkspace(group.id, 'leave-challenge', { id, activityId: activity?.id }) : mutate(draft => { leaveRoomChallenge(draft, uid, scope, id); })}
+        onCertify={(id, input) => shared ? runWorkspace(group.id, 'certify-challenge', { id, input, activityId: activity?.id }, '오늘의 인증을 저장했어요.') : mutate(draft => { certifyRoomChallenge(draft, uid, scope, id, input); }, '오늘의 인증을 저장했어요.')}
+        onClose={id => shared ? runWorkspace(group.id, 'close-challenge', { id, activityId: activity?.id }, '챌린지를 종료했어요. 인증 기록은 계속 볼 수 있어요.') : mutate(draft => { closeRoomChallenge(draft, uid, scope, id); }, '챌린지를 종료했어요. 인증 기록은 계속 볼 수 있어요.')}
       /></>;
     }
     if (modal === 'places' && group && member) {

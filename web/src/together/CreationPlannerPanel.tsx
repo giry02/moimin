@@ -362,7 +362,7 @@ export default function CreationPlannerPanel({ places, initial, initialPrompt = 
         setSuggestion({ brief: modelBrief, plan: null, groupDraft: proposedGroup });
       } else {
         const ids = [...new Set([...(currentPlan?.placeIds.filter(id => currentIds.has(id)) ?? []), ...currentCatalog.map(place => place.id)])].slice(0, PLANNING_AI_CANDIDATE_LIMIT);
-        if (!ids.length) throw new Error('이 지역에 제안할 등록 장소가 없어요. 지금 초안은 장소 미정으로 저장할 수 있어요.');
+        if (!ids.length) throw new Error('조건에 맞는 등록 장소를 확인하지 못했어요. 카카오 업체 검색이나 장소 직접 선택에서 장소를 먼저 고르거나, 지금 초안을 장소 미정으로 저장할 수 있어요.');
         const aiBrief = { ...modelBrief, locationUndecided: false };
         const response = await requestTripDraftAi(planningEndpoint, aiBrief, currentPlan?.days.length ?? 1, ids, controller.signal);
         if (!active()) return;
@@ -544,7 +544,7 @@ export default function CreationPlannerPanel({ places, initial, initialPrompt = 
             </> : <div className="cplan-two"><label>희망 예산 · 1인<input type="number" min="0" value={brief.budgetPerPerson ?? ''} placeholder="미정" onChange={event => updateBrief({ budgetPerPerson: numberValue(event.target.value) })}/></label><label>희망 걷기 · 분<input type="number" min="0" max="600" value={brief.walkingLimitMinutes ?? ''} placeholder="미정" onChange={event => updateBrief({ walkingLimitMinutes: numberValue(event.target.value) })}/></label></div>}
             <label>하고 싶은 일<textarea value={brief.prompt} maxLength={1000} rows={2} onChange={event => { setPrompt(event.target.value); updateBrief({ prompt: event.target.value }); }}/></label>
             <label>추가 조건<textarea value={brief.notes} maxLength={2000} rows={2} onChange={event => updateBrief({ notes: event.target.value })}/></label><small>조건을 바꿔도 담은 장소는 유지돼요.</small>
-            {!modelPending && !suggestion && aiTools}
+            {isAppointment && !modelPending && !suggestion && aiTools}
           </div>
         </details>
 

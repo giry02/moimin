@@ -111,6 +111,28 @@ test('standalone room supports invite, RSVPs, closed history, trash visibility a
   await f.rpc('group_invite',{p_group_id:gid,p_token:replacement},f.guest,404);
 });
 
+test('leaving a trashed temporary room removes attendance and assignments before restoration',async t=>{
+  const f=await fixture(t);
+  await f.command(f.owner,'create-standalone',privateAppointment);
+  await f.command(f.guest,'accept-invite',{token:await f.invite()});
+  await f.command(f.guest,'rsvp',{activityId:aid,status:'JOINED'});
+  await f.command(f.owner,'create-task',{activityId:aid,id:randomUUID(),messageId:randomUUID(),title:'예약 확인',assigneeId:f.guest.id});
+  let view=await f.workspace(f.owner);
+  assert.equal(view.tasks[0].assigneeId,f.guest.id);
+  assert.equal(view.activities[0].participants[f.guest.id],'JOINED');
+  await f.command(f.owner,'close-temporary',{activityId:aid,revision:view.activities[0].revision,disposition:'TRASH'});
+  await f.command(f.guest,'leave',{});
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM people WHERE gid=? AND uid=?').get(gid,f.guest.id).n,0);
+  view=await f.workspace(f.owner);
+  assert.equal(view.activities[0].participants[f.guest.id],undefined);
+  assert.equal(view.tasks[0].assigneeId,undefined);
+  await f.command(f.owner,'restore-temporary',{activityId:aid,revision:view.activities[0].revision});
+  view=await f.workspace(f.owner);
+  assert.equal(view.activities[0].participants[f.guest.id],undefined);
+  assert.deepEqual((await f.workspace(f.guest)).activities,[]);
+  assert.deepEqual(await f.group(f.guest),[]);
+});
+
 test('temporary-room deadlines archive the existing record and revoke unused invites exactly once',async t=>{
   const f=await fixture(t);
   const expiresAt=new Date(Date.now()+60000).toISOString();

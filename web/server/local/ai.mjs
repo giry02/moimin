@@ -1,5 +1,6 @@
 import { createPlanningAiHandler, createStructuredModelClient } from '../planningAiGateway.mjs';
 import { normalizeGroupSearchCandidates } from '../groupSearchModel.mjs';
+import { getGroupSubtopic } from '../../src/together/groupTaxonomy.ts';
 import { check } from './groups.mjs';
 
 const roomPattern = /^(group|activity):([A-Za-z0-9_-]{1,180})$/u;
@@ -80,11 +81,18 @@ export function createAccountAi(db, auth, groups, { origin, readPlaces, cloud = 
       const discovery = profile.discovery || {};
       if (discovery.recruitment !== 'OPEN') return [];
       const limit = (value, size) => typeof value === 'string' ? value.slice(0, size) : '';
+      const introduction = [discovery.welcome, profile.introduction].filter(value => typeof value === 'string' && value.trim()).join(' ').replace(/\s+/gu, ' ');
+      const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+      const nextActivity = (Array.isArray(profile.publicActivities) ? profile.publicActivities : [])
+        .filter(item => item.status === 'PLANNED' && typeof item.date === 'string' && item.date >= today && typeof item.title === 'string' && item.title.trim())
+        .sort((first, second) => first.date.localeCompare(second.date) || (first.startTime || '').localeCompare(second.startTime || ''))[0];
       return normalizeGroupSearchCandidates([{
         id, name: limit(profile.name, 100), region: limit(profile.region, 64),
         district: limit(discovery.district, 55), neighborhood: limit(discovery.neighborhood, 55),
-        introduction: limit(profile.introduction, 110).replace(/\s+/gu, ' '),
+        introduction: limit(introduction, 110),
         topics: Array.isArray(discovery.topics) ? discovery.topics.slice(0, 8) : [],
+        subtopics: Array.isArray(discovery.subtopics) ? discovery.subtopics.flatMap(id => getGroupSubtopic(id)?.label || []).slice(0, 5) : [],
+        ...(nextActivity && { nextActivity: { title: limit(nextActivity.title, 95), date: nextActivity.date, ...(nextActivity.startTime && { startTime: nextActivity.startTime }) } }),
       }], cleanText) || [];
     });
   }
