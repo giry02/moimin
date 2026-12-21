@@ -436,8 +436,9 @@ export function createPlanningAiHandler({
   }
 
   return async function handle(request, response) {
-    const chat = enableLocalChatSummary && request.url === '/api/chat-ai';
-    if (request.url !== apiRoute && !chat) return false;
+    const path = new URL(request.url, 'http://localhost').pathname;
+    const chat = enableLocalChatSummary && path === '/api/chat-ai';
+    if (path !== apiRoute && !chat) return false;
     let started = false;
     const disconnected = new AbortController();
     const cancel = () => { if (!response.writableEnded) disconnected.abort(); };

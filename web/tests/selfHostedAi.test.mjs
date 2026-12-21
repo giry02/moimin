@@ -129,7 +129,7 @@ test('model generation is account gated and chat text and membership are verifie
   const owner = await account('owner'), outsider = await account('outsider');
   assert.equal((await call('planning-ai', placeSearch)).status, 401);
   assert.equal((await call('planning-ai', placeSearch, owner.cookie, { Origin: 'https://other.example.test' })).status, 403);
-  const generated = await call('planning-ai', placeSearch, owner.cookie);
+  const generated = await call('planning-ai?path=planning-ai', placeSearch, owner.cookie);
   assert.equal(generated.status, 200);
   assert.deepEqual((await generated.json()).result.placeIds, ['public-place']);
   const publicDate = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
@@ -160,7 +160,7 @@ test('model generation is account gated and chat text and membership are verifie
   forgedText.payload.sources[0].body = '등록하지 않은 문장';
   assert.equal((await call('chat-ai', forgedText, owner.cookie)).status, 409);
   assert.equal(calls.length, 2);
-  const summary = await call('chat-ai', draft, owner.cookie);
+  const summary = await call('chat-ai?path=chat-ai', draft, owner.cookie);
   assert.equal(summary.status, 200, await summary.clone().text());
   const result = await summary.json();
   assert.equal(result.output.sections[0].items[0].sourceIds[0], id);
