@@ -10,7 +10,8 @@ import { publicPlaceRegion, type HomeRegionReference } from './homeDiscovery';
 import { interestKindLabels } from './interestCollectionStore';
 import { placeDisplayLabel, placeDisplayKind, placeDisplayKindLabels } from './placeDisplayKind';
 import { requestPlaceAi } from './planningAiService';
-import { publicSearchAiEndpoint as endpoint } from './planningAiAvailability';
+import { publicSearchAiEndpoint as configuredEndpoint } from './planningAiAvailability';
+import { useAiRuntimeStatus } from './aiRuntimeStatus';
 import { placeAssistantPromptLimit, placeAssistantRegions, preparePlaceAssistant, type PlaceAssistantKind } from './placeAssistantModel';
 import { buildPlaceSearchPresentation, formatPlaceSearchDistance, placeSearchOriginOptions, type PlaceSearchSort } from './placeSearchPresentation';
 import KakaoBusinessSearch, { type KakaoCategory } from './group-site/KakaoBusinessSearch';
@@ -64,6 +65,8 @@ function liveBusinessCriteria(prepared: ReturnType<typeof preparePlaceAssistant>
 }
 
 export default function PlaceAssistantSheet({ active, inline, autoSearch = false, places, references = emptyReferences, initialRegion, initialDistrict, initialPrompt, initialOriginId, initialKind='ALL', savedIds = [], onToggleSave, savedPlaceHint, onOpenPlace, onClose, selection, ragScope, onRegisteredPlace }: PlaceAssistantSheetProps) {
+  const aiRuntime = useAiRuntimeStatus(active);
+  const endpoint = aiRuntime.managed && !aiRuntime.capabilities?.planningConfigured ? '' : configuredEndpoint;
   const registration = useKakaoBusinessRegistration();
   const preferences = useVenuePreference();
   const [contextual, setContextual] = useState(true);
@@ -73,6 +76,7 @@ export default function PlaceAssistantSheet({ active, inline, autoSearch = false
   const [requiredTags, setRequiredTags] = useState<PlaceExperienceTag[]>([]);
   const ragActor = ragScope?.server === false ? '' : registration?.userId || '';
   const ragEnabled = Boolean(ragActor && contextual);
+  const ragAnswer = ragEnabled && (!aiRuntime.managed || Boolean(aiRuntime.capabilities?.venueAnswerConfigured));
   const [liveCriteria, setLiveCriteria] = useState<{ queries: BusinessQuery[]; nonce: number } | null>(null);
   const [liveQueryIndex, setLiveQueryIndex] = useState(0);
   const liveCounter = useRef(0);
@@ -197,7 +201,7 @@ export default function PlaceAssistantSheet({ active, inline, autoSearch = false
           purpose:purpose || inferredSituation.purpose || ragScope?.purpose, people:party,
           budgetPerPerson:budget ? Number(budget) : inferredSituation.budgetPerPerson,
           origin:availableOrigin ? {lat:availableOrigin.lat,lng:availableOrigin.lng} : undefined,
-          radiusMeters:prepared.radiusMeters, requiredTags:[...new Set([...requiredTags,...inferredSituation.tags])], candidateIds:prepared.candidateIds, limit:30, mode:'answer',
+          radiusMeters:prepared.radiusMeters, requiredTags:[...new Set([...requiredTags,...inferredSituation.tags])], candidateIds:prepared.candidateIds, limit:30, mode:ragAnswer?'answer':'retrieve',
         }, controller.signal);
         if (pending.current?.controller === controller && !controller.signal.aborted && latest.current.active && latest.current.criteriaKey === key) {
           trackSearch();
@@ -268,12 +272,13 @@ export default function PlaceAssistantSheet({ active, inline, autoSearch = false
     } finally { if(selectionLock.current===operation)selectionLock.current=null; if (selectionEpoch.current === epoch) setSelectingId(''); }
   }
   const selectionAction = (place: Place) => selection && <button type="button" className="place-assistant__select" aria-label={`${place.name} · ${selection.selectedIds?.includes(place.id)?'담김':selection.actionLabel?.(place)||selection.label}`} disabled={Boolean(selectingId) || selection.selectedIds?.includes(place.id)} onClick={() => void selectPlace(place)}>{selection.selectedIds?.includes(place.id) ? <><Check size={15}/>담김</> : selectingId === place.id ? '담는 중…' : selection.actionLabel?.(place) || selection.label}</button>;
-  const useModel = ragEnabled || Boolean(endpoint && prepared.candidateIds.length);
-  const submitLabel = run.type === 'busy' ? '장소 찾는 중…' : ragEnabled ? '기록 기반 AI 추천 받기' : useModel ? 'AI 추천 받기' : registration ? '장소 추천 받기' : '등록 장소로 찾기';
+  const useModel = ragAnswer || (!ragEnabled && Boolean(endpoint && prepared.candidateIds.length));
+  const submitLabel = run.type === 'busy' ? '장소 찾는 중…' : ragEnabled ? ragAnswer?'기록 기반 AI 추천 받기':'기록 기반 추천 받기' : useModel ? 'AI 추천 받기' : registration ? '장소 추천 받기' : '등록 장소로 찾기';
   if (!active) return null;
   const content = <div ref={contentRef} className="place-assistant" data-has-results={Boolean(result)}>
     {selection && <p className="place-assistant__context"><MapPin size={16}/>{selection.contextLabel}<small>직접 고른 장소만 담아요.</small></p>}
-    {!result && <p className="place-assistant__intro">{ragEnabled ? '지역과 원하는 조건을 적으면 실제 기록을 비교하고 AI가 추천 근거를 설명해요.' : endpoint ? '지역과 원하는 조건을 적으면 AI가 등록 장소에서 후보를 골라줘요.' : registration ? '지역과 원하는 조건을 입력하면 등록 장소와 카카오 실제 업체를 찾아요.' : '지역과 원하는 조건을 문장으로 적으면 등록 장소에서 찾아요.'}</p>}
+    {!result && <p className="place-assistant__intro">{ragEnabled ? ragAnswer?'지역과 원하는 조건을 적으면 실제 기록을 비교하고 AI가 추천 근거를 설명해요.':'지역과 원하는 조건을 적으면 저장된 후기·평가·장소 기록으로 추천해요.' : endpoint ? '지역과 원하는 조건을 적으면 AI가 등록 장소에서 후보를 골라줘요.' : registration ? '지역과 원하는 조건을 입력하면 등록 장소와 카카오 실제 업체를 찾아요.' : '지역과 원하는 조건을 문장으로 적으면 등록 장소에서 찾아요.'}</p>}
+    {aiRuntime.managed && !(ragEnabled ? ragAnswer : endpoint) && <p className="place-assistant__hint" role="status">{aiRuntime.checking?'AI 연결 상태를 확인하고 있어요.':'생성형 AI 모델은 아직 연결되지 않았어요.'} {ragEnabled?'현재는 기록과 조건으로 후보를 비교해요.':'현재는 등록 장소를 조건으로 찾아요.'}</p>}
     {result && <div ref={queryRef} className="place-assistant__query"><Search size={18}/><div><strong>{prompt}</strong><small>{criteriaLabels.join(' · ')}</small></div><button type="button" aria-expanded={editing} aria-controls={`${promptId}-form`} onClick={() => setEditing(value => !value)}><SlidersHorizontal size={17}/>{editing ? '접기' : '조건 수정'}</button></div>}
     <form id={`${promptId}-form`} className="place-assistant__form" hidden={!editing} onSubmit={submit}>
       <label htmlFor={promptId}>어떤 장소를 찾고 있나요?</label>
@@ -313,7 +318,7 @@ export default function PlaceAssistantSheet({ active, inline, autoSearch = false
     {feedback && <p className="place-assistant__hint" role="status">{feedback}</p>}
     {selectionError && <p className="place-assistant__issue" role="alert">{selectionError}</p>}
     <section ref={outputRef} className="place-assistant__output" aria-label="장소 추천 결과" aria-busy={run.type === 'busy'}>
-      {run.type === 'busy' && <div className="place-assistant__message" role="status">{ragEnabled ? '후기와 조건을 비교하고 AI 설명을 만들고 있어요.' : '지역과 요청에 맞는 장소를 찾고 있어요.'}</div>}
+      {run.type === 'busy' && <div className="place-assistant__message" role="status">{ragAnswer ? '후기와 조건을 비교하고 AI 설명을 만들고 있어요.' : ragEnabled?'후기와 조건을 비교하고 있어요.':'지역과 요청에 맞는 장소를 찾고 있어요.'}</div>}
       {run.type === 'error' && <div className="place-assistant__message"><p role="alert">{run.message}</p><button type="button" onClick={searchCatalog}>등록 장소로 찾기</button></div>}
       {result && <>
         <div className="place-assistant__result-heading" role="status"><div><small>{result.mode === 'model' ? 'AI가 고른 후보' : result.mode === 'rag' ? '후기·조건 기반 추천' : '조건에 맞는 등록 장소'}</small><h3>{scopeLabel || '검색한 지역'} · {rows.length}곳</h3></div>{rows.length > 0 && <button type="button" aria-pressed={mapOpen} onClick={() => setMapOpen(value => !value)}>{mapOpen ? <List size={17}/> : <Map size={17}/>} {mapOpen ? '목록 보기' : '지도 보기'}</button>}</div>

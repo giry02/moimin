@@ -109,7 +109,14 @@ export async function enableGroupBrowserNotifications(actorId: string, options: 
     const registration = await registrationForNotifications(options.signal);
     abortIfStale(actorId, version, options.signal);
     const remoteRequested = moiminWebPushConfigured() && moiminWebPushSupported();
-    if (remoteRequested) await connectMoiminWebPush(actorId, registration, options.mutedRooms ?? [], options.signal);
+    let backgroundUnavailable = false;
+    if (remoteRequested) {
+      try { await connectMoiminWebPush(actorId, registration, options.mutedRooms ?? [], options.signal); }
+      catch {
+        abortIfStale(actorId, version, options.signal);
+        backgroundUnavailable = true;
+      }
+    }
     try {
       abortIfStale(actorId, version, options.signal);
       window.localStorage.setItem(preferenceKey(actorId), '1');
@@ -118,7 +125,7 @@ export async function enableGroupBrowserNotifications(actorId: string, options: 
       throw error;
     }
     disabledInThisPage.delete(actorId);
-    return result(actorId, true);
+    return result(actorId, true, backgroundUnavailable ? '백그라운드 알림 연결에 실패했어요. 사이트가 열린 동안 브라우저 알림을 받으며, 설정에서 다시 연결할 수 있어요.' : undefined);
   } catch (error) {
     if (options.signal?.aborted || operationVersions.get(actorId) !== version) return result(actorId, false, '알림 설정을 적용하지 않았어요.');
     if (error instanceof DOMException) return result(actorId, false, error.name === 'NotAllowedError'

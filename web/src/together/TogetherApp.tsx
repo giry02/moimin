@@ -16,7 +16,8 @@ import { LazyInterestPlacesMap as TogetherInterestMap } from '../LazyMaps';
 import { addPlanDay, appendPlanPlace, canDragPlanVisit, movePlanVisitBefore, planVisitGroups, removePlanVisit, setPlanDates, setPlanStay } from '../tripPlan';
 import { createTogetherRepository, type TogetherRepository } from './repository';
 import { resolveConversationNotification } from './conversationNotifications';
-import { planningAiAvailable } from '../planningAiAvailability';
+import { planningAiAvailable as configuredPlanningAi } from '../planningAiAvailability';
+import { useAiRuntimeStatus } from '../aiRuntimeStatus';
 import AlbumMediaDetail from './AlbumMediaDetail';
 import TogetherCommentThread from './TogetherCommentThread';
 import { addTogetherPostComment } from './postComments';
@@ -238,6 +239,8 @@ export function sharedAppointmentFields(activity: TogetherActivity): Record<stri
 }
 
 export default function TogetherApp({ repository: suppliedRepository, cloudGroups, showDirectoryTabs = true, conversationAlert, onConversationAlertHandled, route, onNavigate, onBack, viewer, onLogin, places, journeys, onOpenJourney, onSavePlace, onCopyJourney, onCreateJournal, journalShareRequest, onJournalShareRequestHandled, decisionRequest, onDecisionRequestHandled, personalRouteRequest, onPersonalRouteRequestHandled, memberRecordRequest, onMemberRecordRequestHandled, onCreateTemporaryRoom, onSharePublicGroup, onSharedSource, sourceRoomLinks, onCreatePersonalPlan, onStartPersonalPlan, tripStartTitle: suppliedTripTitle, onTripStartTitleChange, onLoginForGroupCreation, groupCreationRequest, onGroupCreationRequestHandled, venueCreationRequest, onVenueCreationRequestHandled, discoveryFilters, onDiscoveryFiltersChange, reviewRepository, myRegionLabel, onManageMyRegions, onUseMyRegion, calendarView, onCalendarViewChange }: Props) {
+  const aiRuntime = useAiRuntimeStatus();
+  const planningAiAvailable = configuredPlanningAi && (!aiRuntime.managed || Boolean(aiRuntime.capabilities?.planningConfigured));
   useConsumerDensity();
   const groupAiSearchMemory = useRef<GroupAiSearchMemory | null>(null);
   const repository = useMemo(() => suppliedRepository ?? (import.meta.env.DEV && reviewRepository ? reviewRepository : createTogetherRepository(viewer?.id ?? '', viewer?.name ?? '', places)), [suppliedRepository, viewer?.id, reviewRepository]);

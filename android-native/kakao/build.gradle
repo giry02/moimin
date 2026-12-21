@@ -24,7 +24,7 @@ android {
     }
 
     sourceSets.main {
-        java.srcDirs = ['../src', '../common', 'src/main/java']
+        java.srcDirs = ['../src', '../common', '../ocr/src/main/java', 'src/main/java']
         manifest.srcFile new File(prepared, 'AndroidManifest.xml')
         res.srcDirs = ['../res', new File(prepared, 'icons'), new File(prepared, 'configuration')]
         assets.srcDirs = [new File(prepared, 'assets')]
@@ -33,4 +33,5 @@ android {
 
 dependencies {
     implementation 'com.kakao.maps.open:android:2.15.2'
+    implementation 'com.google.mlkit:text-recognition-korean:16.0.1'
 }

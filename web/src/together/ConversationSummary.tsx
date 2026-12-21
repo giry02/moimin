@@ -12,6 +12,7 @@ import type { ChatSummaryMemory, ChatSummaryTaskDraft, ChatSummaryViewState } fr
 import { createChatSummaryNoticeDraft } from './summaryNoticeDraft';
 import { reportChatSummaryOutput } from './chatSummaryExample';
 import { browserChatSemanticAvailable, requestBrowserChatSummary } from './browserChatSemantic';
+import { useAiRuntimeStatus } from '../aiRuntimeStatus';
 
 export interface ConversationSummaryProps {
   state: TogetherState;
@@ -45,6 +46,7 @@ export default function ConversationSummary(props: ConversationSummaryProps) {
   return <ConversationSummaryPanel key={JSON.stringify([props.userId, props.groupId, props.roomId])} {...props} />;
 }
 function ConversationSummaryPanel({ state, userId, groupId, roomId, unreadAfter, initialScope = 'unread', sampleSummary: sampleRequested = false, onSource, aiEndpoint, reviewAiFetch, onCreateTask, onViewActivity, onDraftNotice, memory }: ConversationSummaryProps) {
+  const aiRuntime = useAiRuntimeStatus(!sampleRequested && !reviewAiFetch);
   const labelId = useId();
   const root = useRef<HTMLElement>(null);
   const context: ChatDigestContext = { state, userId, groupId, roomId, unreadAfter };
@@ -53,6 +55,11 @@ function ConversationSummaryPanel({ state, userId, groupId, roomId, unreadAfter,
   let endpoint = '', configurationError = '';
   try { endpoint = aiEndpoint === undefined ? configuredChatAiEndpoint() : normalizeAiEndpoint(aiEndpoint); }
   catch (cause) { configurationError = cause instanceof Error ? cause.message : 'AI 서버 연결 설정을 확인해 주세요.'; }
+  const generationUnavailable = aiRuntime.managed && !aiRuntime.capabilities?.chatConfigured;
+  if (generationUnavailable) {
+    endpoint = '';
+    configurationError = aiRuntime.checking?'AI 연결 상태를 확인하고 있어요. 원문 모아보기는 바로 사용할 수 있어요.':'생성형 AI 요약 모델이 아직 연결되지 않았어요. 원문 모아보기는 바로 사용할 수 있어요.';
+  }
   const browserSummary = !endpoint && browserChatSemanticAvailable;
   const sampleSummary = !endpoint && !browserSummary && sampleRequested;
   const connected = Boolean(endpoint || browserSummary || sampleSummary);
@@ -120,7 +127,7 @@ function ConversationSummaryPanel({ state, userId, groupId, roomId, unreadAfter,
   const snapshotScope = snapshot ? `${scopeLabels[snapshot.filters.scope]}${snapshot.filters.scope === 'date' ? ` · ${snapshot.filters.from}~${snapshot.filters.to}` : ''} · ${snapshot.filters.authorId ? speakerName(context, snapshot.filters.authorId) : '전체 참여자'}` : '';
 
   return <section ref={root} className="conversation-digest" aria-labelledby={labelId}>
-    <header className="conversation-digest-heading"><h3 id={labelId}>대화 정리</h3>{sampleSummary && <small>등록한 가상 대화와 미리 준비한 예시 요약이에요.</small>}{!connected && <small>지금은 원문 모아보기를 사용할 수 있어요. AI 요약은 서버 연결 후 제공돼요.</small>}</header>
+    <header className="conversation-digest-heading"><h3 id={labelId}>대화 정리</h3>{sampleSummary && <small>등록한 가상 대화와 미리 준비한 예시 요약이에요.</small>}{generationUnavailable ? <small role="status">{configurationError}{browserSummary?' 이 기기에서 핵심 원문 찾기도 가능해요.':''}</small> : !connected && <small>지금은 원문 모아보기를 사용할 수 있어요. AI 요약은 서버 연결 후 제공돼요.</small>}</header>
     <div className="conversation-summary-tabs" role="tablist" aria-label="대화 정리 방식" onKeyDown={event => {
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();

@@ -32,6 +32,14 @@ function credential(req) {
   return /(?:^|;\s*)moimin_sid=([a-zA-Z0-9_-]{43})(?=;|$)/.exec(req.headers.cookie || '')?.[1];
 }
 
+function configuredPolicies() {
+  const file = process.env.MOIMIN_POLICIES_FILE;
+  const json = process.env.MOIMIN_POLICIES_JSON;
+  if (file && json) throw new Error('Set only one policy bundle configuration.');
+  if (file) return JSON.parse(readFileSync(file, 'utf8'));
+  return json ? JSON.parse(json) : draftPolicies;
+}
+
 function configuredMailer() {
   const { MOIMIN_MAIL_URL: url, MOIMIN_MAIL_TOKEN: token } = process.env;
   if (!url || !token) return;
@@ -73,8 +81,7 @@ export function createAuth(db, options = {}) {
       expires_at INTEGER NOT NULL
     ) STRICT;`);
   const now = options.now || Date.now;
-  const policyPath = process.env.MOIMIN_POLICIES_FILE;
-  const policy = validatePolicies(options.policies ?? (policyPath ? JSON.parse(readFileSync(policyPath, 'utf8')) : draftPolicies));
+  const policy = validatePolicies(options.policies ?? configuredPolicies());
   const sendCode = options.sendCode ?? configuredMailer();
   const accepting = policy.status === 'PUBLISHED' && typeof sendCode === 'function';
   const authState = createAuthState(db, now);

@@ -59,8 +59,9 @@ final class SharedRooms {
     private String nextAlertMessage="",nextKnowledgePost="";
     private JSONObject nextPushNotice;
     private String discoveryRegion="", discoveryTopic="";
-    private static final int PICK_ATTACHMENT=4277;
+    private static final int PICK_ATTACHMENT=4277, PICK_RECEIPT_CAMERA=4278;
     private Consumer<Uri> picked;
+    private Uri receiptCapture;
     private boolean scheduled;
     private final Runnable invalidate=()->{ scheduled=false; if(visible && refresh!=null) refresh.run(); };
     private interface Work<T> { T call() throws Exception; }
@@ -1622,6 +1623,25 @@ final class SharedRooms {
             a.toast("사진을 선택할 앱이 없어요.");
         }
     }
+    private void chooseReceiptPhoto(boolean camera, Consumer<String> onReady) {
+        Consumer<Uri> prepare = uri -> run(() -> {
+            try { return encodePhoto(uri,200000,20*1024*1024); }
+            finally { ReceiptCameraProvider.discard(a,uri); }
+        }, onReady, error -> a.toast("영수증 사진을 준비하지 못했어요. 다시 선택해 주세요."));
+        if (!camera) { chooseImage(prepare); return; }
+        try {
+            receiptCapture=ReceiptCameraProvider.create(a);
+            picked=prepare;
+            Intent intent=new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+                .putExtra(android.provider.MediaStore.EXTRA_OUTPUT,receiptCapture)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            intent.setClipData(ClipData.newRawUri("영수증",receiptCapture));
+            a.startActivityForResult(intent,PICK_RECEIPT_CAMERA);
+        } catch (IOException | RuntimeException unavailable) {
+            ReceiptCameraProvider.discard(a,receiptCapture);receiptCapture=null;picked=null;
+            a.toast("카메라를 열 수 없어요. 사진을 첨부해 주세요.");
+        }
+    }
     private void comments(JSONObject club, String groupId, JSONObject item, String action, Runnable done) {
         comments(club,groupId,item,action,done,true);
     }
@@ -2455,7 +2475,7 @@ final class SharedRooms {
                 SharedMeetingLedger ledger = new SharedMeetingLedger(a, data,
                     (action,saved) -> command(group,"settlement",object("activityId",activity,"revision",data.optInt("revision"),"change",action),
                         () -> { saved.run(); changed(); }),
-                    callback -> chooseImage(uri -> run(() -> encodePhoto(uri,200000),callback,ex -> a.toast("300KB 이내의 영수증 사진을 만들지 못했어요."))),
+                    this::chooseReceiptPhoto,
                     this::editor, receipt -> showPhotos("영수증",new JSONArray().put(receipt),null),
                     historyState,
                     (month, ready, failed) -> run(() -> (JSONObject)user.read(RPC+"settlement_history",
@@ -2664,6 +2684,7 @@ final class SharedRooms {
                     });
                 }catch(Exception ex){ui.post(()->{if(!dialog.isShowing()||user!=NativeAccount.current)return;restore.run();
                     if(ex instanceof NativeAccount.Failure&&((NativeAccount.Failure)ex).status==401){expire();return;}
+                    if(ex instanceof NativeAccount.Failure&&((NativeAccount.Failure)ex).status==503){note(feedback,"현재 AI 초안 서버를 사용할 수 없어요. 장소 검색 또는 직접 입력을 이용해 주세요.");return;}
                     note(feedback,"AI 초안을 받지 못했어요. 다시 시도하거나 직접 입력해 주세요.");});}
             });
         });
@@ -2801,16 +2822,23 @@ final class SharedRooms {
         }));
     }
     void result(int requestCode,int resultCode,Intent data){
-        if(requestCode!=PICK_ATTACHMENT || picked==null)return;
+        if(requestCode!=PICK_ATTACHMENT && requestCode!=PICK_RECEIPT_CAMERA)return;
         Consumer<Uri> callback=picked;picked=null;
-        Uri uri=data==null?null:data.getData();
-        if(resultCode==android.app.Activity.RESULT_OK && uri!=null && "content".equals(uri.getScheme())) callback.accept(uri);
+        boolean camera=requestCode==PICK_RECEIPT_CAMERA;
+        Uri uri=camera?receiptCapture:data==null?null:data.getData();
+        if(camera){
+            receiptCapture=null;
+            if(uri!=null)a.revokeUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        }
+        if(resultCode==android.app.Activity.RESULT_OK && callback!=null && uri!=null && "content".equals(uri.getScheme()))callback.accept(uri);
+        else if(camera)ReceiptCameraProvider.discard(a,uri);
     }
-    private String encodePhoto(Uri uri)throws Exception { return encodePhoto(uri,768*1024); }
-    private String encodePhoto(Uri uri,int limit)throws Exception{
+    private String encodePhoto(Uri uri)throws Exception { return encodePhoto(uri,768*1024,5*1024*1024); }
+    private String encodePhoto(Uri uri,int limit,int sourceLimit)throws Exception{
         try(InputStream source=a.getContentResolver().openInputStream(uri);ByteArrayOutputStream bytes=new ByteArrayOutputStream()){
+            if(source==null)throw new IOException();
             byte[] block=new byte[16384];int count;
-            while((count=source.read(block))!=-1){if(bytes.size()+count>5*1024*1024)throw new IOException();bytes.write(block,0,count);}
+            while((count=source.read(block))!=-1){if(bytes.size()+count>sourceLimit)throw new IOException();bytes.write(block,0,count);}
             byte[] raw=bytes.toByteArray();
             BitmapFactory.Options opts=new BitmapFactory.Options();opts.inJustDecodeBounds=true;
             BitmapFactory.decodeByteArray(raw,0,raw.length,opts);
@@ -2821,6 +2849,8 @@ final class SharedRooms {
             Bitmap bitmap=BitmapFactory.decodeByteArray(raw,0,raw.length,opts);
             if(bitmap==null)throw new IOException();
             try{
+                Bitmap oriented=orientPhoto(bitmap,raw);
+                if(oriented!=bitmap){bitmap.recycle();bitmap=oriented;}
                 for(int quality:new int[]{84,70,55,40}){
                     bytes.reset();
                     if(bitmap.compress(Bitmap.CompressFormat.JPEG,quality,bytes)&&bytes.size()<=limit)
@@ -2829,6 +2859,26 @@ final class SharedRooms {
             }finally{bitmap.recycle();}
             throw new IOException();
         }
+    }
+
+    private static Bitmap orientPhoto(Bitmap bitmap,byte[] raw) {
+        // The camera may save a full-resolution JPEG with sensor orientation in EXIF.
+        try {
+            int orientation=new android.media.ExifInterface(new ByteArrayInputStream(raw)).getAttributeInt(
+                android.media.ExifInterface.TAG_ORIENTATION,android.media.ExifInterface.ORIENTATION_NORMAL);
+            Matrix matrix=new Matrix();
+            switch(orientation){
+                case android.media.ExifInterface.ORIENTATION_FLIP_HORIZONTAL: matrix.setScale(-1,1);break;
+                case android.media.ExifInterface.ORIENTATION_ROTATE_180: matrix.setRotate(180);break;
+                case android.media.ExifInterface.ORIENTATION_FLIP_VERTICAL: matrix.setScale(1,-1);break;
+                case android.media.ExifInterface.ORIENTATION_TRANSPOSE: matrix.setRotate(90);matrix.postScale(-1,1);break;
+                case android.media.ExifInterface.ORIENTATION_ROTATE_90: matrix.setRotate(90);break;
+                case android.media.ExifInterface.ORIENTATION_TRANSVERSE: matrix.setRotate(-90);matrix.postScale(-1,1);break;
+                case android.media.ExifInterface.ORIENTATION_ROTATE_270: matrix.setRotate(-90);break;
+                default: return bitmap;
+            }
+            return Bitmap.createBitmap(bitmap,0,0,bitmap.getWidth(),bitmap.getHeight(),matrix,true);
+        } catch(IOException | RuntimeException invalid){ return bitmap; }
     }
 
     private final class Timeline {

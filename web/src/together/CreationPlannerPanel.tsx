@@ -10,6 +10,7 @@ import type { PlaceAssistantSheetProps } from '../PlaceAssistantSheet';
 import AppointmentPlaceSearch from '../community/AppointmentPlaceSearch';
 import { publicPlaceRegion } from '../homeDiscovery';
 import { configuredPlanningAiEndpoint, PLANNING_AI_CANDIDATE_LIMIT, requestGroupDraftAi, requestTripDraftAi } from '../planningAiService';
+import { useAiRuntimeStatus } from '../aiRuntimeStatus';
 import { topicOptions } from './discovery';
 import { buildCreationPlans, creationBriefTopics, creationCatalogPlaces, creationCatalogRegions, interpretCreationPrompt, refreshCreationPlan, validateCreationBrief, validateCreationPlan, validateCreationPromptConflicts, type CreationBrief, type CreationGroupDraft, type CreationPlan, type CreationPurpose } from './creationPlanner';
 import { completeCreationReview, creationPreviewCatalog, restoreCreationPreview, type CreationPreviewDraft } from './creationPreview';
@@ -64,7 +65,8 @@ type DayChange = { count: number; patch: Partial<CreationBrief> };
 /** One click produces a page-memory draft. Only the explicit final save invokes the parent. */
 export default function CreationPlannerPanel({ places, initial, initialPrompt = '', initialName, initialVenue, ragScope, initialSampleDraft = false, allowedPurposes, submitLabel, reviewOptions, cancelLabel = '취소', previewOnly = false, onLoginRequired, resumeDraft, resumeLocalDraft, onDraftChange, onCreateEmptyTrip, onReview, onCancel }: CreationPlannerPanelProps) {
   const registration = useKakaoBusinessRegistration();
-  const planningEndpoint = initialSampleDraft ? '' : configuredEndpoint;
+  const aiRuntime = useAiRuntimeStatus(!initialSampleDraft);
+  const planningEndpoint = initialSampleDraft || aiRuntime.managed && !aiRuntime.capabilities?.planningConfigured ? '' : configuredEndpoint;
   const availablePlaces = useMemo(() => previewOnly ? creationPreviewCatalog(places) : places, [places, previewOnly]);
   const choices = purposes.filter(item => !allowedPurposes || allowedPurposes.includes(item.id));
   const [context] = useState(() => Object.fromEntries(Object.entries(initial ?? {}).filter(([, value]) => value !== '' && value !== undefined)) as Partial<CreationBrief>);
@@ -109,7 +111,7 @@ export default function CreationPlannerPanel({ places, initial, initialPrompt = 
   const [suggestion, setSuggestion] = useState<AiSuggestion | null>(null);
   const [selectedSuggestionDays, setSelectedSuggestionDays] = useState<number[]>([]);
   const [modelApplied, setModelApplied] = useState(false);
-  const [startWithAi, setStartWithAi] = useState(Boolean(planningEndpoint));
+  const [startWithAi, setStartWithAi] = useState(!initialSampleDraft && Boolean(configuredEndpoint));
   const [preferredRegion, setPreferredRegion] = useState(resumeLocalDraft?.preferredRegion ?? '');
   const requestRef = useRef<AbortController | null>(null);
   const inFlight = useRef(false);
@@ -477,6 +479,7 @@ export default function CreationPlannerPanel({ places, initial, initialPrompt = 
   return <section className="creation-planner cplan-quick" aria-label="간단하게 모임과 일정 만들기">
     <div className="cplan-top" ref={headingRef}>
       <div className="cplan-quick-heading"><h3>{phase === 'INPUT' ? isGroup ? '어떤 모임을 만들까요?' : isTrip ? '어떤 여행을 떠날까요?' : '어떤 약속을 만들까요?' : isAppointment ? '약속 초안' : '작성 중인 초안'}</h3>{phase === 'INPUT' && <p>{isTrip ? '원하는 여행을 적으면 DAY별 일정을 바로 만들어요.' : '한 줄만 적거나 비워 두고 시작해요.'}</p>}</div>
+      {aiRuntime.managed && !planningEndpoint && <p className="cplan-note" role="status">{aiRuntime.checking?'AI 연결 상태를 확인하고 있어요.':'생성형 AI 모델이 아직 연결되지 않았어요.'} 입력 내용과 등록 장소로 초안을 만들고 직접 수정할 수 있어요.</p>}
       {initialSampleDraft && phase === 'DRAFT' && <div className="cplan-sample-note"><p className="cplan-note">예시 요청 · {brief.prompt}</p><button type="button" onClick={() => { setPhase('INPUT'); setError(''); }}>요청 바꾸기</button></div>}
       {restored && phase === 'DRAFT' && <p className="cplan-note">{resumeDraft ? '로그인 전에 만든 초안이에요. 내용을 확인한 뒤 저장해 주세요.' : '작성하던 초안을 이어서 고칠 수 있어요.'}</p>}
       {phase === 'DRAFT' && isAppointment && error && <p className="cplan-error" role="alert">{error}</p>}

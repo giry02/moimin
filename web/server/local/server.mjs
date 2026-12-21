@@ -334,6 +334,12 @@ export function createLocalApi(options={}) {
       const {mime,data}=await groups.media(path.slice(11),uid);
       res.setHeader('Content-Type',mime); res.end(data); return;
     }
+    if(path==='/api/ai/status' && !post) {
+      consume('ai-status:'+peer,60);
+      res.end(JSON.stringify({planningConfigured:Boolean(ai),chatConfigured:Boolean(ai?.chatEnabled),
+        roomAnswerConfigured:Boolean(roomKnowledge.modelAvailable),venueAnswerConfigured:Boolean(venueAnswer.modelAvailable),
+        recordSearchAvailable:true})); return;
+    }
     if(path==='/api/catalog/places' && !post) {
       consume('public-places:'+peer,60);
       const base=publicPlaces.get()?.payload ?? '[]';

@@ -35,6 +35,7 @@ public final class PlaceRecommendationTest {
         expect("서울 스타벅스 브랜드",PlaceRecommendation.parse("서울 Starbucks","",metro),metro,"star");
         expect("서울 강남구 논현동 카페",PlaceRecommendation.parse("서울 강남구 논현동 카페","",metro),metro,"ediya","falseBrand");
         expect("appointment prompt does not mistake a verb for a venue",PlaceRecommendation.parse("서울 강남구 논현동에서 카페 가는 약속, 커피","",metro),metro,"ediya","falseBrand");
+        expect("appointment with participant count and meeting verb",PlaceRecommendation.parse("서울 강남구 논현동에서 4명이 만나는 카페 약속","",metro),metro,"ediya","falseBrand");
         expect("서울 카페 말고 음식점",PlaceRecommendation.parse("서울 카페 말고 음식점","",metro),metro,"food");
         expect("서울 Ediya wrong selected category",PlaceRecommendation.parse("서울 Ediya","FOOD",metro),metro);
         JSONObject seongsu1=place("one","CAFE","성수 카페","서울 성동구 성수동1가","서울 성동구 왕십리로 40","카페",37.544,127.039);

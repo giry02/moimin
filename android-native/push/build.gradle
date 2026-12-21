@@ -4,6 +4,7 @@ plugins {
 
 def prepared = file(providers.gradleProperty('prepared').get())
 layout.buildDirectory.set(new File(prepared, 'build'))
+def includeKakao = providers.gradleProperty('includeKakao').orElse('false').get().toBoolean()
 
 android {
     namespace 'kr.moimin.android'
@@ -24,7 +25,7 @@ android {
     }
 
     sourceSets.main {
-        java.srcDirs = ['../src', '../common', 'src/main/java']
+        java.srcDirs = ['../src', '../common', '../ocr/src/main/java', 'src/main/java'] + (includeKakao ? ['../kakao/src/main/java'] : [])
         manifest.srcFile new File(prepared, 'AndroidManifest.xml')
         res.srcDirs = ['../res', new File(prepared, 'icons'), new File(prepared, 'configuration')]
         assets.srcDirs = [new File(prepared, 'assets')]
@@ -33,4 +34,6 @@ android {
 
 dependencies {
     implementation 'com.google.firebase:firebase-messaging:26.0.1'
+    implementation 'com.google.mlkit:text-recognition-korean:16.0.1'
+    if (includeKakao) implementation 'com.kakao.maps.open:android:2.15.2'
 }

@@ -42,6 +42,28 @@ async function service(t, options = {}) {
   return { db, auth, call, advance: n => { clock += n; } };
 }
 
+test('cloud policy JSON configuration accepts the reviewed bundle and still requires mail', async t => {
+  const names = ['MOIMIN_POLICIES_JSON', 'MOIMIN_POLICIES_FILE'];
+  const previous = names.map(name => process.env[name]);
+  t.after(() => names.forEach((name, i) => {
+    if (previous[i] === undefined) delete process.env[name];
+    else process.env[name] = previous[i];
+  }));
+  delete process.env.MOIMIN_POLICIES_FILE;
+  process.env.MOIMIN_POLICIES_JSON = JSON.stringify(policy);
+  const withoutMail = await service(t, { sendCode: false });
+  assert.deepEqual((await withoutMail.call('policies')).body, policy);
+  assert.deepEqual((await withoutMail.call('signup-methods')).body, []);
+  const withMail = await service(t, { sendCode: async () => {} });
+  assert.deepEqual((await withMail.call('signup-methods')).body, ['EMAIL']);
+  process.env.MOIMIN_POLICIES_JSON = JSON.stringify({ ...draftPolicies, status: 'PUBLISHED' });
+  const invalid = new DatabaseSync(':memory:');
+  t.after(() => invalid.close());
+  assert.throws(() => createAuth(invalid), /invalid-policies|draft-policies|operator-not-ready/);
+  process.env.MOIMIN_POLICIES_FILE = 'never-read';
+  assert.throws(() => createAuth(invalid), /only one policy bundle/);
+});
+
 test('local login uses hashed credentials, expiring cookie sessions and no implicit account creation', async t => {
   const { auth, db, call, advance } = await service(t);
   assert.equal((await call('policies')).body.status, 'DRAFT');

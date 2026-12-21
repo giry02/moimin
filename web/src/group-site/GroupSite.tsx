@@ -27,7 +27,8 @@ import TemporaryRoomForm from '../together/TemporaryRoomForm';
 import { createTemporaryRoom, type TemporaryRoomInput } from '../together/temporaryRooms';
 import { isTogetherWorkspaceSwitch } from '../together/workspaceNavigation';
 import { createVisitGuidePublicStore, reconcileVisitGuidePublicStore } from '../together/visitGuideStorage';
-import { placeSearchActionLabel, planningAiAvailable } from '../planningAiAvailability';
+import { placeSearchActionLabel, planningAiAvailable as configuredPlanningAi } from '../planningAiAvailability';
+import { useAiRuntimeStatus } from '../aiRuntimeStatus';
 import { customerStorage, reportDataMode, reportSampleMode, reportSampleStorageKey } from '../reportSample';
 import GroupNotificationsView from './GroupNotificationsView';
 import HomeAppointments, { initialHomeAppointmentView } from './HomeAppointments';
@@ -52,7 +53,7 @@ const tabs = [
   { route: 'chats', label: '대화함', Icon: MessageCircle },
   { route: 'profile', label: '마이', Icon: CircleUserRound },
 ] as const;
-const shortcuts = [
+const siteShortcuts = [
   { route: 'ai-places', label: placeSearchActionLabel, Icon: MapPin },
   { route: 'business-search', label: '카카오 업체 검색', Icon: MapPin },
   { route: 'together-picks', label: '관심 약속', Icon: Bookmark },
@@ -99,6 +100,10 @@ function readCatalog(value: unknown): Place[] {
 
 export default function GroupSite() {
   useConsumerDensity();
+  const aiRuntime = useAiRuntimeStatus();
+  const planningAiAvailable = configuredPlanningAi && (!aiRuntime.managed || Boolean(aiRuntime.capabilities?.planningConfigured));
+  const placeActionLabel = aiRuntime.managed && !aiRuntime.capabilities?.planningConfigured && !aiRuntime.capabilities?.venueAnswerConfigured ? '장소 추천·기록 검색' : placeSearchActionLabel;
+  const shortcuts = siteShortcuts.map(item => item.route==='ai-places' ? {...item,label:placeActionLabel} : item);
   const account = useAccount()!;
   const { catalog: bundledPlaces } = usePublicReview();
   const member = account.session.state === 'SIGNED_IN' ? account.session.user : null;
@@ -578,6 +583,7 @@ export default function GroupSite() {
   const browserDescription = !browserSettings.supported ? '이 브라우저에서는 시스템 알림을 사용할 수 없어요.'
     : browserSettings.permission === 'denied' ? '알림 권한이 차단되어 있어요. 브라우저 사이트 설정에서 변경할 수 있어요.'
     : browserSettings.remotePushConnected ? '앱을 닫아도 모임과 약속의 새 대화를 알림으로 받아요.'
+    : browserSettings.enabled ? '사이트가 열린 상태에서 받은 새 알림을 이 기기에 표시해요.'
     : backgroundAvailable ? '알림을 켜면 앱을 닫아도 이 기기에서 모임과 약속의 새 대화를 받아요.'
     : '사이트가 열린 상태에서 받은 새 알림을 이 기기에 표시해요.';
 
@@ -597,7 +603,7 @@ export default function GroupSite() {
           <div className="group-site-discovery"><PublicGroupHome compactLocality title="공개 모임 추천" state={state} filters={effectiveFilters} onFiltersChange={setFilters} onExplore={findGroups} onOpenGroup={openPublicGroup}/></div>
         </div>}
         {route === 'ai-places' && <>
-          <ScreenHeader title={placeSearchActionLabel} variant="detail" leading={<button type="button" aria-label="뒤로" onClick={() => back('home')}><ArrowLeft size={20}/></button>}/>
+          <ScreenHeader title={placeActionLabel} variant="detail" leading={<button type="button" aria-label="뒤로" onClick={() => back('home')}><ArrowLeft size={20}/></button>}/>
           <div className="group-site-place-search"><button type="button" className="group-site-saved-explore" onClick={() => navigate('business-search')}>카카오 업체 검색 <ArrowRight size={16}/></button><Suspense fallback={<p role="status">장소 추천을 여는 중…</p>}>
             <PlaceAssistant inline active={!detail && !usingSavedPlace && !temporary} places={places} initialRegion={localRegion?.region}
               initialPrompt="부산 기장에서 바다가 보이는 카페" savedIds={bookmarks} onToggleSave={id => writeBookmark(id, true)}

@@ -64,7 +64,7 @@ node web/server/local/migrate-media.mjs
 
 - 카카오·네이버·구글은 `MOIMIN_OAUTH_<PROVIDER>_CLIENT_ID`와 `MOIMIN_OAUTH_<PROVIDER>_CLIENT_SECRET`을 설정합니다. 애플은 Services ID를 `MOIMIN_OAUTH_APPLE_CLIENT_ID`에 넣고 `MOIMIN_OAUTH_APPLE_TEAM_ID`, `MOIMIN_OAUTH_APPLE_KEY_ID`, `MOIMIN_OAUTH_APPLE_PRIVATE_KEY_FILE`을 지정합니다.
 - 제공사 콘솔의 콜백은 `https://<서비스 도메인>/api/account/oauth/<provider>/callback` 형식입니다. 마지막 경로는 `kakao`, `naver`, `google`, `apple` 중 하나입니다. 카카오와 구글은 ID 토큰을 발급할 수 있게 OpenID Connect를 활성화합니다. 신규 소셜 가입 화면에는 `MOIMIN_POLICIES_FILE`의 승인된 약관이 필요합니다.
-- Android 푸시는 Firebase Cloud Messaging HTTP v1을 사용합니다. Firebase Android 앱을 실제 APK의 패키지명으로 등록하고 Firebase 설정으로 APK를 빌드합니다. 같은 프로젝트의 서비스 계정 JSON을 컨테이너에서 읽을 수 있게 마운트하고 `MOIMIN_FCM_SERVICE_ACCOUNT_FILE`을 지정합니다. 서비스 계정과 대상 프로젝트가 다르면 `MOIMIN_FCM_PROJECT_ID`도 지정합니다. 앱에서 알림을 허용한 뒤 화면을 닫아 두고 다른 계정으로 태그 또는 답장을 보냅니다. 운영 키 보관 및 빌드 방법은 [Android 안내](../android-native/README.md#android-시스템-푸시-빌드)를 참고하세요.
+- Android 푸시는 Firebase Cloud Messaging HTTP v1을 사용합니다. Firebase Android 앱을 실제 APK의 패키지명으로 등록하고 Firebase 설정으로 APK를 빌드합니다. 같은 프로젝트의 서비스 계정 JSON을 컨테이너에서 읽을 수 있게 마운트하고 `MOIMIN_FCM_SERVICE_ACCOUNT_FILE`을 지정합니다. Vercel에는 서비스 계정 JSON 전체를 민감 환경 변수 `MOIMIN_FCM_SERVICE_ACCOUNT_JSON`으로 설정할 수 있습니다. 서비스 계정과 대상 프로젝트가 다르면 `MOIMIN_FCM_PROJECT_ID`도 지정합니다. 앱에서 알림을 허용한 뒤 화면을 닫아 두고 다른 계정으로 태그 또는 답장을 보냅니다. 운영 키 보관 및 빌드 방법은 [Android 안내](../android-native/README.md#android-시스템-푸시-빌드)를 참고하세요.
 - 애플 키·Firebase 서비스 계정·약관 파일은 Compose 재정의 파일의 읽기 전용 마운트로 연결할 수 있습니다. 예시의 왼쪽 경로는 호스트에서 파일을 보관하는 실제 경로입니다. 환경 변수에는 오른쪽 컨테이너 경로를 지정합니다.
 
 ```yaml
@@ -102,6 +102,6 @@ docker compose up -d --wait
 
 - TLS를 처리하는 리버스 프록시에서 웹과 `/api`를 같은 도메인으로 연결합니다. 서버에 `MOIMIN_ORIGIN=https://<서비스 도메인>`을 지정합니다. 앱의 계정 서버 주소에도 같은 HTTPS 주소를 사용합니다.
 - `/api/events`는 서버 전송 이벤트 연결입니다. 프록시에서 이 경로의 응답 버퍼링과 캐시를 끄고 읽기 제한 시간을 25초보다 길게 지정합니다.
-- 실제 이메일 가입에는 승인된 약관 JSON, 인증번호 발송 서비스, 서버 전용 토큰이 필요합니다. 별도의 Compose 설정에서 약관 파일을 읽기 전용으로 마운트하고, 컨테이너 안의 경로를 `MOIMIN_POLICIES_FILE`에 지정합니다. 발송 서비스에는 `MOIMIN_MAIL_URL`과 `MOIMIN_MAIL_TOKEN`을 사용합니다. 카카오 자동차 길찾기 키는 `SPOTLOG_KAKAO_REST_API_KEY`에 설정합니다.
+- 실제 이메일 가입에는 승인된 약관 JSON, 인증번호 발송 서비스, 서버 전용 토큰이 필요합니다. 별도의 Compose 설정에서 약관 파일을 읽기 전용으로 마운트하고, 컨테이너 안의 경로를 `MOIMIN_POLICIES_FILE`에 지정합니다. Vercel처럼 파일 마운트가 없는 환경에서는 승인된 약관 JSON의 전체 내용을 `MOIMIN_POLICIES_JSON`에 설정합니다. 두 약관 설정 중 하나를 사용합니다. 발송 서비스에는 `MOIMIN_MAIL_URL`과 `MOIMIN_MAIL_TOKEN`을 사용합니다. 카카오 자동차 길찾기 키는 `SPOTLOG_KAKAO_REST_API_KEY`에 설정합니다.
 - `MOIMIN_WEB_PUSH_VAPID_JWK`에 P-256 VAPID 비공개 키 JWK JSON, `MOIMIN_WEB_PUSH_SUBJECT`에 연락 가능한 `mailto:` 또는 HTTPS 주소를 설정하면 웹 푸시를 켤 수 있습니다. 브라우저에서 알림 권한을 허용해야 합니다. 키는 배포 서버에서 관리합니다.
 - `docker compose stop`으로 서비스를 멈춘 뒤 `moimin-data`와 `moimin-photos` 볼륨을 같은 시점으로 백업합니다. 컨테이너를 다시 만들어도 볼륨의 데이터는 유지됩니다. 운영에서는 SQLite 파일 하나에 서버 인스턴스 한 개를 연결합니다.

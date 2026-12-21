@@ -321,6 +321,10 @@ node scripts/rebuild-rag-index.mjs --data D:/Moimin-AI/sample-data --reset
 
 ### Docker 및 클라우드
 
+클라우드 앱에서 `/api/ai/status`는 현재 서버의 생성 모델 설정 여부와 기록 검색 지원 여부를 알려 준다. 생성 모델이 연결되지 않은 환경에서도 등록 장소와 기존 기록으로 초안 작성, 장소·비용 추천, 관련 대화 원문 찾기를 이용할 수 있다. 실제 생성 답변을 활성화하려면 운영자가 승인한 HTTPS OpenAI 호환 모델 URL·모델명·인증 키를 `MOIMIN_AI_MODEL_URL`, `MOIMIN_AI_MODEL`, `MOIMIN_AI_MODEL_KEY`에 서버 비밀값으로 설정한 뒤 배포하고 합성 자료로 응답을 검증한다. 상태 API는 설정을 확인하므로 모델의 실제 응답 성공과 구분한다. 비공개 모임 기록을 외부 모델에 제공하는 경우 승인된 데이터 처리 조건을 확인한 뒤 `MOIMIN_ROOM_AI_ENABLED=1`, `MOIMIN_CHAT_AI_ENABLED=1`을 켠다.
+
+Vercel AI Gateway의 무료 크레딧은 팀 결제수단과 사용 가능한 무료 모델 조건에 따라 제공된다. API 키 없이 연결할 경우 배포 내 요청별 OIDC 토큰을 사용하는 모델 인증 어댑터가 필요하다. [Vercel AI Gateway 인증](https://vercel.com/docs/ai-gateway/authentication-and-byok) · [가격 및 무료 모델](https://vercel.com/docs/ai-gateway/pricing) · [비공개 데이터 보존 조건](https://vercel.com/docs/ai-gateway/security-and-compliance/zdr)
+
 [Docker 실행 매뉴얼](DOCKER.md)을 함께 본다. Dockerfile의 런타임에는 임베딩 파일과 토크나이저를 포함한다. Docker Compose는 `MOIMIN_RAG_SEMANTIC_ENABLED=1`을 기본으로 설정하고 `moimin-data` 볼륨에 DB를 보관한다. 원본과 색인이 같은 DB에 있기 때문에 컨테이너를 재생성해도 볼륨을 유지하면 색인을 재사용한다.
 
 ```sh

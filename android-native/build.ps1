@@ -43,10 +43,10 @@ $assetName=switch($mode) {
 $assets=Join-Path $base $assetName
 if(!$Output) {
   $file=switch($mode) {
-    'local-account' {'moimin-native-local-account-1.1.22.apk'}
-    'account' {'moimin-native-account-1.1.22.apk'}
+    'local-account' {'moimin-native-local-account-1.1.23.apk'}
+    'account' {'moimin-native-account-1.1.23.apk'}
     'local-qa' {'moimin-native-local-qa.apk'}
-    default {if($nativeApp){'스팟인모임-네이티브-1.1.22.apk'}elseif($QaPackage){'moimin-qa.apk'}else{'스팟인모임-1.0.5.apk'}}
+    default {if($nativeApp){'스팟인모임-네이티브-1.1.23.apk'}elseif($QaPackage){'moimin-qa.apk'}else{'스팟인모임-1.0.5.apk'}}
   }
   $Output=Join-Path $base $file
 }
@@ -74,9 +74,9 @@ try {
     $manifest=Join-Path $stage 'AndroidManifest.xml'
     [IO.File]::WriteAllText($manifest,$qa)
   }
-  if ($nativeApp -and $mode -ne 'default') {
-    $package=if($LocalAccountPort){'kr.moimin.android.localaccount'}elseif($AccountOnly){'kr.moimin.android.account'}else{'kr.moimin.android.localqa'}
-    $variant=(Get-Content -Raw -Encoding UTF8 -LiteralPath $manifest).Replace('kr.moimin.android.nativeapp',$package)
+  if ($nativeApp) {
+    $package=if($LocalAccountPort){'kr.moimin.android.localaccount'}elseif($AccountOnly){'kr.moimin.android.account'}elseif($LocalApiQaPort){'kr.moimin.android.localqa'}else{'kr.moimin.android.nativeapp'}
+    $variant=(Get-Content -Raw -Encoding UTF8 -LiteralPath $manifest).Replace('kr.moimin.android.nativeapp',$package).Replace('${applicationId}',$package)
     if ($LocalAccountPort) { $variant=$variant.Replace('android:label="스팟인모임"','android:label="스팟인모임 로컬"') }
     if ($loopbackPort) {
       $variant=$variant.Replace('android:usesCleartextTraffic="false"','android:networkSecurityConfig="@xml/loopback"')

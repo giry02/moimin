@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Search, Sparkles } from 'lucide-react';
 import { askRoomKnowledge, roomKnowledgeError, ROOM_KNOWLEDGE_QUESTION_LIMIT, type RoomKnowledgeEvidence, type RoomKnowledgeMode, type RoomKnowledgeResult, type RoomKnowledgeScope } from './roomKnowledge';
+import { useAiRuntimeStatus } from '../aiRuntimeStatus';
 import './room-knowledge.css';
 
 interface Props {
@@ -13,6 +14,8 @@ const timeLabel = (value?: string) => value && Number.isFinite(Date.parse(value)
   : '';
 
 export default function RoomKnowledgePanel({ scope, onOpenEvidence }: Props) {
+  const aiRuntime = useAiRuntimeStatus();
+  const answerAvailable = !aiRuntime.managed || Boolean(aiRuntime.capabilities?.roomAnswerConfigured);
   const [question, setQuestion] = useState('');
   const [result, setResult] = useState<RoomKnowledgeResult | null>(null);
   const [busy, setBusy] = useState<RoomKnowledgeMode | null>(null);
@@ -58,9 +61,9 @@ export default function RoomKnowledgePanel({ scope, onOpenEvidence }: Props) {
     </div>
     <div className="room-knowledge-actions">
       <button type="button" disabled={!!busy || !question.trim()} onClick={() => void submit('retrieve')}><Search size={17} aria-hidden="true"/>기록 찾기</button>
-      <button type="button" className="room-knowledge-answer" disabled={!!busy || !question.trim()} onClick={() => void submit('answer')}><Sparkles size={17} aria-hidden="true"/>AI 답변 받기</button>
+      <button type="button" className="room-knowledge-answer" disabled={!!busy || !question.trim() || !answerAvailable} onClick={() => void submit('answer')}><Sparkles size={17} aria-hidden="true"/>AI 답변 받기</button>
     </div>
-    <p className="room-knowledge-note">AI 답변을 요청하면 질문과 관련 기록 일부를 설정된 AI 모델에 전달해요. 기록 찾기는 모임 서버에서 처리해요.</p>
+    <p className="room-knowledge-note" role={!answerAvailable?'status':undefined}>{answerAvailable?'AI 답변을 요청하면 질문과 관련 기록 일부를 설정된 AI 모델에 전달해요. 기록 찾기는 모임 서버에서 처리해요.':`${aiRuntime.checking?'AI 연결 상태를 확인하고 있어요.':'생성형 AI 답변 모델이 아직 연결되지 않았어요.'} 기록 찾기로 대화, 일정, 준비물과 원문을 확인할 수 있어요.`}</p>
     {busy && <p className="room-knowledge-loading" role="status"><span aria-hidden="true"/>{busy === 'answer' ? '관련 기록을 찾아 답변을 준비하는 중…' : '관련 기록을 찾는 중…'}</p>}
     {error && <p className="room-knowledge-error" role="alert">{error}</p>}
     {result && <div ref={resultRef} className="room-knowledge-result" aria-live="polite">

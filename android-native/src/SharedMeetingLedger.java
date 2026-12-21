@@ -36,7 +36,7 @@ import static kr.moimin.android.NativeUi.*;
 
 final class SharedMeetingLedger {
     interface Change { void submit(JSONObject action, Runnable saved); }
-    interface Attach { void select(Consumer<String> callback); }
+    interface Attach { void select(boolean camera, Consumer<String> callback); }
     interface Editor { AlertDialog open(String title, String submit, LinearLayout fields, Consumer<AlertDialog> save); }
     interface HistoryLoader { void load(String month, Consumer<JSONObject> ready, Runnable failed); }
 
@@ -621,14 +621,61 @@ final class SharedMeetingLedger {
                 .setPositiveButton("적용", (dialog, which) -> System.arraycopy(pending, 0, split, 0, split.length)).show();
         }), MATCH, WRAP);
         TextView attachment = label(fields, receipt[0] == null ? "첨부된 영수증 없음" : "영수증 첨부됨");
-        fields.addView(app.btn("영수증 사진 첨부", false, () -> attach.select(image -> {
-            receipt[0] = json("url", image, "name", "영수증.jpg");
-            attachment.setText("영수증 첨부됨");
-        })), MATCH, WRAP);
+        int[] attachmentVersion = {0}, selectionVersion = {0};
+        Long[] detectedAmount = {null};
+        AlertDialog[] expenseDialog = {null};
+        TextView applyAmount = app.btn("영수증 인식 금액 적용", false, () -> {});
+        applyAmount.setVisibility(android.view.View.GONE);
+        Consumer<Boolean> attachReceipt = camera -> {
+            final int selection = ++selectionVersion[0];
+            attach.select(camera, image -> {
+                if (selection != selectionVersion[0] || expenseDialog[0] == null || !expenseDialog[0].isShowing()) return;
+                final int version = ++attachmentVersion[0];
+                receipt[0] = json("url", image, "name", "영수증.jpg");
+                detectedAmount[0] = null;
+                applyAmount.setVisibility(android.view.View.GONE);
+                attachment.setText("영수증 첨부됨 · 금액 읽는 중…");
+                NativeReceiptOcr.recognize(app, image, result -> {
+                    if (version != attachmentVersion[0] || !expenseDialog[0].isShowing()) return;
+                    switch(result.status){
+                        case FOUND:
+                            detectedAmount[0] = result.amount;
+                            attachment.setText("영수증 첨부됨 · 합계 금액을 확인해 주세요.");
+                            applyAmount.setText(won(result.amount)+" 적용");
+                            applyAmount.setVisibility(android.view.View.VISIBLE);
+                            break;
+                        case UNCERTAIN:
+                            attachment.setText("영수증 첨부됨 · 합계를 확실히 읽지 못했어요. 금액을 직접 입력해 주세요.");
+                            break;
+                        case UNAVAILABLE:
+                            attachment.setText("영수증 첨부됨 · 이 버전에서는 금액을 직접 입력해 주세요.");
+                            break;
+                        default:
+                            attachment.setText("영수증 첨부됨 · 금액 인식에 실패했어요. 금액을 직접 입력해 주세요.");
+                    }
+                });
+            });
+        };
+        LinearLayout receiptActions=app.row();
+        receiptActions.addView(app.btn("영수증 사진 첨부",false,()->attachReceipt.accept(false)),app.fill());
+        app.gap(receiptActions,8);
+        receiptActions.addView(app.btn("영수증 촬영",false,()->attachReceipt.accept(true)),app.fill());
+        fields.addView(receiptActions,MATCH,WRAP);
+        fields.addView(applyAmount,MATCH,WRAP);
+        // Applying a recognised value is explicitly chosen by the user and does not save a record.
+        applyAmount.setOnClickListener(view -> {
+            if(detectedAmount[0]==null)return;
+            value.setText(Long.toString(detectedAmount[0]));
+            attachment.setText("영수증 첨부됨 · 인식 금액 적용됨. 실제 영수증과 확인해 주세요.");
+            detectedAmount[0]=null;
+            applyAmount.setVisibility(android.view.View.GONE);
+        });
         fields.addView(app.btn("영수증 제거", false, () -> {
-            receipt[0] = null; attachment.setText("첨부된 영수증 없음");
+            attachmentVersion[0]++;selectionVersion[0]++;
+            receipt[0] = null;detectedAmount[0]=null;
+            applyAmount.setVisibility(android.view.View.GONE);attachment.setText("첨부된 영수증 없음");
         }), MATCH, WRAP);
-        editor.open("지출 기록", "저장", fields, dialog -> {
+        expenseDialog[0] = editor.open("지출 기록", "저장", fields, dialog -> {
             Long total = amount(value, false);
             String what = title.getText().toString().trim();
             if (what.isEmpty()) { title.setError("지출 항목을 입력해 주세요."); return; }

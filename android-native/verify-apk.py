@@ -4,29 +4,72 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 from urllib.parse import urlsplit
 import zipfile
 
 variants = {
-    'default': ('kr.moimin.android.nativeapp', 23, '1.1.22'),
-    'local-qa': ('kr.moimin.android.localqa', 23, '1.1.22'),
-    'local-account': ('kr.moimin.android.localaccount', 23, '1.1.22'),
-    'account': ('kr.moimin.android.account', 23, '1.1.22'),
+    'default': ('kr.moimin.android.nativeapp', 24, '1.1.23'),
+    'local-qa': ('kr.moimin.android.localqa', 24, '1.1.23'),
+    'local-account': ('kr.moimin.android.localaccount', 24, '1.1.23'),
+    'account': ('kr.moimin.android.account', 24, '1.1.23'),
 }
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('apk', type=Path, nargs='?', default=Path(__file__).parent / 'build' / '스팟인모임-네이티브-1.1.22.apk')
+parser.add_argument('apk', type=Path, nargs='?', default=Path(__file__).parent / 'build' / '스팟인모임-네이티브-1.1.23.apk')
 parser.add_argument('--variant', choices=variants, default='default')
 parser.add_argument('--aapt2', type=Path, help='also check the Android manifest using build-tools/aapt2')
 parser.add_argument('--require-kakao', action='store_true', help='require the native Kakao SDK and registered client-key resource')
+parser.add_argument('--require-fcm', action='store_true', help='require native Firebase Messaging SDK and application config')
+parser.add_argument('--require-ocr', action='store_true', help='require native offline Korean receipt recognition')
 parser.add_argument('--api-origin', help='verify the precise deployed API origin embedded in the APK')
 args = parser.parse_args()
 loopback = args.variant in ('local-qa', 'local-account')
 account_only = args.variant in ('account', 'local-account')
-if args.require_kakao and not args.aapt2:
-    parser.error('--require-kakao requires --aapt2')
+if (args.require_kakao or args.require_fcm) and not args.aapt2:
+    parser.error('--require-kakao and --require-fcm need --aapt2')
 
 def dump(*options):
     return subprocess.check_output([str(args.aapt2), 'dump', *options, str(args.apk)]).decode('utf-8')
+
+def check_no_embedded_webview(dexes):
+    # AndroidX FileProvider uses MIME type lookup. LinkifyCompat can call the
+    # platform static address helper. Neither utility renders an embedded page.
+    # Allow only these exact dependency calls and reject all other WebView use.
+    allowed = {
+        "Landroidx/core/content/FileProvider;": (
+            "Landroid/webkit/MimeTypeMap;.getSingleton:",
+            "Landroid/webkit/MimeTypeMap;.getMimeTypeFromExtension:",
+        ),
+        "Landroidx/documentfile/provider/RawDocumentFile;": (
+            "Landroid/webkit/MimeTypeMap;.getSingleton:",
+            "Landroid/webkit/MimeTypeMap;.getMimeTypeFromExtension:",
+            "Landroid/webkit/MimeTypeMap;.getExtensionFromMimeType:",
+        ),
+        "Landroidx/core/text/util/LinkifyCompat;": ("Landroid/webkit/WebView;.findAddress:",),
+    }
+    suspicious = [dex for dex in dexes if b'Landroid/webkit/' in dex or b'WebView' in dex]
+    if not suspicious:
+        return
+    assert args.aapt2, 'SDK tools are required to verify AndroidX platform references'
+    dexdump = args.aapt2.with_name('dexdump.exe' if args.aapt2.suffix.lower() == '.exe' else 'dexdump')
+    assert dexdump.is_file(), 'Android SDK dexdump is required to verify native code'
+    with tempfile.TemporaryDirectory(prefix='verify-apk-', dir=args.apk.parent) as directory:
+        for index, dex in enumerate(suspicious):
+            path = Path(directory) / f'classes-{index}.dex'
+            path.write_bytes(dex)
+            klass = ''
+            invalid = False
+            with subprocess.Popen([str(dexdump), '-d', str(path)], stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, text=True, encoding='utf-8', errors='replace') as process:
+                for line in process.stdout:
+                    descriptor = re.search(r"Class descriptor\s*:\s*'([^']+)'", line)
+                    if descriptor:
+                        klass = descriptor.group(1)
+                    if 'Landroid/webkit/' in line or 'WebView' in line:
+                        if not any(call in line for call in allowed.get(klass, ())):
+                            invalid = True
+                assert process.wait() == 0, 'Could not verify platform dependency references'
+            assert not invalid, 'APK contains unexpected WebView or WebKit code'
 
 # Gradle's release resource optimizer can shorten the XML entry path. Resolve
 # the compiled resource table and check the manifest references that resource.
@@ -62,7 +105,7 @@ with zipfile.ZipFile(args.apk) as package:
         assert host and not re.search(r'(?:^|\.)supabase\.(?:co|in)\.?$', host, re.IGNORECASE)
     dexes = [package.read(name) for name in names if re.fullmatch(r'classes(?:\d+)?\.dex', name)]
     assert dexes
-    assert all(b'Landroid/webkit/' not in dex and b'WebView' not in dex for dex in dexes)
+    check_no_embedded_webview(dexes)
     for klass in ('NativeAccount', 'SharedRooms', 'NativeSettlement', 'NativeRouteMap'):
         assert any(('Lkr/moimin/android/' + klass + ';').encode('ascii') in dex for dex in dexes)
     if args.require_kakao:
@@ -70,6 +113,15 @@ with zipfile.ZipFile(args.apk) as package:
             assert any(klass in dex for dex in dexes)
         for abi in ('arm64-v8a', 'armeabi-v7a'):
             assert f'lib/{abi}/libK3fAndroid.so' in names
+    if args.require_fcm:
+        for klass in (b'Lkr/moimin/android/FirebasePushProvider;', b'Lkr/moimin/android/MoiminFirebaseMessagingService;', b'Lcom/google/firebase/messaging/FirebaseMessaging;'):
+            assert any(klass in dex for dex in dexes)
+    if args.require_ocr:
+        for klass in (b'Lkr/moimin/android/KoreanReceiptTextRecognizer;', b'Lcom/google/mlkit/vision/text/korean/KoreanTextRecognizerOptions;'):
+            assert any(klass in dex for dex in dexes)
+        for model in ('conv_model.fb', 'lstm_model.fb'):
+            assert any(name.startswith('assets/mlkit-google-ocr-models/') and
+                       name.endswith('/Kore_ctc/optical/' + model) for name in names), 'Korean OCR model is not bundled'
     for name in names:
         if name.endswith(('.json', '.dex', '.xml')):
             data = package.read(name).lower()
@@ -99,5 +151,11 @@ if args.aapt2:
         assert key_resource, 'Kakao native client key resource missing'
         metadata = re.search(r'E: meta-data[^\n]*\n\s*A: [^\n]*kr\.moimin\.android\.KAKAO_NATIVE_APP_KEY[^\n]*\n\s*A: [^\n]*android:value[^\n]*=@' + re.escape(key_resource.group(1)), manifest)
         assert metadata, 'Kakao key metadata missing'
+    if args.require_fcm:
+        assert "uses-permission: name='android.permission.POST_NOTIFICATIONS'" in badging
+        for resource in ('google_app_id', 'google_api_key', 'project_id', 'gcm_defaultSenderId'):
+            assert re.search(r'^\s*resource 0x[0-9a-f]+ string/' + re.escape(resource) + r'\s*$', resources, re.M), 'Firebase SDK configuration missing'
+        assert 'kr.moimin.android.MoiminFirebaseMessagingService' in manifest
+        assert 'com.google.firebase.MESSAGING_EVENT' in manifest
 
-print(f'PASS {args.variant} native code, account, routes and configuration' + (', Kakao SDK' if args.require_kakao else ''))
+print(f'PASS {args.variant} native code, account, routes and configuration' + (', Kakao SDK' if args.require_kakao else '') + (', Firebase Messaging SDK' if args.require_fcm else '') + (', offline Korean receipt OCR' if args.require_ocr else ''))
