@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createLocalApi } from '../server/local/server.mjs';
+import { chatSummaryModelInput, validateChatSummaryResult } from '../server/chatSummaryModel.mjs';
 
 const samplePlace = {
   id: 'public-place', name: '부산 도서관', area: '부산', address: '부산 중앙로', kind: 'LANDMARK',
@@ -17,6 +18,29 @@ const groupId = 'review-room';
 const password = 'LocalBackend-' + randomUUID();
 const placeSearch = { schemaVersion: 1, requestId: 'places', feature: 'PLACE_SEARCH',
   prompt: '부산에서 책 읽을 장소', region: '부산', eligiblePlaceIds: ['public-place'] };
+
+test('chat summary retains recorded amounts, drops fabricated amounts and amounts from uncited records', () => {
+  const input = { purpose: 'KEY_POINTS', sources: [
+    { id: 'deposit', authorId: 'owner', body: '공동 예치금은 15만원으로 준비해요.' },
+    { id: 'budget', authorId: 'owner', body: '전체 예산은 80만원 정도로 예상해요.' },
+  ] };
+  const items = [
+    { text: '공동 예치금 150,000원', refs: [1], speaker: '', volunteered: false },
+    { text: '전체 예상 예산 80만원', refs: [2], speaker: '', volunteered: false },
+    { text: '숙소 예약금 및 공동 예치금 30만원', refs: [1, 2], speaker: '', volunteered: false },
+    { text: '예산 80만원', refs: [1], speaker: '', volunteered: false },
+  ];
+  const result = validateChatSummaryResult(input, { title: '여행 준비 30만원', sections: [{ kind: 'OTHER', items }] });
+  assert.equal(result.title, '대화 요약');
+  assert.deepEqual(result.sections[0].items, [
+    { text: items[0].text, sourceIds: ['deposit'] },
+    { text: items[1].text, sourceIds: ['budget'] },
+  ]);
+  assert.throws(() => validateChatSummaryResult(input, {
+    title: '여행 준비', sections: [{ kind: 'OTHER', items: items.slice(2) }],
+  }), /INVALID_MODEL_RESULT/u);
+  assert.match(chatSummaryModelInput(input, true).instruction, /새로운 금액을 계산하지 마세요/u);
+});
 
 async function fixture(t, ai) {
   const directory = mkdtempSync(join(tmpdir(), 'moimin-ai-'));
