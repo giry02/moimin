@@ -107,6 +107,24 @@ test('room knowledge retrieval uses real approved membership, exact room records
   assert.equal(db.prepare('SELECT count(*) AS n FROM room_ai_daily').get().n, 0);
 });
 
+test('generic recent notice queries return actual notices even without the word notice, within the exact room', async t => {
+  const { account, command, read, db } = await fixture(t, { modelUrl: '' });
+  const owner = await account('owner');
+  await command(owner, 'publish', group);
+  const aid = 'notice-activity';
+  await command(owner, 'create-appointment', { id: aid, title: '인천 골목 산책', kind: 'MEETUP' });
+  const older = randomUUID(), latest = randomUUID(), groupNotice = randomUUID();
+  await command(owner, 'post', { id: older, category: 'NOTICE', title: '정모 집결 및 준비물', body: '12시 집결, 편한 신발과 우산.', activityId: aid });
+  await command(owner, 'post', { id: latest, category: 'NOTICE', title: '카페 예약 확인', body: '오후 2시 예약했어요.', activityId: aid });
+  await command(owner, 'post', { id: groupNotice, category: 'NOTICE', title: '전체 모임 규칙', body: '전체 방에 남긴 규칙이에요.' });
+  await command(owner, 'send', { id: randomUUID(), body: '최근 공지가 있나요?', activityId: aid });
+  db.prepare("UPDATE entries SET payload=json_set(payload,'$.createdAt',?) WHERE id=?").run(new Date(Date.now() - 10000).toISOString(), older);
+  const recent = await read(owner, '최근 공지?', aid, 'retrieve');
+  assert.deepEqual(recent.evidence.map(e => e.id), [latest, older]);
+  assert(recent.evidence.every(e => e.kind === 'notice' && e.activityId === aid));
+  const groupRecent = await read(owner, '최신 공지사항 보여줘', '', 'retrieve');
+  assert.deepEqual(groupRecent.evidence.map(e => e.id), [groupNotice]);
+});
 test('bounded indexed scan, result count, per-excerpt size and room rate limit', async t => {
   const { db, account, command, read, knowledge } = await fixture(t, { modelUrl: '' });
   const owner = await account('owner');

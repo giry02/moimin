@@ -35,6 +35,13 @@ function searchTerms(question) {
     .filter(word => word.length >= 2 && !stopWords.has(word)))];
 }
 
+// A request to list recent notices identifies the record type even when the title
+// or body does not contain the word 공지. Keep specific topic queries lexical.
+const noticeWords = new Set(['공지', '공지사항', '공지글', '최신', '신규', '새로운', '목록', '올라온', '올린', '보여줘', '보여주세요', '확인', '확인해줘', '확인해주세요', '모아보기']);
+function isNoticeListQuestion(question, terms) {
+  return /공지/u.test(question) && terms.every(term => noticeWords.has(term));
+}
+
 function relevance(question, source, terms) {
   const content = normalize(`${source.label} ${source.excerpt}`);
   let score = terms.reduce((sum, term) => sum + (content.includes(term) ? Math.min(term.length, 5) * 2 : 0), 0);
@@ -118,6 +125,7 @@ export function createRoomKnowledge(db, groups, { now = Date.now, generate, venu
     const evidence = [], documents = [];
     const tagged = [...question.matchAll(/(?:^|\s)@([\p{L}\p{N}_-]{1,40})(?=$|\s|[.,!?])/gu)].map(match => normalize(match[1]));
     const terms = searchTerms(question);
+    const noticesOnly = isNoticeListQuestion(question, terms);
     function collect(item, document, timestamp = current) {
       documents.push({ item, document, timestamp });
     }
@@ -143,13 +151,14 @@ export function createRoomKnowledge(db, groups, { now = Date.now, generate, venu
     }
     // Authorization and fresh source reads precede every vector lookup. Load
     // all candidate vectors in one bounded batch; lexical evidence still wins.
-    const semantic = terms.length && !tagged.length ? semanticKnowledge?.forQuery(question, {
+    const semantic = !noticesOnly && terms.length && !tagged.length ? semanticKnowledge?.forQuery(question, {
       documents: documents.map(({ document: { kind, id, groupId, activityId, text, sourceStamp } }) => ({ kind, id, groupId, activityId, text, sourceStamp })),
     }) : null;
     for (const { item, document, timestamp } of documents) {
       const { kind, id, groupId, activityId, text } = document;
+      if (noticesOnly && kind !== 'notice') continue;
       const excerpt = sourceExcerpt(question, text);
-      const score = excerpt ? relevance(question, { ...item, excerpt: text }, terms) : 0;
+      const score = excerpt ? (noticesOnly ? 1 : relevance(question, { ...item, excerpt: text }, terms)) : 0;
       if (score) evidence.push({ item: { ...item, excerpt }, score, timestamp });
       else if (excerpt && semantic) {
         const match = semantic.match(text, { kind, id, groupId, activityId });

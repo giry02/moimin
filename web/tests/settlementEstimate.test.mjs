@@ -11,6 +11,10 @@ test('Korean prompts preserve distinct food categories and avoid substituted or 
   assert.deepEqual(classifyBudgetPrompt('8명 삼겹살 먹고 카페'),{people:8,categories:['PORK','CAFE'],uncertain:false});
   assert.deepEqual(classifyBudgetPrompt('6명 한우와 소주, 주차'),{people:6,categories:['BEEF','DRINK','PARKING'],uncertain:false});
   assert.deepEqual(classifyBudgetPrompt('3명 2박 숙소와 회'),{people:3,categories:['FISH','STAY'],nights:2,uncertain:false});
+  assert.deepEqual(classifyBudgetPrompt('4명 회와 카페, 교통, 2박 숙박'),{people:4,categories:['FISH','CAFE','TRANSIT','STAY'],nights:2,uncertain:false});
+  assert.deepEqual(classifyBudgetPrompt('4명 회를 빼고 카페'),{people:4,categories:['CAFE'],uncertain:true});
+  assert.deepEqual(classifyBudgetPrompt('4명 회식과 카페'),{people:4,categories:['MEAL','CAFE'],uncertain:false});
+  assert.deepEqual(classifyBudgetPrompt('4명 회의실 2회 대관'),{people:4,categories:['VENUE'],uncertain:false});
   assert.deepEqual(classifyBudgetPrompt('고기 대신 회'),{categories:['FISH'],uncertain:true});
   assert.deepEqual(classifyBudgetPrompt('카페 없이 점심 식사'),{categories:['MEAL'],uncertain:true});
 });

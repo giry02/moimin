@@ -3202,13 +3202,16 @@ final class SharedRooms {
                 {"준비","예약","준비물","챙겨","사진","우산","입금"},{"확인","정리","후보","결정","연락"}};
             List<JSONObject> recent=MainActivity.rows(items);Collections.reverse(recent);
             StringBuilder summary=new StringBuilder("현재 열린 대화에서 조건에 맞는 문장을 모았어요.");
+            Set<String> included=new HashSet<>();
             for(int i=0;i<headings.length;i++){
                 StringBuilder lines=new StringBuilder();int count=0;
                 for(JSONObject message:recent){
-                    if(message.optBoolean("deleted"))continue;
+                    if(message.optBoolean("deleted")||!message.isNull("entity")||!message.isNull("placeProposal")||!message.isNull("stickerId"))continue;
                     String text=singleLine(message.optString("body"));
+                    if(text.isEmpty()||included.contains(text))continue;
                     boolean matched=false;for(String word:words[i])if(text.contains(word)){matched=true;break;}
                     if(!matched)continue;
+                    included.add(text);
                     lines.append("\n· ").append(name(club,message.optString("authorId"))).append("  ")
                         .append(text.length()>110?text.substring(0,110)+"…":text);
                     if(++count==3)break;

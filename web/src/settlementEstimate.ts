@@ -8,7 +8,7 @@ export const BUDGET_CATEGORIES = [
   { id: 'PORK', label: '돼지고기 구이', unit: '인분', reference: money(18000, 25000, 35000), keywords: /삼겹살|오겹살|항정살|목살|돼지고기|돼지 ?갈비|돼지 ?구이/u, semanticLabel: '돼지고기 삼겹살 목살 돼지갈비 숯불구이' },
   { id: 'BEEF', label: '소고기 구이', unit: '인분', reference: money(35000, 55000, 85000), keywords: /소고기|쇠고기|한우|소 ?갈비|채끝|등심/u, semanticLabel: '소고기 한우 스테이크 등심 소갈비' },
   { id: 'MEAT', label: '고기·구이', unit: '인분', reference: money(20000, 32000, 55000), keywords: /고기|고깃집|바비큐|바베큐|육류/u, semanticLabel: '고기구이 육류 숯불 바비큐 고깃집' },
-  { id: 'FISH', label: '회·해산물', unit: '인분', reference: money(26000, 42000, 65000), keywords: /횟집|회덮밥|모[둠듬]회|생선회|막회|사시미|숙성회|참치회|광어회?|방어회?|연어회|해산물|수산시장|(?:^|[^가-힣])회(?:$|[^가-힣]|를|로|는|랑)/u, semanticLabel: '신선한 생선회 횟집 해산물 수산시장' },
+  { id: 'FISH', label: '회·해산물', unit: '인분', reference: money(26000, 42000, 65000), keywords: /횟집|회덮밥|모[둠듬]회|생선회|막회|사시미|숙성회|참치회|광어회?|방어회?|연어회|해산물|수산시장|(?<![가-힣0-9])회(?=$|[^가-힣]|를|로|는|은|을|랑|와|과|도|가|만)/u, semanticLabel: '신선한 생선회 횟집 해산물 수산시장' },
   { id: 'MEAL', label: '일반 식사', unit: '인분', reference: money(9000, 15000, 24000), keywords: /한식|백반|국밥|점심|저녁|식사|회식|분식|뷔페|파스타|치킨|피자|냉면/u, semanticLabel: '함께 먹는 점심 저녁 식사 한끼 식당 한식' },
   { id: 'CAFE', label: '카페·디저트', unit: '인분', reference: money(4000, 7000, 12000), keywords: /카페|커피|디저트|케이크|아메리카노|라떼|찻집|티타임|말차|녹차|홍차|차\s*(?:를\s*)?한\s*잔/u, semanticLabel: '커피 티타임 카페 디저트 케이크 빵집' },
   { id: 'DRINK', label: '주류·음료', unit: '인분', reference: money(4000, 9000, 18000), keywords: /주류|맥주|소주|와인|하이볼|음료|(?:^|[^가-힣])술(?:$|[^가-힣]|도|은|를)/u, semanticLabel: '술 주류 칵테일 음료 가벼운 한잔 펍' },
