@@ -113,7 +113,7 @@ test('group model can propose copy but cannot control member access, publishing,
   const app = await serve(t, ({ messages }) => {
     const data = JSON.parse(messages[1].content);
     assert.deepEqual(data, { prompt: groupRequest.prompt, region: '부산', topics: ['PHOTO', 'OUTDOOR'] });
-    return response({ name: '부산 바다 사진', introduction: '주말에 해변에서 사진을 찍어요.', welcome: '', joinGuide: '관심 분야를 남겨주세요.', firstActivityIdea: '카메라를 들고 해변 산책', joinMode: 'DIRECT', visibility: 'PUBLIC' });
+    return response({ name: ': 부산 바다 사진', introduction: '주말에 해변에서 사진을 찍어요.', welcome: '', joinGuide: '관심 분야를 남겨주세요.', firstActivityIdea: '카메라를 들고 해변 산책', joinMode: 'DIRECT', visibility: 'PUBLIC' });
   });
   const result = await app.post({ ...groupRequest, memberIds: ['secret-id'], role: 'OWNER' });
   assert.equal(result.status, 200);
@@ -128,7 +128,7 @@ test('trip returns exact numbered days with current place IDs and preserves mode
     assert.deepEqual(data.conditions, tripRequest.conditions);
     assert.equal(data.dayCount, 2);
     assert.deepEqual(data.places[0].position, [35.159, 129.159]);
-    return response({ title: '부산 바다 산책 2일', days: [[2], [1]], route: { unsafe: true } });
+    return response({ title: '： 부산 바다 산책 2일', days: [[2], [1]], route: { unsafe: true } });
   });
   const result = await app.post(tripRequest);
   assert.equal(result.status, 200);

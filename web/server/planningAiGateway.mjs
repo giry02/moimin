@@ -108,10 +108,10 @@ function schemaObject(properties) {
 
 const groupLimits = { name: 80, introduction: 2000, welcome: 500, joinGuide: 1000, firstActivityIdea: 500 };
 const groupSchema = schemaObject(Object.fromEntries(Object.entries(groupLimits).map(([key, maxLength]) => [key, { type: 'string', maxLength }])));
-const groupInstruction = '사용자가 설명한 모임의 이름, 소개, 환영 멘트, 가입 안내, 첫 활동 아이디어를 자연스러운 한국어로 짧게 작성하세요. 가입 안내는 가입 후 서로 소개하거나 관심사를 나누자는 인사말이에요. 예약, 신청, 선발, 승인, 회비, 가입 자격을 만들지 마세요. 첫 활동의 날짜와 장소는 미정인 제안입니다.';
+const groupInstruction = '사용자가 설명한 모임의 이름, 소개, 환영 멘트, 가입 안내, 첫 활동 아이디어를 자연스러운 한국어로 짧게 작성하세요. 이름은 콜론이나 필드명 없이 시작하고 고유명사는 원문을 유지하세요. 가입 안내는 가입 후 서로 소개하거나 관심사를 나누자는 인사말이에요. 예약, 신청, 선발, 승인, 회비, 가입 자격을 만들지 마세요. 첫 활동의 날짜와 장소는 미정인 제안입니다.';
 const unconfirmedJoinRequirements = /예약|신청|승인|조건|선발|정원|자격|면접|등록|필수|의무|회비|비용|참가비|반드시/;
 const placeInstruction = '요청과 관련 있는 장소 후보의 ref 정수만 적합한 순서대로 최대 12개 골라 refs에 넣으세요. 관련 있는 장소가 없으면 refs는 빈 배열입니다. 후보에 없는 장소와 확인하지 않은 영업시간, 요금, 예약, 접근성은 판단하지 마세요.';
-const tripInstruction = 'days에는 요청한 dayCount와 정확히 같은 수의 배열을 첫 날부터 순서대로 넣으세요. 여행은 하루 2~5곳 정도를 골라 방문 순서대로 ref 정수만 넣으세요. conditions.purpose가 MEETUP 또는 OUTING인 약속·나들이는 요청한 활동마다 한 곳씩, 하루 1~3곳의 간단한 일정으로 만드세요. 식사와 카페만 요청하면 음식점 한 곳과 카페 한 곳으로 충분하며 다른 관광 활동을 덧붙이지 마세요. 가까운 후보를 같은 날에 두고 요청한 관심사와 식사·휴식을 반영하세요. 전체 일정에서 같은 ref는 한 번만 넣으세요. 맞는 장소가 없는 날은 그 날 배열만 비우세요. title은 자연스러운 한국어로 짧게 작성하세요. 경로, 소요시간, 가격, 영업시간, 예약은 확정하지 마세요.';
+const tripInstruction = 'days에는 요청한 dayCount와 정확히 같은 수의 배열을 첫 날부터 순서대로 넣으세요. 여행은 하루 2~5곳 정도를 골라 방문 순서대로 ref 정수만 넣으세요. conditions.purpose가 MEETUP 또는 OUTING인 약속·나들이는 요청한 활동마다 한 곳씩, 하루 1~3곳의 간단한 일정으로 만드세요. 식사와 카페만 요청하면 음식점 한 곳과 카페 한 곳으로 충분하며 다른 관광 활동을 덧붙이지 마세요. 가까운 후보를 같은 날에 두고 요청한 관심사와 식사·휴식을 반영하세요. 전체 일정에서 같은 ref는 한 번만 넣으세요. 맞는 장소가 없는 날은 그 날 배열만 비우세요. title은 콜론이나 필드명 없이 자연스러운 한국어 제목으로 짧게 작성하고 고유명사는 원문을 유지하세요. 경로, 소요시간, 가격, 영업시간, 예약은 확정하지 마세요.';
 
 function modelInput(input, candidates, correction = false) {
   if (input.feature === 'CHAT_SUMMARY') return chatSummaryModelInput(input, correction);
@@ -242,8 +242,10 @@ function validateModelResult(input, candidates, output) {
     for (const [field, limit] of Object.entries(groupLimits)) {
       const required = field === 'name' || field === 'introduction';
       if (!required && output[field] === undefined) continue;
-      const value = cleanText(output[field], limit, required);
-      if (value === null) throw invalidModel();
+      const text = cleanText(output[field], limit, required);
+      if (text === null) throw invalidModel();
+      const value = field === 'name' ? text.replace(/^[:：]+\s*/u, '') : text;
+      if (required && !value) throw invalidModel();
       if (value && (field !== 'joinGuide' || !unconfirmedJoinRequirements.test(value))) result[field] = value;
     }
     return result;
@@ -251,7 +253,7 @@ function validateModelResult(input, candidates, output) {
 
   if (!Array.isArray(output.days)) throw invalidModel();
   if (output.days.length !== input.dayCount) throw invalidModel();
-  const title = cleanText(output.title, 80);
+  const title = cleanText(output.title, 80)?.replace(/^[:：]+\s*/u, '');
   const used = new Set();
   const days = output.days.map((row, index) => ({ day: index + 1, placeIds: resolveRefs(row, candidates, 5, used) }));
   if (input.conditions?.purpose === 'MEETUP') {
