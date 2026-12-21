@@ -3171,7 +3171,7 @@ final class SharedRooms {
         private void roomKnowledge(){
             if(club==null||!joined(club)){a.toast("대화방 정보를 불러오는 중이에요.");return;}
             new NativeRoomKnowledge(a,user,knowledgeRequests,group,activity,this::currentRoom,
-                this::openKnowledgeSource,this::summary,SharedRooms.this::expire).show();
+                this::openKnowledgeSource,this::summary,SharedRooms.this::expire,()->items,id->name(club,id)).show();
         }
         private void openKnowledgeSource(JSONObject source){
             if(!currentRoom()||!group.equals(source.optString("groupId")))return;

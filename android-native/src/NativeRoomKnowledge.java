@@ -22,6 +22,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 import static kr.moimin.android.NativeUi.*;
 
@@ -35,9 +37,11 @@ final class NativeRoomKnowledge {
     private final BooleanSupplier active;
     private final Consumer<JSONObject> openSource;
     private final Runnable localSummary,expired;
+    private final Supplier<JSONArray> summarySources;
+    private final Function<String,String> speakerName;
     private AlertDialog dialog;
     private EditText question;
-    private TextView retrieve,answer;
+    private TextView retrieve,answer,summarize;
     private LinearLayout results;
     private ScrollView scroll;
     private Future<?> pending;
@@ -45,7 +49,8 @@ final class NativeRoomKnowledge {
 
     NativeRoomKnowledge(MainActivity app,NativeAccount.Session session,ExecutorService executor,
                         String group,String activity,BooleanSupplier active,Consumer<JSONObject> openSource,
-                        Runnable localSummary,Runnable expired) {
+                        Runnable localSummary,Runnable expired,Supplier<JSONArray> summarySources,
+                        Function<String,String> speakerName) {
         this.app=app;
         this.session=session;
         this.executor=executor;
@@ -55,6 +60,8 @@ final class NativeRoomKnowledge {
         this.openSource=openSource;
         this.localSummary=localSummary;
         this.expired=expired;
+        this.summarySources=summarySources;
+        this.speakerName=speakerName;
     }
 
     void show() {
@@ -93,7 +100,12 @@ final class NativeRoomKnowledge {
         content.addView(actions,MATCH,WRAP);
         app.gap(content,6);
         content.addView(app.txt("기록 찾기는 서버에서, AI 답변은 관련 기록 일부를 설정된 모델에 전달해요.",12,GRAY,false),MATCH,WRAP);
-        content.addView(app.link("현재 대화 정리",GRAY,()->{dialog.dismiss();localSummary.run();}),MATCH,WRAP);
+        app.gap(content,12);
+        summarize=app.btn("AI 대화 요약",false,this::requestSummary);
+        content.addView(summarize,MATCH,WRAP);
+        app.gap(content,5);
+        content.addView(app.txt("현재 불러온 원문(최대 80개·12,000자)을 AI 모델에 전달해 요약해요.",12,GRAY,false),MATCH,WRAP);
+        content.addView(app.link("현재 대화 정리",GRAY,this::openOriginals),MATCH,WRAP);
         app.gap(content,8);
         results=app.col();
         content.addView(results,MATCH,WRAP);
@@ -114,8 +126,103 @@ final class NativeRoomKnowledge {
         question.setEnabled(!loading);
         retrieve.setEnabled(!loading);
         answer.setEnabled(!loading);
+        summarize.setEnabled(!loading);
         retrieve.setAlpha(loading?.55f:1f);
         answer.setAlpha(loading?.55f:1f);
+        summarize.setAlpha(loading?.55f:1f);
+    }
+
+    private void openOriginals() {
+        if(active.getAsBoolean()){dialog.dismiss();localSummary.run();}
+    }
+
+    private void requestSummary() {
+        if(!active.getAsBoolean()||!summarize.isEnabled())return;
+        NativeChatSummary.Snapshot snapshot;
+        try{snapshot=NativeChatSummary.capture(session.id,group,activity,summarySources.get(),Instant.now());}
+        catch(Exception invalid){showSummaryFallback("요약할 대화를 다시 불러와 주세요.");return;}
+        if(snapshot.sources.isEmpty()){showSummaryFallback("현재 불러온 대화에 요약할 원문이 없어요.");return;}
+        app.dismissKeys();
+        question.clearFocus();
+        int request=++generation;
+        setLoading(true);
+        results.removeAllViews();
+        results.addView(NativeUi.loadingRow(app,"대화 원문을 AI로 요약하고 있어요…"),MATCH,WRAP);
+        try {
+            pending=executor.submit(()->{
+                try{
+                    JSONObject output=session.chatSummary(snapshot);
+                    app.runOnUiThread(()->{if(visible(request)){
+                        pending=null;setLoading(false);
+                        if(snapshot.matches(summarySources.get()))drawSummary(snapshot,output);
+                        else showSummaryFallback("대화 원문이 변경됐어요. 다시 요약해 주세요.");
+                    }});
+                }catch(Exception failure){
+                    app.runOnUiThread(()->{if(visible(request)){
+                        pending=null;setLoading(false);summaryError(failure);
+                    }});
+                }
+            });
+        }catch(RuntimeException failure){setLoading(false);summaryError(failure);}
+    }
+
+    private void summaryError(Exception error) {
+        int status=error instanceof NativeAccount.Failure?((NativeAccount.Failure)error).status:0;
+        if(status==401||status==403){showError(error);return;}
+        String reason=status==503?"생성형 AI 요약 모델이 아직 연결되지 않았어요."
+            :status==429?"AI 요약 요청이 많아요. 잠시 후 다시 시도해 주세요."
+            :status==409?"대화 원문이 변경됐어요. 다시 요약해 주세요."
+            :status==413?"요약할 대화가 너무 많아요. 대화 범위를 확인해 주세요."
+            :"AI 요약을 받지 못했어요. 다시 시도해 주세요.";
+        showSummaryFallback(reason);
+    }
+
+    private void showSummaryFallback(String reason) {
+        results.removeAllViews();
+        results.addView(app.txt("AI 대화 요약",16,INK,true),MATCH,WRAP);
+        app.gap(results,6);
+        results.addView(app.txt(reason,14,GRAY,false),MATCH,WRAP);
+        app.gap(results,8);
+        results.addView(app.link("현재 대화 정리 보기",TEAL,this::openOriginals),MATCH,WRAP);
+        scroll.post(()->{if(dialog.isShowing())scroll.smoothScrollTo(0,results.getTop());});
+    }
+
+    private void drawSummary(NativeChatSummary.Snapshot snapshot,JSONObject output) {
+        results.removeAllViews();
+        results.addView(app.txt("AI 대화 요약 · 원문 근거",16,INK,true),MATCH,WRAP);
+        app.gap(results,5);
+        results.addView(app.txt(output.optString("title"),15,INK,true),MATCH,WRAP);
+        results.addView(app.txt("요청 시점 대화 원문 "+snapshot.sources.size()+"개를 정리했어요.",12,GRAY,false),MATCH,WRAP);
+        app.gap(results,10);
+        for(JSONObject section:MainActivity.rows(output.optJSONArray("sections"))) {
+            LinearLayout card=app.col();app.pad(card,12,10);card.setBackground(app.border(WHITE,12));
+            card.addView(app.txt(section.optString("heading"),14,TEAL,true),MATCH,WRAP);
+            for(JSONObject item:MainActivity.rows(section.optJSONArray("items"))) {
+                app.gap(card,8);
+                String speaker=item.optString("speakerId");
+                String text=(speaker.isEmpty()?"":speakerName.apply(speaker)+" · ")+item.optString("text");
+                card.addView(app.txt(text,14,INK,false),MATCH,WRAP);
+                JSONArray refs=item.optJSONArray("sourceIds");
+                for(int i=0;i<refs.length();i++) {
+                    String id=refs.optString(i);JSONObject source=snapshot.sources.get(id);
+                    String body=source.optString("body").replaceAll("\\s+"," ").trim();
+                    if(body.length()>45)body=body.substring(0,45)+"…";
+                    String label="원문 · "+speakerName.apply(source.optString("authorId"))+" · "+body;
+                    card.addView(app.link(label,TEAL,()->openSummarySource(snapshot,id)),MATCH,WRAP);
+                }
+            }
+            results.addView(card,MATCH,WRAP);app.gap(results,8);
+        }
+        scroll.post(()->{if(dialog.isShowing())scroll.smoothScrollTo(0,results.getTop());});
+    }
+
+    private void openSummarySource(NativeChatSummary.Snapshot snapshot,String id) {
+        if(!active.getAsBoolean())return;
+        if(!snapshot.matches(summarySources.get())){showSummaryFallback("대화 원문이 변경됐어요. 다시 요약해 주세요.");return;}
+        JSONObject source=new JSONObject();
+        try{source.put("id",id).put("kind","message").put("groupId",group).put("activityId",activity);}
+        catch(Exception invalid){return;}
+        dialog.dismiss();openSource.accept(source);
     }
 
     private void request(String mode) {

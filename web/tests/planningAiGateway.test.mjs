@@ -2,7 +2,7 @@ import { listenLoopback } from './helpers/listen-loopback.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { createPlanningAiHandler } from '../server/planningAiGateway.mjs';
+import { cloudflareWorkersAiEndpoint, cloudflareWorkersAiModel, createPlanningAiHandler, createStructuredModelClient } from '../server/planningAiGateway.mjs';
 
 const origin = 'http://127.0.0.1:5210';
 const modelUrl = 'http://127.0.0.1:8120/v1/chat/completions';
@@ -21,6 +21,43 @@ const tripRequest = {
   eligiblePlaceIds: ['busan-coffee', 'busan-park'],
   conditions: { purpose: 'TRIP', topics: ['FAMILY', 'WALK'], people: 4, transport: 'WALK', budgetPerPerson: 100_000, walkingLimitMinutes: 60, notes: '카페와 바다 산책' },
 };
+
+test('Workers AI uses the official synchronous zero-retention model endpoint and native JSON schema format', async () => {
+  const account = 'a'.repeat(32);
+  const modelUrl = cloudflareWorkersAiEndpoint(account);
+  const options = { modelUrl, model: cloudflareWorkersAiModel, apiKey: 'server-test-token', provider: 'cloudflare-workers-ai' };
+  const schema = { type: 'object', properties: { refs: { type: 'array', items: { type: 'integer' } } }, required: ['refs'] };
+  const input = { name: 'room_knowledge', instruction: '기록을 요약하세요.', schema, data: { sources: ['준비물 우산'] }, outputTokens: 420, privateData: true };
+  for (const result of [{ refs: [1] }, JSON.stringify({ refs: [1] })]) {
+    const generate = createStructuredModelClient({ ...options, fetchImpl: async (url, init) => {
+      assert.equal(url, `https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/${cloudflareWorkersAiModel}`);
+      assert.equal(init.redirect, 'error');
+      assert.equal(init.headers.Authorization, 'Bearer server-test-token');
+      const body = JSON.parse(init.body);
+      assert.equal(body.stream, false);
+      assert.equal(body.max_tokens, 420);
+      assert.deepEqual(body.response_format, { type: 'json_schema', json_schema: schema });
+      assert.equal(body.model, undefined);
+      assert.equal(body.chat_template_kwargs, undefined);
+      assert.deepEqual(JSON.parse(body.messages[1].content), input.data);
+      return Response.json({ success: true, result: { response: result } });
+    } });
+    assert.deepEqual(await generate(input), { refs: [1] });
+  }
+  for (const endpoint of [modelUrl.replace('api.cloudflare.com', 'unexpected.test'), modelUrl + '?redirect=1', modelUrl.replace('https:', 'http:')]) {
+    assert.throws(() => createStructuredModelClient({ ...options, modelUrl: endpoint }), /official Workers AI/u);
+  }
+  assert.throws(() => createStructuredModelClient({ ...options, apiKey: '' }), /server API token/u);
+  assert.throws(() => cloudflareWorkersAiEndpoint('not-an-account'), /account ID/u);
+  for (const result of [
+    { success: false, result: { response: { refs: [1] } } },
+    { success: true, result: { response: '{"refs":[1]' } },
+    { success: true, result: { response: { refs: [1] }, finish_reason: 'length' } },
+  ]) {
+    const generate = createStructuredModelClient({ ...options, fetchImpl: async () => Response.json(result) });
+    await assert.rejects(generate(input), { code: 'INVALID_MODEL_RESULT' });
+  }
+});
 
 async function serve(t, mockModel, options = {}) {
   const calls = [];

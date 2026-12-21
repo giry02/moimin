@@ -311,6 +311,7 @@ node scripts/rebuild-rag-index.mjs --data D:/Moimin-AI/sample-data --reset
 | `MOIMIN_ORIGIN` | 웹 출처 |
 | `MOIMIN_RAG_SEMANTIC_ENABLED` | `1`이면 임베딩 및 영속 벡터 색인 사용 |
 | `MOIMIN_AI_PROVIDER` | `openai-compatible` |
+| `MOIMIN_AI_CLOUDFLARE_ACCOUNT_ID` | Workers AI를 선택한 경우 사용할 Cloudflare 계정 ID |
 | `MOIMIN_AI_MODEL_URL` | 로컬 `http://127.0.0.1:11435/v1/chat/completions` 또는 승인된 HTTPS |
 | `MOIMIN_AI_MODEL` | 로컬 `moimin-local-qwen3` 또는 연결 서버 모델 ID |
 | `MOIMIN_AI_MODEL_KEY` | 인증 필요 시 서버에서만 사용하는 키 |
@@ -319,11 +320,28 @@ node scripts/rebuild-rag-index.mjs --data D:/Moimin-AI/sample-data --reset
 
 `start-local-rag-backend.ps1`은 로컬 구현에 필요한 환경변수를 자동 설정한다. `-RetrievalOnly`에서는 생성 답변을 끄고 영속 벡터 색인을 계속 사용한다. 운영 서버는 HTTPS 연결, 계정·회원 권한, 원본 DB 및 파일 접근 권한, 백업 및 모델 운영 비용을 관리해야 한다.
 
+### 기존 클라우드 시연 데이터를 로컬 Qwen으로 검수
+
+운영 Vercel의 AI 설정은 변경하지 않고 클라우드의 시연 전용 계정 7개와 `[시연]` 표시가 있는 지정 모임 2개를 읽기 전용으로 조회한다. 각 실행 시 별도 SQLite 파일에 계정 ID·암호 해시, 가입 상태, 약속, 대화, 댓글, 정산, 투표·할 일과 해당 사진을 복사한다. 허용 목록 외 모임·회원은 가져오지 않으며 원본 클라우드 세션, 소셜 연동, 원격 알림 정보는 제외한다. 로컬 API는 `127.0.0.1`에만 바인딩하고 생성형 요청은 PC의 Qwen 모델에서 처리한다. QA 중의 로그인·등록·읽음 상태 변경은 새 로컬 DB에만 기록한다. 클라우드 인증값과 로컬 검수 데이터는 작업 PC의 비밀 환경 파일 및 QA 디렉터리에 보관한다.
+
+```powershell
+# Qwen 모델 서버가 11435에서 실행된 상태에서 별도 터미널로 QA API 실행
+$env:MOIMIN_LOCAL_QA_DIRECTORY='D:/moimin/ai-qa'
+node --env-file='D:/moimin/cloud.env' scripts/start-local-cloud-ai-qa.mjs
+
+# local-account QA APK에서는 기본 포트 18904를 사용한다.
+adb -s emulator-5572 reverse tcp:18904 tcp:18904
+adb -s emulator-5572 install -r 'D:/moimin/spotinmoim-local-qwen-1.1.25.apk'
+```
+
+시연 계정으로 로그인한 뒤 모임 또는 약속 대화방에서 상단 AI 아이콘을 누르고 **AI 대화 요약** 또는 **AI 답변 받기**를 선택한다. 요약은 불러온 최신 원문 최대 80개, 12,000자에 제한하며 근거와 함께 표시한다. 질문 답변은 방의 권한 범위에서 RAG 검색된 실제 기록을 사용한다. 에뮬레이터에서 PC가 종료되거나 QA API가 멈추면 생성형 기능을 사용할 수 없다. 일반 HTTPS 계정 APK의 클라우드 모델 설정과 로컬 QA 모드는 별개다.
 ### Docker 및 클라우드
 
 클라우드 앱에서 `/api/ai/status`는 현재 서버의 생성 모델 설정 여부와 기록 검색 지원 여부를 알려 준다. 생성 모델이 연결되지 않은 환경에서도 등록 장소와 기존 기록으로 초안 작성, 장소·비용 추천, 관련 대화 원문 찾기를 이용할 수 있다. 실제 생성 답변을 활성화하려면 운영자가 승인한 HTTPS OpenAI 호환 모델 URL·모델명·인증 키를 `MOIMIN_AI_MODEL_URL`, `MOIMIN_AI_MODEL`, `MOIMIN_AI_MODEL_KEY`에 서버 비밀값으로 설정한 뒤 배포하고 합성 자료로 응답을 검증한다. 상태 API는 설정을 확인하므로 모델의 실제 응답 성공과 구분한다. 비공개 모임 기록을 외부 모델에 제공하는 경우 승인된 데이터 처리 조건을 확인한 뒤 `MOIMIN_ROOM_AI_ENABLED=1`, `MOIMIN_CHAT_AI_ENABLED=1`을 켠다.
 
 Vercel AI Gateway의 무료 크레딧은 팀 결제수단과 사용 가능한 무료 모델 조건에 따라 제공된다. API 키 없이 연결할 경우 배포 내 요청별 OIDC 토큰을 사용하는 모델 인증 어댑터가 필요하다. [Vercel AI Gateway 인증](https://vercel.com/docs/ai-gateway/authentication-and-byok) · [가격 및 무료 모델](https://vercel.com/docs/ai-gateway/pricing) · [비공개 데이터 보존 조건](https://vercel.com/docs/ai-gateway/security-and-compliance/zdr)
+
+Cloudflare Workers AI를 사용하려면 `MOIMIN_AI_PROVIDER=cloudflare-workers-ai`와 `MOIMIN_AI_CLOUDFLARE_ACCOUNT_ID`를 설정하고, 해당 Cloudflare 계정의 Workers AI REST 호출용 API 토큰을 서버 비밀값 `MOIMIN_AI_MODEL_KEY`로 등록한다. 구조화 응답과 Zero Data Retention을 지원하는 모델 `@cf/meta/llama-3.3-70b-instruct-fp8-fast`의 공식 동기 REST 주소를 사용하며, 모델 변경 시 호환성과 데이터 처리 조건을 다시 검증해야 한다. Free 플랜의 일일 할당량과 초과 시 동작을 확인한다. 이 어댑터는 로컬 테스트에서 HTTP 응답 형식과 권한·이용 한도 처리를 검증했으며 실제 공급자 호출과 운영 활성화는 계정 설정 후 별도로 확인한다. [Workers AI JSON Mode](https://developers.cloudflare.com/workers-ai/features/json-mode/) · [데이터 처리](https://developers.cloudflare.com/workers-ai/platform/data-usage/) · [요금](https://developers.cloudflare.com/workers-ai/platform/pricing/)
 
 [Docker 실행 매뉴얼](DOCKER.md)을 함께 본다. Dockerfile의 런타임에는 임베딩 파일과 토크나이저를 포함한다. Docker Compose는 `MOIMIN_RAG_SEMANTIC_ENABLED=1`을 기본으로 설정하고 `moimin-data` 볼륨에 DB를 보관한다. 원본과 색인이 같은 DB에 있기 때문에 컨테이너를 재생성해도 볼륨을 유지하면 색인을 재사용한다.
 

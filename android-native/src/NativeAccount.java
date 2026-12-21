@@ -59,6 +59,12 @@ final class NativeAccount {
             http.setReadTimeout(35000);
             return new JSONObject(postText(http,body,128*1024));
         }
+        JSONObject chatSummary(NativeChatSummary.Snapshot snapshot) throws Exception {
+            if(this!=current)throw new Failure(401);
+            HttpURLConnection http=connect("/api/chat-ai");
+            http.setReadTimeout(45000);
+            return NativeChatSummary.verifiedOutput(snapshot,new JSONObject(postText(http,snapshot.request,128*1024)));
+        }
         JSONObject planningDraft(JSONObject body) throws Exception {
             if(this!=current)throw new Failure(401);
             HttpURLConnection http=connect("/api/planning-ai");

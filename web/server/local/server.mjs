@@ -432,6 +432,7 @@ export function createLocalApi(options={}) {
     if (path === '/api/planning-ai' || path === '/api/chat-ai') {
       check(ai && (path !== '/api/chat-ai' || ai.chatEnabled), 503, 'AI_NOT_CONFIGURED');
       consume('ai:' + uid, 6); consume('ai-ip:' + peer, 24);
+      if (ai.provider === 'cloudflare-workers-ai') check(reserveGroundedAnswer(uid), 429, 'DAILY_AI_LIMIT');
       check(await ai.handle(req, res), 404);
       return;
     }

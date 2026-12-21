@@ -1,4 +1,4 @@
-import { createPlanningAiHandler, createStructuredModelClient } from '../planningAiGateway.mjs';
+import { cloudflareWorkersAiEndpoint, cloudflareWorkersAiModel, createPlanningAiHandler, createStructuredModelClient } from '../planningAiGateway.mjs';
 import { normalizeGroupSearchCandidates } from '../groupSearchModel.mjs';
 import { getGroupSubtopic } from '../../src/together/groupTaxonomy.ts';
 import { check } from './groups.mjs';
@@ -13,15 +13,19 @@ const cleanText = (value, max, required = true) => {
 export function createAccountAi(db, auth, groups, { origin, readPlaces, cloud = false, ...config }) {
   const provider = config.provider ?? process.env.MOIMIN_AI_PROVIDER ?? 'openai-compatible';
   const gemini = provider === 'gemini';
+  const cloudflare = provider === 'cloudflare-workers-ai';
   const allowGeminiDevelopment = config.allowGeminiDevelopment ?? process.env.MOIMIN_AI_GEMINI_DEVELOPMENT_ENABLED === '1';
   // Gemini's development configuration is deliberately unavailable in cloud and private rooms.
   if (gemini && (cloud || !allowGeminiDevelopment || !origin || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(origin).hostname))) return null;
-  const modelUrl = config.modelUrl ?? process.env.MOIMIN_AI_MODEL_URL ??
-    (gemini ? 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions' : '');
-  if (!modelUrl) return null;
-  const model = (config.model ?? process.env.MOIMIN_AI_MODEL)?.trim();
+  const model = (config.model ?? process.env.MOIMIN_AI_MODEL ?? (cloudflare ? cloudflareWorkersAiModel : undefined))?.trim();
   const apiKey = config.apiKey ?? process.env.MOIMIN_AI_MODEL_KEY ?? (gemini ? process.env.GEMINI_API_KEY : undefined);
-  if (gemini && (!model || !apiKey)) return null;
+  if ((gemini || cloudflare) && (!model || typeof apiKey !== 'string' || !apiKey.trim())) return null;
+  const accountId = config.cloudflareAccountId ?? process.env.MOIMIN_AI_CLOUDFLARE_ACCOUNT_ID;
+  const modelUrl = cloudflare && accountId
+    ? cloudflareWorkersAiEndpoint(accountId, model)
+    : config.modelUrl ?? process.env.MOIMIN_AI_MODEL_URL ??
+      (gemini ? 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions' : '');
+  if (!modelUrl) return null;
   const chatEnabled = !gemini && (config.enableChat ?? process.env.MOIMIN_CHAT_AI_ENABLED === '1');
   const roomEnabled = !gemini && (config.enableRoom ?? process.env.MOIMIN_ROOM_AI_ENABLED === '1');
   const structuredGenerate = createStructuredModelClient({
@@ -103,5 +107,5 @@ export function createAccountAi(db, auth, groups, { origin, readPlaces, cloud = 
     maxConcurrent: 2, enableLocalChatSummary: chatEnabled,
     verifyScopedInput: verify, prepareGroupCandidates: publicCandidates,
   });
-  return { handle, chatEnabled, roomGenerate: roomEnabled ? structuredGenerate : undefined, timeoutMs: config.timeoutMs };
+  return { handle, provider, chatEnabled, roomGenerate: roomEnabled ? structuredGenerate : undefined, timeoutMs: config.timeoutMs };
 }

@@ -64,6 +64,29 @@ test('clean deployment loads only public places and reports unavailable AI witho
   assert.equal((await result.json()).code, 'AI_NOT_CONFIGURED');
 });
 
+test('Workers AI requires an authenticated account and shares the durable AI request limit', async t => {
+  let requests = 0;
+  const { db, call, account } = await fixture(t, {
+    provider: 'cloudflare-workers-ai', cloudflareAccountId: 'a'.repeat(32), apiKey: 'server-test-token',
+    fetchImpl: async () => {
+      requests++;
+      return Response.json({ success: true, result: { response: { refs: [1] } } });
+    },
+  });
+  const user = await account('cloud-model-user');
+  assert.equal((await call('planning-ai', placeSearch)).status, 401);
+  assert.equal(requests, 0);
+  const response = await call('planning-ai', placeSearch, user.cookie);
+  assert.equal(response.status, 200);
+  assert.equal(requests, 1);
+  assert.equal(db.prepare('SELECT requests FROM room_ai_daily WHERE uid=?').get(user.id).requests, 1);
+  db.prepare('UPDATE room_ai_daily SET requests=30 WHERE uid=?').run(user.id);
+  const capped = await call('planning-ai', placeSearch, user.cookie);
+  assert.equal(capped.status, 429);
+  assert.equal((await capped.json()).code, 'DAILY_AI_LIMIT');
+  assert.equal(requests, 1);
+});
+
 test('model generation is account gated and chat text and membership are verified against persistent records', async t => {
   const calls = [];
   const gateway = await fixture(t, {
@@ -73,7 +96,7 @@ test('model generation is account gated and chat text and membership are verifie
       const text = JSON.parse(request.messages[1].content);
       calls.push(text);
       const output = request.response_format.json_schema.name === 'chat_summary'
-        ? { title: '모임 준비', sections: [{ kind: 'TIME_PLACE', items: [{ text: '서면역에서 만나요.', refs: [1], speaker: '', volunteered: false }] }] }
+        ? { title: '모임 준비', sections: [{ kind: 'TIME_PLACE', items: [{ text: '서면역에서 만나요. (ref: 1)', refs: [1], speaker: '', volunteered: false }] }] }
         : { refs: [1] };
       return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(output) } }] });
     },
@@ -117,6 +140,7 @@ test('model generation is account gated and chat text and membership are verifie
   assert.equal(summary.status, 200, await summary.clone().text());
   const result = await summary.json();
   assert.equal(result.output.sections[0].items[0].sourceIds[0], id);
+  assert.equal(result.output.sections[0].items[0].text, '서면역에서 만나요.');
   assert.equal(calls[2].sources[0].body, body);
   assert.doesNotMatch(JSON.stringify(calls[2]), new RegExp(owner.id));
 });
