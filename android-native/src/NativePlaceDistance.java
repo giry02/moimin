@@ -23,6 +23,7 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Consumer;
 
 import static kr.moimin.android.NativeUi.*;
 
@@ -40,8 +41,19 @@ final class NativePlaceDistance {
     private LocationListener listener;
     private Runnable timeout;
     private boolean waiting;
+    private Consumer<Location> regionResult;
+    private Runnable regionFailure;
 
     NativePlaceDistance(MainActivity app) { this.app = app; }
+    void requestRegion(View window,Consumer<Location> result,Runnable failure){
+        controls=window;regionResult=result;regionFailure=failure;
+        // AlertDialog.show() can return before the decor is attached. Start on its first
+        // UI turn so an already-granted permission doesn't bypass the GPS request.
+        window.post(()->{if(active())app.requestRecommendationLocation(this);else failure.run();});
+    }
+    private void failLookup(String message){
+        if(regionFailure!=null)regionFailure.run();else app.toast(message);
+    }
 
     boolean hasOrigin() { return Double.isFinite(lat) && Double.isFinite(lng); }
 
@@ -180,16 +192,16 @@ final class NativePlaceDistance {
         if (!active() || waiting) return;
         boolean precise = app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
         boolean coarse = app.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
-        if (!precise && !coarse) { app.toast("거리 기준에 위치 권한이 필요해요. 기준 장소도 선택할 수 있어요."); return; }
+        if (!precise && !coarse) { failLookup("거리 기준에 위치 권한이 필요해요. 기준 장소도 선택할 수 있어요."); return; }
         locationManager = (LocationManager) app.getSystemService(Context.LOCATION_SERVICE);
-        if (locationManager == null) { app.toast("위치 기능을 사용할 수 없어요."); return; }
+        if (locationManager == null) { failLookup("위치 기능을 사용할 수 없어요."); return; }
         List<String> providers = locationManager.getProviders(true);
         String provider = precise && providers.contains(LocationManager.GPS_PROVIDER) ? LocationManager.GPS_PROVIDER
             : providers.contains("fused") ? "fused" : providers.contains(LocationManager.NETWORK_PROVIDER) ? LocationManager.NETWORK_PROVIDER : "";
-        if (provider.isEmpty()) { app.toast("위치 기능을 켜거나 기준 장소를 골라 주세요."); return; }
+        if (provider.isEmpty()) { failLookup("위치 기능을 켜거나 기준 장소를 골라 주세요."); return; }
         waiting = true; updateControls();
         long started = SystemClock.elapsedRealtimeNanos();
-        timeout = () -> { cancelLookup(); if (active()) app.toast("새 위치를 확인하지 못했어요. 다시 시도하거나 기준 장소를 골라 주세요."); };
+        timeout = () -> { cancelLookup(); if (active()) failLookup("새 위치를 확인하지 못했어요. 다시 시도하거나 기준 장소를 골라 주세요."); };
         listener = new LocationListener() {
             @Override public void onProviderEnabled(String provider) { }
             @Override public void onProviderDisabled(String provider) { }
@@ -197,14 +209,16 @@ final class NativePlaceDistance {
             @Override public void onLocationChanged(Location location) {
                 long measured = location.getElapsedRealtimeNanos();
                 if (!waiting || !active() || measured < started || measured > SystemClock.elapsedRealtimeNanos()) return;
+                if(regionResult!=null&&(!location.hasAccuracy()||location.getAccuracy()>10000))return;
                 cancelLookup();
+                if(regionResult!=null){regionResult.accept(location);return;}
                 setOrigin(precise ? "현재 위치" : "현재 위치(대략)", location.getLatitude(), location.getLongitude());
             }
         };
         try {
             locationManager.requestLocationUpdates(provider, 0, 0, listener, Looper.getMainLooper());
             handler.postDelayed(timeout, 15000);
-        } catch (SecurityException | IllegalArgumentException failure) { cancelLookup(); app.toast("위치 기능을 확인해 주세요."); }
+        } catch (SecurityException | IllegalArgumentException failure) { cancelLookup(); failLookup("위치 기능을 확인해 주세요."); }
     }
 
     void cancelLookup() {

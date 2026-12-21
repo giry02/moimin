@@ -1,8 +1,10 @@
 import { put, get, del, list, BlobNotFoundError } from '@vercel/blob';
+import { MAX_ALBUM_VIDEO_BYTES, isAlbumMp4 } from '../local/album-video.mjs';
 
 const prefix = 'objects/';
 const mediaId = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const imageTypes = new Set(['image/jpeg','image/png','image/webp']);
+const mediaLimit = mime => mime === 'video/mp4' ? MAX_ALBUM_VIDEO_BYTES : imageTypes.has(mime) ? 5*1024*1024 : 0;
 
 function pathname(key) {
   if (typeof key !== 'string' || !mediaId.test(key)) throw new Error('Invalid media object ID');
@@ -21,7 +23,8 @@ export function createVercelMediaStorage({token=process.env.BLOB_READ_WRITE_TOKE
   return {
     async put(key,data,mime) {
       const path = pathname(key);
-      if (!imageTypes.has(mime) || !(data instanceof Uint8Array) || !data.length || data.length>5*1024*1024)
+      if (!(data instanceof Uint8Array) || !data.length || data.length>mediaLimit(mime)
+          || mime==='video/mp4' && !isAlbumMp4(Buffer.from(data)))
         throw new Error('Invalid media object');
       try {
         const blob = await client.put(path,data,{...params(),access:'private',addRandomSuffix:false,allowOverwrite:false,contentType:mime});
@@ -40,7 +43,7 @@ export function createVercelMediaStorage({token=process.env.BLOB_READ_WRITE_TOKE
           }
         }
         if (!result) return null;
-        if (result.statusCode!==200 || result.blob.size>5*1024*1024 || !imageTypes.has(result.blob.contentType))
+        if (result.statusCode!==200 || result.blob.size>mediaLimit(result.blob.contentType) || !mediaLimit(result.blob.contentType))
           throw unavailable();
         const bytes=Buffer.from(await new Response(result.stream).arrayBuffer());
         if (!bytes.length || bytes.length!==result.blob.size) throw unavailable();

@@ -11,6 +11,7 @@ export type ActivityPlaceAction = ActivityPlaceScope & { expectedRevision: numbe
   | { type: 'SET_VENUE'; placeId?: string }
   | { type: 'ADD_STOP'; placeId: string; dayId?: string }
   | { type: 'REMOVE_STOP'; dayId: string; visitId: string }
+  | { type: 'SET_STOP_TIME'; dayId: string; visitId: string; time: string }
   | { type: 'MOVE_STOP'; dayId: string; visitId: string; direction: -1 | 1 }
 );
 export const activityDayKey = (day: JourneyDay, index: number) => day.dayId || `day:${index}`;
@@ -108,7 +109,13 @@ export function applyActivityPlaceAction(state: TogetherState, userId: string, a
     if (!day || index < 0) throw new Error('이 DAY의 방문 장소를 다시 선택해 주세요.');
     const place = day.places[index];
     if (place.bookingFixed) throw new Error('고정한 방문 장소예요. 기존 일정 편집에서 예약을 확인한 뒤 변경해 주세요.');
-    if (action.type === 'REMOVE_STOP') {
+    if (action.type === 'SET_STOP_TIME') {
+      if (typeof action.time !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$|^$/u.test(action.time)) throw new Error('방문 시각을 다시 확인해 주세요.');
+      if ((place.time || '') === action.time) return;
+      if (action.time) place.time = action.time;
+      else delete place.time;
+      changed = true;
+    } else if (action.type === 'REMOVE_STOP') {
       day.places.splice(index, 1); day.blocks = day.blocks.filter(item => item.type !== 'PLACE' || item.visitId !== action.visitId); changed = true;
     } else if (action.type === 'MOVE_STOP') {
       if (action.direction !== -1 && action.direction !== 1) throw new Error('이동할 방문 순서를 다시 선택해 주세요.');

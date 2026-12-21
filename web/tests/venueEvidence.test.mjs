@@ -19,6 +19,7 @@ function fixture(t) {
     CREATE TABLE people(gid TEXT,uid TEXT,status TEXT,PRIMARY KEY(gid,uid));
     CREATE TABLE appointments(id TEXT PRIMARY KEY,gid TEXT,payload TEXT);
     CREATE TABLE entries(seq INTEGER PRIMARY KEY,id TEXT,gid TEXT,aid TEXT,kind TEXT,author TEXT,payload TEXT);
+    CREATE TABLE media(id TEXT PRIMARY KEY,gid TEXT,uid TEXT,ref TEXT,mime TEXT,caption TEXT);
     CREATE TABLE sample_catalog(section TEXT PRIMARY KEY,payload TEXT);
     CREATE TABLE registered_business_places(id TEXT PRIMARY KEY,payload TEXT);
     CREATE TABLE registered_business_users(uid TEXT,place_id TEXT);

@@ -5,6 +5,7 @@ import { draftPolicies, signupConsentPayload } from '../../src/accountPolicies.t
 import { validatePolicies, validEmail, validSignupPassword } from '../../src/socialAccountService.ts';
 import { createOAuthFlows } from './oauth-flows.mjs';
 import { createAuthState } from './auth-state.mjs';
+import { createMailDelivery } from './mail-delivery.mjs';
 
 const derive = promisify(scrypt);
 const scryptOptions = { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
@@ -40,22 +41,6 @@ function configuredPolicies() {
   return json ? JSON.parse(json) : draftPolicies;
 }
 
-function configuredMailer() {
-  const { MOIMIN_MAIL_URL: url, MOIMIN_MAIL_TOKEN: token } = process.env;
-  if (!url || !token) return;
-  const target = new URL(url);
-  if (target.protocol !== 'https:' || target.username || target.password) throw new Error('invalid-mail-endpoint');
-  return async ({ email, code, purpose = 'signup' }) => {
-    const response = await fetch(target, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8000),
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-      body: JSON.stringify({ email, code, purpose, expiresInSeconds: 600 }),
-    });
-    await response.body?.cancel();
-    if (!response.ok) throw new Error('email-delivery-failed');
-  };
-}
-
 /** One instance per local API process. Opaque session tokens are returned only once.
  * Verification challenges expire after at most 10 minutes, including across server instances.
  */
@@ -82,7 +67,7 @@ export function createAuth(db, options = {}) {
     ) STRICT;`);
   const now = options.now || Date.now;
   const policy = validatePolicies(options.policies ?? configuredPolicies());
-  const sendCode = options.sendCode ?? configuredMailer();
+  const sendCode = options.sendCode ?? createMailDelivery();
   const accepting = policy.status === 'PUBLISHED' && typeof sendCode === 'function';
   const authState = createAuthState(db, now);
   const pending = authState.store('registration');

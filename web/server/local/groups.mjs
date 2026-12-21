@@ -14,6 +14,7 @@ import { setGroupParticipation } from '../../src/together/model.ts';
 import { isGroupJoinFields, normalizeGroupJoinFields, validateGroupJoinDraft } from '../../src/together/groupJoining.ts';
 import { createTemporaryRoom, closeTemporaryRoom, restoreTemporaryRoom, expireTemporaryRooms } from '../../src/together/temporaryRooms.ts';
 import { createSettlements } from './settlements.mjs';
+import { isAlbumMp4 } from './album-video.mjs';
 
 export function check(ok, status = 400, code = '22023') {
   if (!ok) throw Object.assign(new Error(code), { status, code });
@@ -243,6 +244,7 @@ export function createGroups(db, objects, options = {}) {
   }
   function detail(row) {
     const item=JSON.parse(row.payload);
+    delete item.requestDigest;
     const marks=all('SELECT uid,emoji FROM marks WHERE entry=?',row.id);
     if (row.kind==='posts') {
       item.likes=marks.map(mark=>mark.uid);
@@ -426,7 +428,7 @@ export function createGroups(db, objects, options = {}) {
       const access=(gid || aid) && member(group,uid) && (!aid || activities.length);
       const previews=!gid && !aid ? activities.flatMap(a=>page(a.groupId,a.id,'messages',null,null,1).items) : [];
       const media=access?all("SELECT id,payload,author FROM entries WHERE gid=? AND kind='album' "+(aid?'AND aid=? ':'')+'ORDER BY seq DESC LIMIT 60',group,...(aid?[aid]:[]))
-        .map(row=>({...JSON.parse(row.payload),authorId:row.author,comments:comments(row.id)})).reverse():[];
+        .map(row=>{const {uploadId,uploadDigest,...item}=JSON.parse(row.payload);return {...item,authorId:row.author,comments:comments(row.id)};}).reverse():[];
       const {tasks,polls,games,challenges}=workspaceTools.feed(gid||aid ? group : '',aid,uid,access);
       return {activities:activities.map(a=>({...a,unread:unread(a.groupId,a.id,uid)})),
         ...(tasks.length ? {tasks} : {}), ...(polls.length ? {polls} : {}), ...(games.length ? {games} : {}), ...(challenges.length ? {challenges} : {}),
@@ -665,11 +667,15 @@ export function createGroups(db, objects, options = {}) {
     const row=one('SELECT payload FROM appointments WHERE id=? AND gid=?',d.activityId,g.id);
     check(row,404,'P0002');
     const activity=JSON.parse(row.payload);
-    current(d.expectedRevision===activity.revision);
     allowed(active(activity));
+    // A retried proposal is already represented by its first committed card.
+    if (d.type==='ADD_CANDIDATE' && id(d.placeId) && d.expectedRevision<=activity.revision &&
+        activity.placeCandidateIds?.includes(d.placeId)) return;
+    current(d.expectedRevision===activity.revision);
     const fields={
       ADD_CANDIDATE:['placeId'],REMOVE_CANDIDATE:['placeId'],SET_VENUE:['placeId'],
       ADD_STOP:['placeId','dayId'],REMOVE_STOP:['dayId','visitId'],MOVE_STOP:['dayId','visitId','direction'],
+      SET_STOP_TIME:['dayId','visitId','time'],
     };
     check(typeof d.type==='string' && Object.hasOwn(fields,d.type));
     allowed(d.type==='ADD_CANDIDATE' || manager(g,actor.id) || activity.leadId===actor.id || activity.editorIds.includes(actor.id));
@@ -695,6 +701,18 @@ export function createGroups(db, objects, options = {}) {
     }
     validate('activities',activity);
     run('UPDATE appointments SET payload=? WHERE gid=? AND id=?',encode(activity),g.id,activity.id);
+    if (d.type==='ADD_CANDIDATE') {
+      // The caller runs the activity and message writes in one transaction. No client
+      // title, address, private visit notes or arbitrary media enter this message.
+      const place=activityPlaceById(activity,places,d.placeId);
+      check(place && !place.personal);
+      const name=place.name.replace(/[\r\n]+/gu,' ').trim().slice(0,160).replace(/[\ud800-\udbff]$/u,'').trim();
+      check(name);
+      const card={id:randomUUID(),roomId:'activity:'+activity.id,body:'장소 제안 · '+name,
+        placeProposal:{name,publicPlaceId:place.id},deleted:false,createdAt:now()};
+      run("INSERT INTO entries(id,gid,aid,kind,author,payload) VALUES(?,?,?,'messages',?,?)",card.id,g.id,activity.id,actor.id,encode(card));
+      return card.id;
+    }
   }
   function participationState(g, activities) {
     const approved=all("SELECT uid AS id FROM people WHERE gid=? AND status='APPROVED'",g.id);
@@ -762,11 +780,20 @@ export function createGroups(db, objects, options = {}) {
       current(create || d.revision===item.revision);
       if(action==='appointment-status') item.status=d.status;
       else {
-        const oldVenue=item.venuePlaceId, oldMeetingPoint=item.meetingPoint;
+        const oldVenue=item.venuePlaceId, oldMeetingPoint=item.meetingPoint, previousDate=item.date;
         item.title=text(d.title,180,true);
         for(const field of ['meetingPoint','description','date','endDate']) item[field]=text(d[field]??'',field==='description'?5000:300);
         for(const date of [item.date,item.endDate]) if(date) check(/^\d{4}-\d\d-\d\d$/.test(date) && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0,10)===date);
         check(!item.endDate || !!item.date && item.endDate>=item.date);
+        if(!create && !d.journey && item.journey && item.date!==previousDate) {
+          for (const [index,day] of item.journey.days.entries()) {
+            const offset=previousDate && day.date && Number.isFinite(Date.parse(day.date))
+              ? Date.parse(day.date)-Date.parse(previousDate) : index*86400000;
+            day.date=item.date?new Date(Date.parse(item.date)+offset).toISOString().slice(0,10):'';
+          }
+          item.journey.startDate=item.date||undefined;
+          item.journey.dateRange=item.endDate && item.endDate!==item.date ? item.date+' ~ '+item.endDate : item.date;
+        }
         item.startTime=d.startTime||undefined; item.endTime=d.endTime||undefined;
         item.kind=d.kind||item.kind||(item.journey?'TRIP':'MEETUP');
         item.capacity=d.capacity ? Number(d.capacity) : undefined;
@@ -808,7 +835,13 @@ export function createGroups(db, objects, options = {}) {
     else {
       run('UPDATE appointments SET payload=? WHERE id=?',encode(item),key);
       const profile=JSON.parse(g.profile);
-      if (['appointment-status','edit-appointment'].includes(action) && profile.publicActivities.some(a=>a.id===key)) {
+      if (profile.spaceType==='ACTIVITY' && action==='edit-appointment') {
+        const expiry=profile.temporaryRoom?.expiresAt;
+        current(!expiry || !item.date || Date.parse(item.date+'T'+(item.startTime||'00:00')+':00+09:00') < Date.parse(expiry));
+        profile.name=item.title;
+        profile.introduction=item.description;
+        run('UPDATE clubs SET profile=?,revision=revision+1 WHERE id=?',encode(profile,65000),g.id);
+      } else if (['appointment-status','edit-appointment'].includes(action) && profile.publicActivities.some(a=>a.id===key)) {
         profile.publicActivities=profile.publicActivities.filter(a=>a.id!==key);
         run('UPDATE clubs SET profile=?,revision=revision+1 WHERE id=?',encode(profile),g.id);
       }
@@ -826,6 +859,22 @@ export function createGroups(db, objects, options = {}) {
     };
     const appointment=aid && scoped(aid);
     const roomId=aid?'activity:'+aid:'group:'+gid;
+    if(action==='album-video') {
+      check(uuid(d.uploadId) && isAlbumMp4(d.bytes));
+      const caption=text(d.caption || '',300);
+      const digest=createHash('sha256').update(d.bytes).digest('hex');
+      const previous=one("SELECT payload FROM entries WHERE gid=? AND aid=? AND author=? AND kind='album' AND json_extract(payload,'$.uploadId')=?",gid,aid,uid,d.uploadId);
+      if(previous) {
+        const item=JSON.parse(previous.payload);
+        current(item.kind==='VIDEO' && item.uploadDigest===digest && item.caption===caption);
+        return;
+      }
+      const url=storePhoto(gid,uid,'album',d.bytes,'video/mp4',caption);
+      const key=url.slice(11);
+      const item={id:key,groupId:gid,activityId:aid||undefined,caption,kind:'VIDEO',url,createdAt:now(),uploadId:d.uploadId,uploadDigest:digest};
+      run("INSERT INTO entries(id,gid,aid,kind,author,payload) VALUES(?,?,?,'album',?,?)",key,gid,aid,uid,encode(item));
+      return;
+    }
     if(action==='album-photo') {
       check(typeof d.url==='string' && d.url.startsWith('data:'));
       const caption=text(d.caption || '',300);
@@ -854,8 +903,26 @@ export function createGroups(db, objects, options = {}) {
         if(d.category==='NOTICE') allowed(manager(g,uid) || appointment?.leadId===uid || appointment?.editorIds?.includes(uid));
         Object.assign(item,{groupId:gid,activityId:aid||undefined,category:d.category,title:text(d.title,180,true),placeRatings:d.placeRatings?.length?d.placeRatings:undefined});
         validate('posts',{...item,authorId:uid,likes:[],comments:[]});
+        if(item.placeRatings?.length) {
+          const catalogue=new Map(catalogPlaces(uid).map(place=>[place.id,place]));
+          for(const rating of item.placeRatings) {
+            const place=catalogue.get(rating.placeId);
+            check(place,403,'BUSINESS_PLACE_ACCESS_DENIED');
+            shareBusinessPlace(uid,gid,place.id);
+            rating.placeName=place.name;
+          }
+          validate('posts',{...item,authorId:uid,likes:[],comments:[]});
+        }
         const photos=d.attachments??[];
         check(isTogetherPhotoAttachments(photos));
+        const digest=createHash('sha256').update(JSON.stringify({category:item.category,title:item.title,body:item.body,placeRatings:item.placeRatings,photos})).digest('hex');
+        const previous=one('SELECT gid,aid,kind,author,payload FROM entries WHERE id=?',d.id);
+        if(previous) {
+          const prior=JSON.parse(previous.payload);
+          current(previous.gid===gid && previous.aid===aid && previous.kind==='posts' && previous.author===uid && !prior.deleted && prior.requestDigest===digest);
+          return;
+        }
+        item.requestDigest=digest;
         for(const attachment of photos) {
           check(attachment.url.startsWith('data:'));
           photo(gid,uid,'post:'+d.id,attachment.url,attachment.caption);
@@ -911,7 +978,7 @@ export function createGroups(db, objects, options = {}) {
     const uid=actor.id;
     const g=one('SELECT * FROM clubs WHERE id=?',gid);
     if (!g) settlements.clearEvidence(gid);
-    let aid=d.activityId;
+    let aid=d.activityId, linkedEntryId;
     if (action==='create-standalone') aid=createStandalone(gid,actor,g,d);
     else if (['publish','create-group','edit-group'].includes(action)) saveGroup(gid,actor,g,d,action);
     else {
@@ -923,7 +990,7 @@ export function createGroups(db, objects, options = {}) {
         allowed(member(gid,uid));
         const profile=JSON.parse(g.profile);
         allowed(profile.spaceType!=='ACTIVITY' || (aid && action!=='create-appointment' && action!=='repeat-appointment'));
-        if (profile.archived && !['mark-read','settlement','post','like','comment','album-photo','album-comment','delete-message'].includes(action)) allowed(false);
+        if (profile.archived && !['mark-read','settlement','post','like','comment','album-photo','album-video','album-comment','delete-message'].includes(action)) allowed(false);
         if (workspaceToolActions.has(action)) {
           workspaceTools.command(g,uid,action,d);
         } else if (action==='settlement') {
@@ -935,7 +1002,7 @@ export function createGroups(db, objects, options = {}) {
           check(!aid);
           groupPlace(g,uid,d);
         } else if (action==='activity-place') {
-          changeActivityPlace(g,actor,d);
+          linkedEntryId=changeActivityPlace(g,actor,d);
         } else if (action==='avatar') {
           allowed(['HOBBY','GUIDE'].includes(JSON.parse(g.profile).kind));
           const ref='avatar:'+uid;
@@ -957,7 +1024,7 @@ export function createGroups(db, objects, options = {}) {
         } else aid=writeEntry(g,uid,action,d)||aid;
       }
     }
-    return {groupId:gid,activityId:id(aid)?aid:undefined,kind:action,entryId:action==='send'||action==='post'?d.id:undefined};
+    return {groupId:gid,activityId:id(aid)?aid:undefined,kind:action,entryId:action==='send'||action==='post'?d.id:linkedEntryId};
   }
   function onDelete(uid) {
     settlements.clearEvidence();

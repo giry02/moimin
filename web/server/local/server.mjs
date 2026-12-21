@@ -22,6 +22,7 @@ import { createSemanticKnowledge } from './semantic-knowledge.mjs';
 import { createPersistentSemanticIndex } from './persistent-semantic-index.mjs';
 import { createRagIndexSourceReader } from './rag-index-sources.mjs';
 import { createPlaceBookmarks } from './place-bookmarks.mjs';
+import { MAX_ALBUM_VIDEO_BYTES, albumVideoRange, decodeAlbumCaption, isAlbumMp4 } from './album-video.mjs';
 
 async function bodyOf(req, max) {
   check(/^application\/json(?:;|$)/i.test(req.headers['content-type']||''),415);
@@ -332,7 +333,21 @@ export function createLocalApi(options={}) {
     }
     if(path.startsWith('/api/media/') && !post) {
       const {mime,data}=await groups.media(path.slice(11),uid);
-      res.setHeader('Content-Type',mime); res.end(data); return;
+      res.setHeader('Content-Type',mime);
+      if(mime==='video/mp4') {
+        res.setHeader('Accept-Ranges','bytes');
+        const range=albumVideoRange(req.headers.range,data.length);
+        if(range===false) {
+          res.statusCode=416; res.setHeader('Content-Range',`bytes */${data.length}`); res.end(); return;
+        }
+        if(range) {
+          const [start,end]=range;
+          res.statusCode=206;res.setHeader('Content-Range',`bytes ${start}-${end}/${data.length}`);
+          res.setHeader('Content-Length',end-start+1);res.end(data.subarray(start,end+1));return;
+        }
+        res.setHeader('Content-Length',data.length);
+      }
+      res.end(data); return;
     }
     if(path==='/api/ai/status' && !post) {
       consume('ai-status:'+peer,60);
@@ -355,6 +370,25 @@ export function createLocalApi(options={}) {
       return;
     }
     check(uid || path==='/api/rpc/moimin_group_feed',401,'ACCOUNT_CHANGED');
+    if(path==='/api/album/video' && post) {
+      consume('write:'+uid,90);consume('album-video:'+uid,18);consume('album-video-ip:'+peer,36);
+      check(/^video\/mp4(?:;|$)/i.test(req.headers['content-type']||''),415);
+      check(!Number(req.headers['content-length']) || Number(req.headers['content-length'])<=MAX_ALBUM_VIDEO_BYTES,413);
+      const groupId=url.searchParams.get('groupId'), activityId=url.searchParams.get('activityId')||'', uploadId=url.searchParams.get('uploadId');
+      const caption=decodeAlbumCaption(req.headers['x-moimin-caption']);
+      check(typeof groupId==='string' && caption!==null);
+      check(groups.member(groupId,uid),403,'42501');
+      const chunks=[];let size=0;
+      for await(const part of req) {
+        size+=part.length;check(size<=MAX_ALBUM_VIDEO_BYTES,413);chunks.push(part);
+      }
+      const bytes=Buffer.concat(chunks);
+      check(isAlbumMp4(bytes));check(auth.actor(req)?.id===uid,401,'ACCOUNT_CHANGED');
+      const change=await groups.command(user,{p_group_id:groupId,p_action:'album-video',p_data:{activityId,uploadId,caption,bytes}});
+      if(!cloud)broadcast(change);
+      if(cloud)deferTask(()=>groups.collect());
+      res.end('{"ok":true}');return;
+    }
     if(path==='/api/places/bookmarks') {
       consume('place-bookmarks:'+uid,80); consume('place-bookmarks-ip:'+peer,240);
       let result;

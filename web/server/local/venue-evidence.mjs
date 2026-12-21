@@ -142,7 +142,19 @@ export function createVenueEvidence(db, groups, { now = Date.now, publicPlaces }
     const { places, state } = assessmentState(uid, scope);
     const view = readPlaceAssessment(state, uid, scope, places, instant());
     const { group } = room(uid, scope.groupId, scope.activityId);
-    return { ...view, ownPublicRating: Boolean(view.ownReview && activePublication(uid, scope.placeId, view.ownReview.id, view.ownReview.revision)),
+    const posts=all(`SELECT e.id,e.aid,e.payload,(SELECT count(*) FROM media m WHERE m.gid=e.gid AND m.ref='post:'||e.id) photoCount
+      FROM entries e JOIN people p ON p.gid=e.gid AND p.uid=e.author AND p.status='APPROVED'
+      WHERE e.gid=? AND e.kind='posts' AND json_extract(e.payload,'$.category')='REVIEW'
+      AND coalesce(json_extract(e.payload,'$.deleted'),0)=0 ${scope.activityId?'AND e.aid=?':''}
+      AND EXISTS(SELECT 1 FROM json_each(e.payload,'$.placeRatings') r WHERE json_extract(r.value,'$.placeId')=?)
+      ORDER BY e.seq DESC LIMIT 30`,scope.groupId,...(scope.activityId?[scope.activityId]:[]),scope.placeId);
+    const boardReviews=posts.flatMap(row=>{
+      const post=JSON.parse(row.payload);
+      const rating=post.placeRatings?.find(item=>item?.placeId===scope.placeId)?.rating;
+      if(!Number.isInteger(rating)||rating<1||rating>5)return [];
+      return [{id:row.id,activityId:row.aid||'',title:typeof post.title==='string'?post.title:'장소 후기',excerpt:typeof post.body==='string'?post.body.slice(0,180).replace(/[\ud800-\udbff]$/u,''):'',rating,photoCount:row.photoCount}];
+    });
+    return { ...view, boardReviews, ownPublicRating: Boolean(view.ownReview && activePublication(uid, scope.placeId, view.ownReview.id, view.ownReview.revision)),
       canPublishPublicRating: !group.sampleSourceId && eligiblePublicIds(places).has(scope.placeId) };
   }
 

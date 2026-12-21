@@ -1,5 +1,5 @@
 import { createPrivateKey, randomUUID } from 'node:crypto';
-import { createFcmDelivery, validFcmToken } from './fcmDelivery.mjs';
+import { createFcmDelivery, publicAndroidConfig, validFcmToken } from './fcmDelivery.mjs';
 import { allowedPushEndpoint, deliverPush, vapidSigner } from '../../../supabase/functions/moimin-web-push/index.ts';
 
 const names = new Set([
@@ -59,6 +59,7 @@ export function createLocalNotifications(db, options = {}) {
   const settings = pushSettings(options);
   const clock = options.now ?? Date.now;
   const android = createFcmDelivery({ now:clock,onError:options.onError,...options.fcm });
+  const androidConfig=publicAndroidConfig(android,options.fcm?.androidConfig);
   db.exec([
     'CREATE TABLE IF NOT EXISTS moimin_push_devices(',
     ' id TEXT PRIMARY KEY, uid TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,',
@@ -350,7 +351,7 @@ export function createLocalNotifications(db, options = {}) {
 
   return {
     handles: name => names.has(name),
-    config: () => ({ publicKey: settings?.publicKey ?? '' }),
+    config: () => ({ publicKey: settings?.publicKey ?? '', ...(androidConfig&&{android:androidConfig}) }),
     request,
     revokeAccount: uid => removeAccountDevices.run(uid),
     kick() {

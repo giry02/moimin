@@ -102,6 +102,6 @@ docker compose up -d --wait
 
 - TLS를 처리하는 리버스 프록시에서 웹과 `/api`를 같은 도메인으로 연결합니다. 서버에 `MOIMIN_ORIGIN=https://<서비스 도메인>`을 지정합니다. 앱의 계정 서버 주소에도 같은 HTTPS 주소를 사용합니다.
 - `/api/events`는 서버 전송 이벤트 연결입니다. 프록시에서 이 경로의 응답 버퍼링과 캐시를 끄고 읽기 제한 시간을 25초보다 길게 지정합니다.
-- 실제 이메일 가입에는 승인된 약관 JSON, 인증번호 발송 서비스, 서버 전용 토큰이 필요합니다. 별도의 Compose 설정에서 약관 파일을 읽기 전용으로 마운트하고, 컨테이너 안의 경로를 `MOIMIN_POLICIES_FILE`에 지정합니다. Vercel처럼 파일 마운트가 없는 환경에서는 승인된 약관 JSON의 전체 내용을 `MOIMIN_POLICIES_JSON`에 설정합니다. 두 약관 설정 중 하나를 사용합니다. 발송 서비스에는 `MOIMIN_MAIL_URL`과 `MOIMIN_MAIL_TOKEN`을 사용합니다. 카카오 자동차 길찾기 키는 `SPOTLOG_KAKAO_REST_API_KEY`에 설정합니다.
+- 실제 이메일 가입에는 승인된 약관 JSON, 인증번호 발송 서비스, 서버 전용 토큰이 필요합니다. 별도의 Compose 설정에서 약관 파일을 읽기 전용으로 마운트하고, 컨테이너 안의 경로를 `MOIMIN_POLICIES_FILE`에 지정합니다. Vercel처럼 파일 마운트가 없는 환경에서는 승인된 약관 JSON의 전체 내용을 `MOIMIN_POLICIES_JSON`에 설정합니다. 두 약관 설정 중 하나를 사용합니다. 기존 전용 발송 서비스는 `MOIMIN_MAIL_URL`과 `MOIMIN_MAIL_TOKEN`을 사용합니다. Resend에서 발송할 경우 대신 `MOIMIN_RESEND_API_KEY`와 확인된 도메인의 `MOIMIN_MAIL_FROM`을 설정합니다. 카카오 자동차 길찾기 키는 `SPOTLOG_KAKAO_REST_API_KEY`에 설정합니다.
 - `MOIMIN_WEB_PUSH_VAPID_JWK`에 P-256 VAPID 비공개 키 JWK JSON, `MOIMIN_WEB_PUSH_SUBJECT`에 연락 가능한 `mailto:` 또는 HTTPS 주소를 설정하면 웹 푸시를 켤 수 있습니다. 브라우저에서 알림 권한을 허용해야 합니다. 키는 배포 서버에서 관리합니다.
 - `docker compose stop`으로 서비스를 멈춘 뒤 `moimin-data`와 `moimin-photos` 볼륨을 같은 시점으로 백업합니다. 컨테이너를 다시 만들어도 볼륨의 데이터는 유지됩니다. 운영에서는 SQLite 파일 하나에 서버 인스턴스 한 개를 연결합니다.

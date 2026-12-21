@@ -24,7 +24,7 @@ const stopWords = new Set(['뭐', '무엇', '어떤', '어떻게', '알려줘', 
 const topicRules = [
   { question: /언제|날짜|몇\s*시|시간|일정|일시|모이는\s*날/u, source: /(?:\d{1,2}\s*시|\d{1,2}:\d{2}|\d{1,2}월\s*\d{1,2}일|\d{4}-\d{2}-\d{2}|시간\s*미정|날짜\s*미정|일정\s*(?:확정|변경|취소))/u },
   { question: /어디|장소|위치|집결|주소/u, source: /집결|장소|위치|출구|도착|주소|역(?:에서|으로|\s*앞)|만나(?:요|는|자)/u },
-  { question: /준비물|챙겨|가져|준비/u, source: /준비물|챙기|챙겨|가져|준비해|필요해/u },
+  { question: /준비물|챙겨|가져|준비|할\s*일|담당자|기한/u, source: /준비물|챙기|챙겨|가져|준비해|필요해|준비할\s*일|할\s*일|담당자/u },
   { question: /회비|비용|정산|예산|얼마|금액/u, source: /회비|비용|정산|예산|금액|\d[\d,]*\s*원/u },
   { question: /예약|신청|취소|변경|확정/u, source: /예약|신청|취소|변경|확정|미정/u },
 ];
@@ -115,6 +115,14 @@ export function createRoomKnowledge(db, groups, { now = Date.now, generate, venu
     json_extract(payload,'$.meetingPoint') AS meetingPoint,json_extract(payload,'$.status') AS status`;
   const exactAppointment = db.prepare('SELECT ' + fields + ' FROM appointments WHERE gid=? AND id=?');
   const groupAppointments = db.prepare('SELECT ' + fields + ' FROM appointments WHERE gid=? ORDER BY rowid DESC LIMIT 30');
+  const roomTasks = db.prepare(`SELECT w.id,w.share,w.payload,e.payload AS message,
+    CASE WHEN p.uid IS NULL THEN '' WHEN json_extract(c.profile,'$.kind') IN ('HOBBY','GUIDE')
+      THEN coalesce(nullif(p.nickname,''),u.display_name) ELSE u.display_name END AS assigneeName
+    FROM workspace_tools w JOIN clubs c ON c.id=w.gid
+    JOIN entries e ON e.id=w.share AND e.gid=w.gid AND e.aid=w.aid AND e.kind='messages'
+    LEFT JOIN people p ON p.gid=w.gid AND p.uid=w.assignee AND p.status='APPROVED'
+    LEFT JOIN users u ON u.id=p.uid
+    WHERE w.gid=? AND w.aid=? AND w.kind='task' ORDER BY w.rowid DESC LIMIT 100`);
 
   function retrieve(uid, input) {
     const { groupId, activityId, question } = input;
@@ -168,6 +176,26 @@ export function createRoomKnowledge(db, groups, { now = Date.now, generate, venu
       }
     }
     const ranked = evidence.sort((a, b) => b.score - a.score || b.timestamp - a.timestamp).map(({ item }) => item);
+    // A task's latest status lives in workspace_tools, not the original chat text.
+    // Keep its actual share message as the link to the source, and never cross rooms.
+    if (!noticesOnly && !tagged.length) {
+      const taskList = /준비할\s*일|할\s*일|준비\s*사항|체크리스트/u.test(question);
+      const tasks = [];
+      for (const row of roomTasks.all(groupId, activityId)) {
+        let task, message;
+        try { task = JSON.parse(row.payload); message = JSON.parse(row.message); } catch { continue; }
+        if (!identifier(row.share) || !task || !message || message.deleted || message.roomId !== scoped.roomId
+          || message.entity?.type !== 'TASK' || message.entity.id !== row.id || !clean(task.title)) continue;
+        const excerpt = clip([`준비할 일: ${task.title}`, task.completed ? '완료' : '미완료',
+          row.assigneeName ? `담당자 ${row.assigneeName}` : '공동 준비', task.dueDate && `기한 ${task.dueDate}`].filter(Boolean).join(' · '));
+        const item = { id: row.share, kind: 'message', label: '준비할 일', excerpt, ...scoped };
+        const score = relevance(question, item, terms);
+        if (taskList || score) tasks.push({item, score: score + (taskList && !task.completed ? 5 : 0)});
+      }
+      tasks.sort((a,b)=>b.score-a.score);
+      if(taskList) ranked.unshift(...tasks.map(({item})=>item));
+      else ranked.push(...tasks.map(({item})=>item));
+    }
     // Recommendations are requested explicitly. Ordinary historical questions still
     // search the original room records, including existing settlement messages.
     const wantsPlaces = /추천|후보|찾아|고르|어디가|어디로|갈\s*만|갈까|적합/u.test(question)

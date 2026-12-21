@@ -25,7 +25,9 @@ import java.util.regex.Pattern;
 final class NativePush {
     interface Provider {
         String project(Context context);
+        boolean configure(Context context, JSONObject options);
         void token(Context context, Consumer<String> done);
+        void enableAutoInit(Context context);
         void deleteToken(Context context);
     }
 
@@ -51,8 +53,7 @@ final class NativePush {
     }
 
     static boolean available(Context context) {
-        Provider sdk=provider();
-        return sdk!=null && !sdk.project(context).isEmpty();
+        return provider()!=null;
     }
 
     private static SharedPreferences prefs(Context context) {
@@ -88,17 +89,25 @@ final class NativePush {
         Provider sdk=provider();
         NativeAccount.Session session=NativeAccount.current;
         if (sdk==null || session==null) return;
-        String project=sdk.project(activity);
         IO.execute(()->{
             try {
+                String project=sdk.project(activity);
+                if(project.isEmpty()){
+                    JSONObject config=session.pushConfiguration().optJSONObject("android");
+                    if(config==null||!sdk.configure(activity.getApplicationContext(),config)){
+                        message(activity,"운영 서버의 Android 푸시 연결이 준비되면 시스템 알림을 켤 수 있어요. 앱 안의 알림은 계속 이용할 수 있어요.");return;
+                    }
+                    project=sdk.project(activity);
+                }
                 JSONObject status=rpc(activity,session,"status",new JSONObject().put("p_project",project));
                 if (!status.optBoolean("available")) {
                     message(activity,"서버의 Android 푸시 설정이 필요해요.");
                     return;
                 }
+                String configuredProject=project;
                 activity.runOnUiThread(()->{
                     if (NativeAccount.current==session && !activity.isDestroyed()) {
-                        showControls(activity,session,sdk,project);
+                        showControls(activity,session,sdk,configuredProject);
                     }
                 });
             } catch(Exception unavailable) { message(activity,"서버 알림 설정을 불러오지 못했어요."); }
@@ -190,6 +199,7 @@ final class NativePush {
                 }
                 registeredToken=token;
                 prefs(context).edit().putBoolean("enabled",true).putString("actor",session.id).putString("origin",session.origin).apply();
+                sdk.enableAutoInit(context);
                 if (explicit) message(activity,"이 기기의 시스템 알림을 켰어요.");
             } catch(Exception unavailable) {
                 if (explicit) message(activity,"서버 알림을 연결하지 못했어요. 연결 상태를 확인해 주세요.");

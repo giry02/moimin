@@ -16,6 +16,24 @@ public final class PlaceRecommendationTest {
     }
     private static void check(boolean condition,String message){if(!condition)throw new AssertionError(message);System.out.println("PASS "+message);}
     public static void main(String[] args) throws Exception {
+        JSONObject juan=place("juan","CAFE","권장커피","인천 미추홀구 주안동","인천 미추홀구 주안로 1","음식점 > 카페",37.46,126.68);
+        JSONObject outside=place("other","CAFE","권장커피","인천 연수구 송도동","인천 연수구 송도로 1","음식점 > 카페",37.39,126.64);
+        PlaceRecommendation.Criteria byStation=PlaceRecommendation.parse("인천 주안역 권장커피","",rows(juan));
+        expect("station and registered cafe",byStation,rows(juan,outside),"juan");
+        expect("station and live cafe",PlaceRecommendation.parse("인천 주안역 권장커피","",rows()),rows(juan,outside),"juan");
+        check("인천 주안역 권장커피".equals(byStation.searchQuery())&&"인천 권장커피".equals(byStation.retryQuery("CAFE")),"staged station and name query");
+        JSONObject korean=place("dinner","FOOD","성수 저녁","서울 성동구 성수동1가","서울 성동구 서울숲길","음식점 > 한식",37.54,127.04);
+        JSONObject foreign=place("pizza","FOOD","별 식당","서울 성동구 성수동","서울 성동구 서울숲길","음식점 > 양식",37.54,127.04);
+        JSONObject elsewhere=place("outside","FOOD","다른 한식","서울 마포구 서교동","서울 마포구 홍대입구","음식점 > 한식",37.55,126.92);
+        PlaceRecommendation.Criteria mixed=PlaceRecommendation.parse("서울 성수동에서 산책 후 저녁 먹기 좋은 한식 맛집","",rows());
+        expect("walk then Korean dinner",mixed,rows(korean,foreign,elsewhere),"dinner");
+        check("서울 성수동 한식".equals(mixed.searchQuery())&&"서울 성수동 음식점".equals(mixed.retryQuery("FOOD")),"retain neighborhood in second provider query");
+        JSONObject club=new JSONObject().put("region","인천광역시 미추홀구 주안동").put("discovery",new JSONObject().put("district","미추홀구").put("neighborhood","주안동"));
+        check("인천 미추홀구 주안동".equals(NativeAreas.group(club))&&NativeAreas.matches(club,"인천")&&NativeAreas.matches(club,"인천 미추홀구")&&!NativeAreas.matches(club,"인천 미추홀구 주안1동"),"legacy combined area and hierarchical filters");
+        JSONObject coordinates=new JSONObject().put("countryCode","KR").put("lookupSource","coordinates").put("principalSubdivision","서울특별시")
+                .put("city","서울특별시").put("locality","성수동").put("localityInfo",new JSONObject("{\"administrative\":[{\"name\":\"서울특별시\"},{\"name\":\"성동구\"}]}"));
+        check("서울 성동구 성수동".equals(NativeAreas.parse(coordinates,60))&&"서울 성동구".equals(NativeAreas.parse(coordinates,1900)),"GPS area precision");
+        check(NativeAreas.parse(coordinates,20000).isEmpty()&&NativeAreas.parse(coordinates.put("lookupSource","ip"),60).isEmpty(),"reject IP and inaccurate neighborhood");
         JSONObject ediya=place("ediya","CAFE","이디야커피랩","서울 강남구 논현동","서울 강남구 논현로 636","음식점 > 카페 > 커피전문점 > 이디야커피",37.514,127.033);
         JSONObject star=place("star","CAFE","스타벅스 서울역점","서울 중구","서울 중구 한강대로 405","음식점 > 카페 > 커피전문점 > 스타벅스",37.556,126.97);
         JSONObject capsule=place("capsule","CAFE","스타벅스캡슐무인카페 서울역점","서울 중구","서울 중구 한강대로 400","음식점 > 카페 > 무인카페",37.555,126.97);

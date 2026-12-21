@@ -51,8 +51,9 @@ function proposalText(body: string): ChatPlaceProposal | null {
 
 /** Resolve the current room's original proposal. Older messages get a live venue only on an exact, unique public match. */
 export function readChatPlaceProposal(state: TogetherState, actorId: string, roomId: string, message: TogetherMessage, places: readonly Place[]): ChatPlaceProposal | null {
-  if (message.roomId !== roomId || message.deleted || message.entity || message.stickerId || !message.id.startsWith(proposalIdPrefix)
-    || !requestIdPattern.test(message.id.slice(proposalIdPrefix.length))) return null;
+  const localId = message.id.startsWith(proposalIdPrefix) && requestIdPattern.test(message.id.slice(proposalIdPrefix.length));
+  const serverCard = !!message.placeProposal?.publicPlaceId && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/iu.test(message.id);
+  if (message.roomId !== roomId || message.deleted || message.entity || message.stickerId || !(localId || serverCard)) return null;
   const originals = state.messages.filter(item => item.id === message.id);
   const original = originals[0];
   if (originals.length !== 1 || original.roomId !== roomId || original.deleted || original.entity || original.stickerId) return null;

@@ -153,6 +153,9 @@ public final class MainActivity extends NativeUi {
         if (account!=null) shared=new SharedRooms(this, account, community);
         io.execute(()->{try{model=new KoreanSearch(getAssets());}catch(Exception error){android.util.Log.w("Moimin","Local model unavailable",error);}});
         region=prefs.getString("region","");district=prefs.getString("district","");
+        String[] savedArea=NativeAreas.format(region,district).split(" ",2);
+        region=savedArea[0];district=savedArea.length>1?savedArea[1]:"";
+        if(shared!=null)shared.applyArea(NativeAreas.format(region,district));
         if(signedIn()){
             if (saved!=null && !accountScope.equals(saved.getString("scope"))) saved=null;
             route=saved==null?"home":saved.getString("route","home");
@@ -325,7 +328,7 @@ public final class MainActivity extends NativeUi {
             runOnUiThread(() -> toast("이 기기에서 로그인 상태를 저장하지 못했어요."));
         }
     }
-    @Override protected void onStop(){started=false;if(shared!=null)shared.stop();if(recommendationLocation!=null)recommendationLocation.cancelLookup();super.onStop();}
+    @Override protected void onStop(){started=false;if(shared!=null)shared.stop();if(recommendationLocation!=null)recommendationLocation.cancelLookup();if(regionPending!=null&&regionLookup!=null)regionPending.cancel();super.onStop();}
     @Override protected void onDestroy(){
         if (accountPending != null) accountPending.dismiss();
         if (regionPending != null) regionPending.dismiss();
@@ -448,7 +451,11 @@ public final class MainActivity extends NativeUi {
                 });
             }),MATCH,WRAP);
             page.addView(link("비밀번호 찾기", GRAY, () -> recoverPassword(email)), MATCH, WRAP);
-            if (oauth != null) oauth.render(page);
+            if (oauth != null) {
+                oauth.render(page);
+                gap(page,12);
+                page.addView(btn("회원가입",false,oauth::signup),MATCH,WRAP);
+            }
             gap(page,8);
             page.addView(txt("공개 모임, 약속 대화와 게시판을 함께 사용해요.",13,GRAY,false));
             gap(page,16);
@@ -906,8 +913,7 @@ public final class MainActivity extends NativeUi {
 
     private boolean matchesGroupFilter(JSONObject group){
         JSONObject filters = obj(group, "discovery");
-        return (region.isEmpty() || group.optString("region").equals(region))
-            && (district.isEmpty() || filters.optString("district").equals(district))
+        return NativeAreas.matches(group,region+" "+district)
             && (topic.isEmpty() || has(filters.optJSONArray("topics"), topic))
             && (subtopic.isEmpty() || has(filters.optJSONArray("subtopics"), subtopic));
     }
@@ -991,7 +997,7 @@ public final class MainActivity extends NativeUi {
         if(first)page.addView(txt("아직 잡힌 약속이 없어요.",15,GRAY,false));
     }
     String currentRegionLabel() {
-        return !district.isEmpty() ? district : !region.isEmpty() ? region : "내 동네";
+        return !district.isEmpty() ? district.substring(district.lastIndexOf(' ')+1) : !region.isEmpty() ? region : "내 동네";
     }
     void openRegionSettings() { pickRegion(true); }
     private void pickRegion(boolean home){
@@ -1020,7 +1026,8 @@ public final class MainActivity extends NativeUi {
                 runOnUiThread(() -> {
                     if (!finishRegionProgress(pending)) return;
                     if (!isDestroyed() && source.equals(route) && NativeAccount.current == session) {
-                        toast("지역을 불러오지 못했어요. 연결을 확인해 주세요.");
+                        toast("모임 지역을 불러오지 못해 기본 지역을 표시해요.");
+                        showRegionPicker(true,Collections.emptyList());
                     }
                 });
             }
@@ -1033,22 +1040,71 @@ public final class MainActivity extends NativeUi {
         return true;
     }
     private void showRegionPicker(boolean home, List<JSONObject> groups){
-        LinkedHashSet<String> areas=new LinkedHashSet<>();areas.add("전체 지역");
-        for(JSONObject g:groups)if(!g.optString("region").isEmpty())areas.add(g.optString("region"));
-        ArrayList<String> list=new ArrayList<>(areas);
-        NativeDialogs.builder(this).setTitle(home?"내 동네 설정":"지역 선택").setItems(list.toArray(new String[0]),(d,i)->{
-            if(i==0){chooseRegion("","",home);return;}
-            String selected=list.get(i);
-            ArrayList<String> districts=new ArrayList<>();districts.add(selected+" 전체");
-            for(JSONObject group:groups)if(group.optString("region").equals(selected)){
-                String label=obj(group,"discovery").optString("district");if(!label.isEmpty()&&!districts.contains(label))districts.add(label);
+        showRegionChoices(groups,home?"내 동네 설정":"지역 선택",area->{
+            String[] parts=area.split(" ",2);
+            chooseRegion(parts[0],parts.length>1?parts[1]:"",home);
+        });
+    }
+    void showRegionChoices(List<JSONObject> groups,String title,Consumer<String> selected){
+        Set<String> areas=new TreeSet<>();
+        for(JSONObject group:groups)areas.add(NativeAreas.group(group));
+        areas.add(NativeAreas.format(region,district));
+        regionLevel(areas,title,"",selected);
+    }
+    private void regionLevel(Set<String> areas,String title,String parent,Consumer<String> selected){
+        List<String> labels=NativeAreas.children(areas,parent);
+        if(labels.isEmpty()&&!parent.isEmpty()){selected.accept(parent);return;}
+        if(parent.isEmpty())labels.add(0,"현재 위치로 찾기");
+        labels.add(0,parent.isEmpty()?"전체 지역":parent+" 전체");
+        NativeDialogs.builder(this).setTitle(parent.isEmpty()?title:parent).setItems(labels.toArray(new String[0]),(d,i)->{
+            if(i==0){selected.accept(parent);return;}
+            if(parent.isEmpty()&&i==1){
+                NativeDialogs.builder(this).setTitle("현재 위치로 동네 찾기")
+                    .setMessage("동네 이름을 확인하려고 위도·경도를 BigDataCloud에 한 번 전송해요. 제공업체는 위치와 IP를 익명화해 위치 데이터 품질 개선에 사용해요. 앱에는 정밀 좌표를 저장하지 않아요.")
+                    .setPositiveButton("동의하고 찾기",(dialog,which)->locateRegion(selected)).setNegativeButton("취소",null).show();
+                return;
             }
-            NativeDialogs.builder(this).setTitle(selected).setItems(districts.toArray(new String[0]),(sheet,index)->chooseRegion(selected,index==0?"":districts.get(index),home)).show();
-        }).show();
+            regionLevel(areas,title,(parent+" "+labels.get(i)).trim(),selected);
+        }).setNegativeButton("취소",null).show();
+    }
+    private NativePlaceDistance regionLookup;
+    private void locateRegion(Consumer<String> selected){
+        if(regionPending!=null)return;
+        NativeAccount.Session session=account;
+        String source=route;
+        AlertDialog pending=progressDialog("현재 위치에서 동네를 찾고 있어요…",true);
+        regionPending=pending;
+        NativePlaceDistance lookup=new NativePlaceDistance(this);regionLookup=lookup;
+        pending.setOnDismissListener(d->{
+            lookup.cancelLookup();
+            if(regionPending==pending)regionPending=null;
+            if(regionLookup==lookup)regionLookup=null;
+            if(recommendationLocation==lookup)recommendationLocation=null;
+        });
+        Runnable failed=()->{if(finishRegionProgress(pending))toast("현재 동네를 확인하지 못했어요. 위치 권한을 확인하거나 직접 선택해 주세요.");};
+        lookup.requestRegion(pending.getWindow().getDecorView(),location->{
+            if(regionPending!=pending||!pending.isShowing())return;
+            io.execute(()->{
+                try{
+                    String area=NativeAreas.lookup(location.getLatitude(),location.getLongitude(),location.getAccuracy());
+                    if(area.isEmpty()){runOnUiThread(failed);return;}
+                    runOnUiThread(()->{
+                        if(!finishRegionProgress(pending)||!source.equals(route)||session!=account)return;
+                        NativeDialogs.builder(this).setTitle("이 지역이 맞나요?")
+                            .setMessage(area+"\n\n위치 오차 약 "+Math.round(location.getAccuracy())+"m · BigDataCloud")
+                            .setPositiveButton("이 지역 선택",(dialog,which)->{if(source.equals(route)&&session==account)selected.accept(area);})
+                            .setNegativeButton("취소",null).show();
+                    });
+                }catch(Exception unavailable){runOnUiThread(failed);}
+            });
+        },failed);
     }
     private void chooseRegion(String reg,String dist,boolean home){
         region=reg;district=dist;
-        if(home)prefs.edit().putString("region",reg).putString("district",dist).apply();
+        if(home){
+            prefs.edit().putString("region",reg).putString("district",dist).apply();
+            if(shared!=null)shared.applyArea(NativeAreas.format(reg,dist));
+        }
         if(!home)search="";refresh();
     }
     String placeLabel(JSONObject place){return PlaceRecommendation.displayLabel(place);}

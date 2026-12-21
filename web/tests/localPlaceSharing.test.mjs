@@ -80,6 +80,15 @@ test('local members share place lists, appointments, waitlists and repeated occu
   await place(other, 'ADD_CANDIDATE', 1, { placeId: beach.id }, 403);
   await place(owner, 'ADD_CANDIDATE', 1, { placeId: beach.id }, 404, 'other-club');
   await place(member, 'ADD_CANDIDATE', 1, { placeId: beach.id, groupId: 'other-club' });
+  await place(member, 'ADD_CANDIDATE', 1, { placeId: beach.id });
+  await place(member, 'ADD_CANDIDATE', 2, { placeId: beach.id });
+  for(const account of [member,owner]){
+    const workspace=(await request('rpc/moimin_workspace_feed',{p_group_id:gid,p_activity_id:aid},account)).body;
+    assert.equal(workspace.messages.length,1);
+    assert.equal(workspace.messages[0].roomId,'activity:'+aid);
+    assert.deepEqual(workspace.messages[0].placeProposal,{name:beach.name,publicPlaceId:beach.id});
+    assert.equal(workspace.messages[0].body,'장소 제안 · '+beach.name);
+  }
   assert.deepEqual((await readActivity(owner)).placeCandidateIds, [beach.id]);
   assert.equal(await readActivity(other), undefined);
   await place(member, 'ADD_CANDIDATE', 1, { placeId: cafe.id }, 409);
@@ -106,8 +115,19 @@ test('local members share place lists, appointments, waitlists and repeated occu
   assert.equal(final.venuePlaceId, undefined);
   assert.equal(final.lat, undefined);
   assert.deepEqual((await readGroup(owner)).interestPlaceIds, []);
-  await command(owner, 'appointment-status', { activityId: aid, revision: 8, status: 'CANCELLED' });
-  await place(owner, 'ADD_STOP', 9, { placeId: cafe.id }, 403);
+  const target={dayId:firstDay.dayId,visitId:final.journey.days[0].places[0].visitId};
+  await place(member,'SET_STOP_TIME',8,{...target,time:'10:45'},403);
+  await place(owner,'SET_STOP_TIME',8,{...target,time:'25:00'},400);
+  await place(owner,'SET_STOP_TIME',8,{...target,time:'10:45'});
+  const nextDate=new Date(Date.parse(date)+86400000).toISOString().slice(0,10);
+  await command(owner,'edit-appointment',{activityId:aid,revision:9,title:'일요일 해운대',date:nextDate,startTime:'09:30'});
+  const modified=await readActivity(member);
+  assert.equal(modified.journey.days[0].date,nextDate);
+  assert.equal(modified.journey.days[0].places[0].time,'10:45');
+  await place(owner,'SET_STOP_TIME',10,{...target,time:''});
+  assert.equal((await readActivity(member)).journey.days[0].places[0].time,undefined);
+  await command(owner, 'appointment-status', { activityId: aid, revision: 11, status: 'CANCELLED' });
+  await place(owner, 'ADD_STOP', 12, { placeId: cafe.id }, 403);
 
   const repeatSourceId = 'weekly-meeting';
   await command(owner, 'create-appointment', { id: repeatSourceId, title: '주간 산책', kind: 'MEETUP', date, capacity: 1 });

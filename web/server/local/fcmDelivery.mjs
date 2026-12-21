@@ -11,6 +11,23 @@ export function validFcmToken(value) {
   return typeof value === 'string' && tokenPattern.test(value);
 }
 
+/** Only Firebase's public Android client options cross the API boundary. The
+ * FCM delivery credential remains separate and must match the same project. */
+export function publicAndroidConfig(delivery, config = process.env.MOIMIN_FCM_ANDROID_CONFIG_JSON) {
+  if(!delivery || !config) return null;
+  try {
+    const value=typeof config==='string'?JSON.parse(config):config;
+    const projectId=value.project_info?.project_id;
+    const senderId=String(value.project_info?.project_number || '');
+    const clients=(value.client || []).filter(item=>item?.client_info?.android_client_info?.package_name==='kr.moimin.android.account');
+    if(clients.length!==1 || projectId!==delivery.project || !projectPattern.test(projectId) || !/^\d{6,20}$/.test(senderId))return null;
+    const appId=clients[0].client_info.mobilesdk_app_id,apiKey=clients[0].api_key?.[0]?.current_key;
+    if(typeof appId!=='string'||!new RegExp(`^1:${senderId}:android:[0-9a-f]{10,64}$`).test(appId)
+      ||typeof apiKey!=='string'||!/^AIza[A-Za-z0-9_-]{30,80}$/.test(apiKey))return null;
+    return {projectId,senderId,appId,apiKey,packageName:'kr.moimin.android.account'};
+  }catch{return null;}
+}
+
 /** OAuth exchange and FCM requests use fixed Google origins. Tokens never leave the process except to FCM. */
 export function createFcmDelivery(options = {}) {
   const path = options.serviceAccountFile ?? process.env.MOIMIN_FCM_SERVICE_ACCOUNT_FILE;

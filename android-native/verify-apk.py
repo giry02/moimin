@@ -9,23 +9,24 @@ from urllib.parse import urlsplit
 import zipfile
 
 variants = {
-    'default': ('kr.moimin.android.nativeapp', 28, '1.1.27'),
-    'local-qa': ('kr.moimin.android.localqa', 28, '1.1.27'),
-    'local-account': ('kr.moimin.android.localaccount', 28, '1.1.27'),
-    'account': ('kr.moimin.android.account', 28, '1.1.27'),
+    'default': ('kr.moimin.android.nativeapp', 29, '1.1.28'),
+    'local-qa': ('kr.moimin.android.localqa', 29, '1.1.28'),
+    'local-account': ('kr.moimin.android.localaccount', 29, '1.1.28'),
+    'account': ('kr.moimin.android.account', 29, '1.1.28'),
 }
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('apk', type=Path, nargs='?', default=Path(__file__).parent / 'build' / '스팟인모임-네이티브-1.1.27.apk')
+parser.add_argument('apk', type=Path, nargs='?', default=Path(__file__).parent / 'build' / '스팟인모임-네이티브-1.1.28.apk')
 parser.add_argument('--variant', choices=variants, default='default')
 parser.add_argument('--aapt2', type=Path, help='also check the Android manifest using build-tools/aapt2')
 parser.add_argument('--require-kakao', action='store_true', help='require the native Kakao SDK and registered client-key resource')
 parser.add_argument('--require-fcm', action='store_true', help='require native Firebase Messaging SDK and application config')
+parser.add_argument('--require-runtime-fcm', action='store_true', help='require Firebase SDK with authenticated runtime client configuration')
 parser.add_argument('--require-ocr', action='store_true', help='require native offline Korean receipt recognition')
 parser.add_argument('--api-origin', help='verify the precise deployed API origin embedded in the APK')
 args = parser.parse_args()
 loopback = args.variant in ('local-qa', 'local-account')
 account_only = args.variant in ('account', 'local-account')
-if (args.require_kakao or args.require_fcm) and not args.aapt2:
+if (args.require_kakao or args.require_fcm or args.require_runtime_fcm) and not args.aapt2:
     parser.error('--require-kakao and --require-fcm need --aapt2')
 
 def dump(*options):
@@ -113,9 +114,11 @@ with zipfile.ZipFile(args.apk) as package:
             assert any(klass in dex for dex in dexes)
         for abi in ('arm64-v8a', 'armeabi-v7a'):
             assert f'lib/{abi}/libK3fAndroid.so' in names
-    if args.require_fcm:
+    if args.require_fcm or args.require_runtime_fcm:
         for klass in (b'Lkr/moimin/android/FirebasePushProvider;', b'Lkr/moimin/android/MoiminFirebaseMessagingService;', b'Lcom/google/firebase/messaging/FirebaseMessaging;'):
             assert any(klass in dex for dex in dexes)
+    if args.require_runtime_fcm:
+        assert any(b'Lkr/moimin/android/MoiminFirebaseApplication;' in dex for dex in dexes)
     if args.require_ocr:
         for klass in (b'Lkr/moimin/android/KoreanReceiptTextRecognizer;', b'Lcom/google/mlkit/vision/text/korean/KoreanTextRecognizerOptions;'):
             assert any(klass in dex for dex in dexes)
@@ -151,11 +154,14 @@ if args.aapt2:
         assert key_resource, 'Kakao native client key resource missing'
         metadata = re.search(r'E: meta-data[^\n]*\n\s*A: [^\n]*kr\.moimin\.android\.KAKAO_NATIVE_APP_KEY[^\n]*\n\s*A: [^\n]*android:value[^\n]*=@' + re.escape(key_resource.group(1)), manifest)
         assert metadata, 'Kakao key metadata missing'
-    if args.require_fcm:
+    if args.require_fcm or args.require_runtime_fcm:
         assert "uses-permission: name='android.permission.POST_NOTIFICATIONS'" in badging
-        for resource in ('google_app_id', 'google_api_key', 'project_id', 'gcm_defaultSenderId'):
-            assert re.search(r'^\s*resource 0x[0-9a-f]+ string/' + re.escape(resource) + r'\s*$', resources, re.M), 'Firebase SDK configuration missing'
+        if args.require_fcm:
+            for resource in ('google_app_id', 'google_api_key', 'project_id', 'gcm_defaultSenderId'):
+                assert re.search(r'^\s*resource 0x[0-9a-f]+ string/' + re.escape(resource) + r'\s*$', resources, re.M), 'Firebase SDK configuration missing'
+        if args.require_runtime_fcm:
+            assert 'kr.moimin.android.MoiminFirebaseApplication' in manifest
         assert 'kr.moimin.android.MoiminFirebaseMessagingService' in manifest
         assert 'com.google.firebase.MESSAGING_EVENT' in manifest
 
-print(f'PASS {args.variant} native code, account, routes and configuration' + (', Kakao SDK' if args.require_kakao else '') + (', Firebase Messaging SDK' if args.require_fcm else '') + (', offline Korean receipt OCR' if args.require_ocr else ''))
+print(f'PASS {args.variant} native code, account, routes and configuration' + (', Kakao SDK' if args.require_kakao else '') + (', Firebase Messaging SDK' if args.require_fcm or args.require_runtime_fcm else '') + (', offline Korean receipt OCR' if args.require_ocr else ''))

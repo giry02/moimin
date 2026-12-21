@@ -301,7 +301,10 @@ final class NativeBusinessSearch {
     }
 
     private JSONObject searchPage(PlaceRecommendation.Criteria criteria,String kind,int page) throws Exception {
-        JSONObject request=new JSONObject().put("query",criteria.searchQuery(kind)).put("category",providerCategory(kind)).put("page",page);
+        return searchPage(criteria,kind,page,criteria.searchQuery(kind));
+    }
+    private JSONObject searchPage(PlaceRecommendation.Criteria criteria,String kind,int page,String query) throws Exception {
+        JSONObject request=new JSONObject().put("query",query).put("category",providerCategory(kind)).put("page",page);
         if(criteria.hasOrigin()){
             request.put("lat",criteria.originLat).put("lng",criteria.originLng).put("sort","distance");
             if(criteria.radiusKm>0 && criteria.radiusKm<=20)request.put("radius",Math.max(1,(int)Math.round(criteria.radiusKm*1000)));
@@ -344,6 +347,14 @@ final class NativeBusinessSearch {
                 // Inspect a second genuine page if the first page did not contain enough matching places.
                 for(int i=0;i<Math.min(extraPages.size(),2)&&ranked.size()<5;i++){
                     collectCandidates(searchPage(criteria,extraPages.get(i),2),candidates);
+                    ranked=app.rankBusinesses(criteria,new ArrayList<>(candidates.values()));
+                }
+                // Vary the provider keywords only. Re-check the original neighborhood, cuisine,
+                // station, name and distance constraints on every result from the second query.
+                if(ranked.isEmpty())for(String kind:kinds){
+                    String retry=criteria.retryQuery(kind);
+                    if(retry.isEmpty()||retry.equals(criteria.searchQuery(kind)))continue;
+                    collectCandidates(searchPage(criteria,kind,1,retry),candidates);
                     ranked=app.rankBusinesses(criteria,new ArrayList<>(candidates.values()));
                 }
                 final List<JSONObject> matches=ranked;

@@ -9,6 +9,18 @@ import test from 'node:test';
 import { createAuth } from '../server/local/auth.mjs';
 import { createGroups } from '../server/local/groups.mjs';
 import { createLocalNotifications } from '../server/local/notifications.mjs';
+import { publicAndroidConfig } from '../server/local/fcmDelivery.mjs';
+
+test('Android runtime configuration exposes only the matching public Firebase client',()=>{
+  const config={project_info:{project_id:'moimin-test',project_number:'123456789'},client:[{client_info:{android_client_info:{package_name:'kr.moimin.android.account'},mobilesdk_app_id:'1:123456789:android:0123456789abcdef'},api_key:[{current_key:'AIza'+ 'a'.repeat(35)}]}],private_key:'must never be returned'};
+  const result=publicAndroidConfig({project:'moimin-test'},config);
+  assert.equal(result.projectId,'moimin-test');assert.equal(result.packageName,'kr.moimin.android.account');
+  assert.equal(result.senderId,'123456789');assert.equal(result.appId,config.client[0].client_info.mobilesdk_app_id);
+  assert(!JSON.stringify(result).includes('private_key'));
+  assert.equal(publicAndroidConfig({project:'other-project'},config),null);
+  assert.equal(publicAndroidConfig(null,config),null);
+  assert.equal(publicAndroidConfig({project:'moimin-test'},{...config,client:[]}),null);
+});
 import { createLocalApi } from '../server/local/server.mjs';
 import { createEmptyState } from '../src/together/model.ts';
 import { selectConversationNotifications } from '../src/together/conversationNotifications.ts';
@@ -55,7 +67,7 @@ async function setup(t, options = {}) {
 test('local push validates providers, scopes devices, mutes per room and never sends private payloads', async t => {
   const { privateKey } = generateKeyPairSync('ec',{ namedCurve:'prime256v1' });
   const sent = [];
-  let now = Date.now() + 2000;
+  let now = Date.now() + 60_000;
   let status = 201;
   const { db, notifications, owner, member, pending, action } = await setup(t, {
     vapidJwk: privateKey.export({ format:'jwk' }), subject: 'mailto:notify@example.test', now: () => now,

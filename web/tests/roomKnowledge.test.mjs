@@ -125,6 +125,26 @@ test('generic recent notice queries return actual notices even without the word 
   const groupRecent = await read(owner, '최신 공지사항 보여줘', '', 'retrieve');
   assert.deepEqual(groupRecent.evidence.map(e => e.id), [groupNotice]);
 });
+test('preparation question retrieves current task records and their exact scoped share messages', async t => {
+  const { account, command, read } = await fixture(t, { modelUrl: '' });
+  const owner = await account('owner');
+  await command(owner, 'publish', group);
+  const aid = 'task-activity', otherAid = 'other-task-activity';
+  await command(owner, 'create-appointment', { id: aid, title: '송년회', kind: 'MEETUP' });
+  await command(owner, 'create-appointment', { id: otherAid, title: '별도 약속', kind: 'MEETUP' });
+  const due = randomUUID(), dueShare = randomUUID(), done = randomUUID(), doneShare = randomUUID();
+  await command(owner, 'create-task', { id: due, messageId: dueShare, activityId: aid, title: '카페 예약 시간 확인', dueDate: '2026-12-26', assigneeId: owner.id });
+  await command(owner, 'create-task', { id: done, messageId: doneShare, activityId: aid, title: '식당 인원 확인' });
+  await command(owner, 'task-completion', { id: done, activityId: aid, completed: true });
+  await command(owner, 'create-task', { id: randomUUID(), messageId: randomUUID(), activityId: otherAid, title: '다른 방 비밀 준비' });
+  const result = await read(owner, '준비할 일?', aid, 'retrieve');
+  assert.deepEqual(result.evidence.slice(0, 2).map(item => item.id), [dueShare, doneShare]);
+  assert.match(result.evidence[0].excerpt, /카페 예약 시간 확인.*미완료.*2026-12-26/);
+  assert.match(result.evidence[1].excerpt, /식당 인원 확인.*완료/);
+  assert(result.evidence.every(item=>item.groupId===groupId&&item.activityId===aid));
+  assert.doesNotMatch(JSON.stringify(result), /다른 방 비밀/);
+});
+
 test('bounded indexed scan, result count, per-excerpt size and room rate limit', async t => {
   const { db, account, command, read, knowledge } = await fixture(t, { modelUrl: '' });
   const owner = await account('owner');

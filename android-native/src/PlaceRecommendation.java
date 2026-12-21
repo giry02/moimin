@@ -11,6 +11,8 @@ final class PlaceRecommendation {
     private static final Map<String,String> REGIONS=new LinkedHashMap<>();
     private static final Map<String,String> KIND_LABELS=new LinkedHashMap<>();
     private static final Map<String,List<String>> DISTRICTS=new LinkedHashMap<>();
+    private static final Map<String,Term> TERM_LOOKUP=new HashMap<>();
+    private static final Pattern NON_WORD=Pattern.compile("[^\\p{L}\\p{N}]");
     private static final Pattern WORD=Pattern.compile("[\\p{L}\\p{N}][\\p{L}\\p{N}'’.-]*");
     private static final Pattern LEGAL_PART=Pattern.compile("[가-힣0-9·.]{1,30}(?:시|군|구|읍|면|동|리|가|동\\d+가)");
     private static final Pattern LEGAL_DONG=Pattern.compile("^([가-힣]+동)\\d+가$");
@@ -123,6 +125,7 @@ final class PlaceRecommendation {
         for(String row:REGION_ROWS){String[] parts=row.split(" ");for(String value:parts)REGIONS.put(value,parts[0]);}
         for(String row:DISTRICT_ROWS){String[] parts=row.split(" ");DISTRICTS.put(parts[0],Arrays.asList(parts).subList(1,parts.length));}
         for(String[] row:KIND_WORDS)KIND_LABELS.put(row[0],row[1]);
+        for(Term term:TERMS)for(String alias:term.aliases)TERM_LOOKUP.putIfAbsent(alias,term);
     }
 
     static final class Criteria {
@@ -151,12 +154,19 @@ final class PlaceRecommendation {
             if(query.isEmpty()&&!kinds.isEmpty()){List<String> labels=new ArrayList<>();for(String kind:kinds)labels.add(KIND_LABELS.get(kind));query=String.join(" ",labels);}
             return query;
         }
-        String searchQuery(String kind){
+        String searchQuery(String kind){return searchQuery(kind,false);}
+        String retryQuery(String kind){return searchQuery(kind,true);}
+        private boolean stationContext(Term term){
+            return terms.size()>1 && term.label.matches("[가-힣]{2,}역") && !term.exactName;
+        }
+        private String searchQuery(String kind,boolean retry){
             List<String> parts=new ArrayList<>();if(!regionLabel.isEmpty())parts.add(regionLabel);
-            for(Term term:terms)if(kind.isEmpty()||term.kind.isEmpty()||kind.equals(term.kind)||kinds.size()<2)parts.add(term.label);
+            for(Term term:terms)if(stationContext(term)&&!retry)parts.add(term.label);
+            for(Term term:terms)if(!stationContext(term)&&(kind.isEmpty()||term.kind.isEmpty()||kind.equals(term.kind)||kinds.size()<2))parts.add(term.label);
             String label=KIND_LABELS.get(kind);
             if(parts.size()==(regionLabel.isEmpty()?0:1)&&label!=null)parts.add(label);
             else if(parts.isEmpty()&&label!=null)parts.add(label);
+            if(retry && "FOOD".equals(kind) && terms.size()==1 && !terms.get(0).exactName && !terms.get(0).brand && !regionLabel.isEmpty())return regionLabel+" 음식점";
             String result=String.join(" ",parts).trim();return result.length()>100?result.substring(0,100):result;
         }
         String summary(){
@@ -191,6 +201,9 @@ final class PlaceRecommendation {
         String localityText=text.replaceAll("(?:1\\s*인(?:당)?|인당|총)\\s*예산(?=\\s|$)"," ")
             .replaceAll("예산\\s*(?:은|이|을|으로)?(?=\\s*[\\d,]+(?:[.]\\d+)?\\s*(?:만|천)?\\s*원)"," ");
         String cleaned=RADIUS.matcher(localityText).replaceAll(" ").replaceAll("\\d+\\s*박\\s*\\d+\\s*일", " ").replaceAll("\\d+(?:[.]\\d+)?\\s*(?:만원|천원|원|명|인|개|곳|군데|분|시|일|차|박)(?:이서|끼리|에게|은|는|이|가|을|를|과|와)?(?=$|[\\s.,!?]|이내|이상|정도)"," ");
+        // "산책 후 저녁 먹기 좋은 한식 맛집" asks for a restaurant. An explicit list such as
+        // "산책과 한식 맛집" still requests both kinds of stop.
+        if(MEAL_INTENT.matcher(cleaned).find())cleaned=cleaned.replaceAll("산책(?:을)?\\s*(?:한\\s*)?(후에?|뒤에?)\\s+"," ");
         List<String> raw=tokens(cleaned);List<String> words=new ArrayList<>();for(String token:raw)words.add(stripParticle(token));
         boolean[] used=new boolean[words.size()];
         LinkedHashSet<String> regions=new LinkedHashSet<>();
@@ -222,9 +235,10 @@ final class PlaceRecommendation {
         if(region.isEmpty()&&(inferredRegions.size()>1||ambiguousLocality))issue="검색할 시·도를 한 곳으로 좁혀 주세요.";
         if(!region.isEmpty())for(String locality:localities){Set<String> known=owners.get(localityKey(locality));if(known!=null&&!known.contains(region))issue="지역과 동네가 서로 달라요. 지역을 확인해 주세요.";}
         Map<String,Term> exactNames=new LinkedHashMap<>();
+        String searchKey=compact(String.join("",words));
         for(JSONObject place:catalog){
             String name=normalized(place.optString("name")),key=compact(name);
-            if(place.optBoolean("personal")||key.length()<3||REGIONS.containsKey(name)||ORDINARY.contains(name)||isKindOrTerm(key))continue;
+            if(place.optBoolean("personal")||key.length()<3||!searchKey.contains(key)||REGIONS.containsKey(name)||ORDINARY.contains(name)||isKindOrTerm(key))continue;
             String kind=recommendationKind(place);if(!KIND_LABELS.containsKey(kind))kind="";
             Term previous=exactNames.get(key);
             if(previous!=null&&!previous.kind.equals(kind))kind="";
@@ -255,6 +269,7 @@ final class PlaceRecommendation {
         }
         for(int i=0;i<words.size();i++)if(!used[i]){
             String word=words.get(i);
+            if(word.matches("먹기|먹으러|들르기|마시기|산책한|식사하기"))continue;
             if(word.length()<2||ORDINARY.contains(word)||AMENITIES.matcher(word).find()||word.matches("[0-9.]+")||word.matches("(?:추천|찾아|알려|보여|골라|좋|갈|가고|회식|데이트|모임|약속|친구|가족|가능|원하는|먹고|마실|먹을|가볼|싶|있는|하자).*")||word.matches("가는|가서|가기|가려는|들르는|들러서|들르고|마시고|마시는|먹는|즐기는|즐기고"))continue;
             // Non-generic tokens are actual requested names/keywords, never replaced by semantic similarity alone.
             String key=compact(word);boolean branchName=false;
@@ -410,6 +425,12 @@ final class PlaceRecommendation {
             double score=0;boolean match=true;
             for(Term term:criteria.terms){
                 if(criteria.kinds.size()>1&&!term.kind.isEmpty()&&!term.kind.equals(kind))continue;
+                if(criteria.stationContext(term)){
+                    String stem=term.label.substring(0,term.label.length()-1);
+                    String evidence=name+" "+place.optString("area")+" "+place.optString("address");
+                    if(!Pattern.compile("(?:^|\\s)"+Pattern.quote(stem)+"(?:역|동|[0-9]+동|로|길|대로|\\s|$)").matcher(evidence).find()){match=false;break;}
+                    continue;
+                }
                 if(!termMatchesPlace(term,place,name,content,category)){match=false;break;}
                 score+=term.matches(name,name,"")?5:2;
             }
@@ -427,15 +448,18 @@ final class PlaceRecommendation {
         return result;
     }
 
+    static String cityName(String word){return REGIONS.getOrDefault(normalized(word),"");}
+    static Set<String> cities(){return Collections.unmodifiableSet(DISTRICTS.keySet());}
+    static List<String> districts(String city){return Collections.unmodifiableList(DISTRICTS.getOrDefault(city,Collections.emptyList()));}
     private static String normalized(String text){return Normalizer.normalize(text==null?"":text,Normalizer.Form.NFKC).toLowerCase(Locale.ROOT).trim();}
-    private static String compact(String text){return normalized(text).replaceAll("[^\\p{L}\\p{N}]","");}
+    private static String compact(String text){return NON_WORD.matcher(normalized(text)).replaceAll("");}
     private static List<String> tokens(String text){List<String> result=new ArrayList<>();Matcher matcher=WORD.matcher(text);while(matcher.find())result.add(matcher.group());return result;}
     private static String stripParticle(String word){
         if(REGIONS.containsKey(word)||LEGAL_PART.matcher(word).matches()||ORDINARY.contains(word)||!kindForWord(word).isEmpty()||findTerm(word)!=null)return word;
         return word.length()>2?word.replaceFirst(PARTICLES,""):word;
     }
     private static String kindForWord(String token){for(String[] row:KIND_WORDS)for(int i=1;i<row.length;i++)if(row[i].equals(token))return row[0];return "";}
-    private static Term findTerm(String word){for(Term term:TERMS)if(term.matchesQuery(word))return term;return null;}
+    private static Term findTerm(String word){return TERM_LOOKUP.get(compact(word));}
     private static boolean isKindOrTerm(String word){return !kindForWord(word).isEmpty()||findTerm(word)!=null;}
     private static boolean negativeNext(List<String> words,int index){return index<words.size()&&words.get(index).matches("말고|빼고|제외|제외해|제외하고|아닌|없이");}
     private static String localityKey(String token){

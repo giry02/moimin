@@ -12,6 +12,21 @@ const gid='cloud-media-test';
 const group={revision:0,name:'동네 책방',kind:'HOBBY',region:'부산',introduction:'책을 같이 읽어요.',cover:photo,publicActivities:[],
   discovery:{topics:['BOOK'],district:'',style:'NEIGHBORHOOD',recruitment:'OPEN',welcome:'',joinGuide:'',joinMode:'DIRECT'}};
 
+test('private cloud media accepts short MP4 video tracks but rejects oversized or disguised objects',async()=>{
+  const box=(type,body)=>{const header=Buffer.alloc(8);header.writeUInt32BE(8+body.length);header.write(type,4,'ascii');return Buffer.concat([header,body]);};
+  const video=Buffer.concat([box('ftyp',Buffer.from('isom\0\0\0\0mp42')),
+    box('moov',box('trak',box('mdia',box('hdlr',Buffer.from('\0\0\0\0\0\0\0\0vide'))))),box('mdat',Buffer.from('bytes'))]);
+  const id=randomUUID();let stored=null;
+  const client={async put(path,data,options){assert.equal(options.access,'private');assert.equal(options.contentType,'video/mp4');stored=Buffer.from(data);return {pathname:path};},
+    async get(){return {statusCode:200,blob:{size:stored.length,contentType:'video/mp4'},stream:new Response(stored).body};},
+    async del(){stored=null;}};
+  const storage=createVercelMediaStorage({token:'test-only-token',client});
+  await assert.rejects(storage.put(id,bytes,'video/mp4'),/Invalid media object/);
+  await assert.rejects(storage.put(id,Buffer.alloc(4*1024*1024+1),'video/mp4'),/Invalid media object/);
+  await storage.put(id,video,'video/mp4');assert.deepEqual(await storage.read(id),video);
+  await storage.remove(id);assert.equal(stored,null);
+});
+
 test('cloud media operations use only immutable private object IDs and never disclose provider errors', async ()=>{
   const id=randomUUID();
   const calls=[];

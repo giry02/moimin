@@ -59,6 +59,11 @@ final class NativeAccount {
             http.setReadTimeout(35000);
             return new JSONObject(postText(http,body,128*1024));
         }
+        JSONObject pushConfiguration() throws IOException, JSONException {
+            if(this!=current)throw new Failure(401);
+            HttpURLConnection http=get("/api/push/config","application/json");
+            try{return new JSONObject(responseText(http,16384));}finally{http.disconnect();}
+        }
         JSONObject chatSummary(NativeChatSummary.Snapshot snapshot) throws Exception {
             if(this!=current)throw new Failure(401);
             HttpURLConnection http=connect("/api/chat-ai");
@@ -104,6 +109,22 @@ final class NativeAccount {
             http.setRequestMethod("GET");
             http.setRequestProperty("Accept",accept);
             return http;
+        }
+        JSONObject uploadAlbumVideo(String group,String activity,String uploadId,String caption,byte[] bytes) throws Exception {
+            if(this!=current)throw new Failure(401);
+            if(bytes.length==0||bytes.length>NativeAlbumVideo.MAX_BYTES)throw new IOException("Invalid video size");
+            String path="/api/album/video?groupId="+android.net.Uri.encode(group)+"&activityId="+android.net.Uri.encode(activity)
+                +"&uploadId="+android.net.Uri.encode(uploadId);
+            HttpURLConnection http=connect(path);
+            try {
+                http.setReadTimeout(35000);
+                http.setRequestProperty("Content-Type","video/mp4");
+                http.setRequestProperty("X-Moimin-Caption",android.util.Base64.encodeToString(caption.getBytes(StandardCharsets.UTF_8),
+                    android.util.Base64.URL_SAFE|android.util.Base64.NO_WRAP|android.util.Base64.NO_PADDING));
+                http.setFixedLengthStreamingMode(bytes.length);
+                try(OutputStream out=http.getOutputStream()){out.write(bytes);}
+                return new JSONObject(responseText(http,16384));
+            }finally{http.disconnect();}
         }
         JSONArray places() throws IOException, JSONException {
             HttpURLConnection http = get("/api/catalog/places", "application/json");
@@ -251,13 +272,37 @@ final class NativeAccount {
     static JSONArray oauthMethods(String origin) throws IOException, JSONException {
         return new JSONArray(publicGet(origin, "/api/account/social/methods"));
     }
+    static JSONArray signupMethods(String origin) throws IOException, JSONException {
+        return new JSONArray(publicGet(origin, "/api/account/signup-methods"));
+    }
+    static String beginEmailSignup(String origin,String email,String name,String password,JSONObject consent) throws IOException, JSONException {
+        JSONObject input=new JSONObject().put("email",email).put("displayName",name).put("password",password).put("consent",consent);
+        JSONObject result=post(open(origin,"/api/account/email/signup"),input);
+        String challenge=result.optString("challenge");
+        if(!"VERIFICATION_REQUIRED".equals(result.optString("state"))||!email.equalsIgnoreCase(result.optString("email"))||!challenge.matches("[a-zA-Z0-9_-]{43}"))
+            throw new IOException("Invalid signup response");
+        return challenge;
+    }
+    static void resendEmailSignup(String origin,String email,String challenge) throws IOException, JSONException {
+        JSONObject input=new JSONObject().put("email",email).put("challenge",challenge);
+        if(!post(open(origin,"/api/account/email/verification/resend"),input).optBoolean("ok"))throw new IOException("Signup resend not acknowledged");
+    }
+    static Session verifyEmailSignup(String origin,String email,String challenge,String code) throws IOException, JSONException {
+        JSONObject input=new JSONObject().put("email",email).put("challenge",challenge).put("code",code);
+        Session session=new Session(origin,post(open(origin,"/api/account/email/verify"),input));
+        if(!"EMAIL".equals(session.provider)||!email.equalsIgnoreCase(session.email))throw new IOException("Signup account mismatch");
+        return session;
+    }
     static JSONObject oauthPolicies(String origin) throws IOException, JSONException {
         return new JSONObject(publicGet(origin, "/api/account/policies"));
     }
     static JSONObject beginOAuth(String origin, String provider) throws IOException, JSONException {
+        return beginOAuth(origin,provider,false);
+    }
+    static JSONObject beginOAuth(String origin, String provider,boolean signup) throws IOException, JSONException {
         if (!provider.matches("KAKAO|NAVER|GOOGLE|APPLE")) throw new IOException("Invalid provider");
         String path = "/api/account/oauth/" + provider.toLowerCase(java.util.Locale.ROOT) + "/start";
-        return post(open(origin, path), new JSONObject().put("returnTo", "/#profile").put("intent", "login"));
+        return post(open(origin, path), new JSONObject().put("returnTo", "/#profile").put("intent", signup?"signup":"login"));
     }
     static JSONObject oauthStatus(String origin, String challenge) throws IOException, JSONException {
         return post(open(origin, "/api/account/oauth/native-status"), new JSONObject().put("challenge", challenge));

@@ -9,6 +9,7 @@ import android.os.Looper;
 import android.text.InputType;
 import android.view.View;
 import android.widget.CheckBox;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -35,7 +36,7 @@ final class NativeOAuth {
     private String challenge = "";
     private NativeAccount.Session linkSession;
     private boolean checking;
-    private AlertDialog enrollment, pending;
+    private AlertDialog enrollment, pending, registration;
     private LinearLayout linkEntries;
     private TextView resumeAction, linkStartAction, linkResumeAction, linkCancelAction;
 
@@ -52,6 +53,108 @@ final class NativeOAuth {
         LinearLayout entries = app.col();
         parent.addView(entries, MATCH, WRAP);
         loadMethods(entries);
+    }
+
+    void signup() {
+        if(checking||NativeAccount.current!=null)return;
+        checking=true;
+        showPending("회원가입 방법 확인 중…");
+        request(()->NativeAccount.signupMethods(origin),methods->{
+            checking=false;hidePending();
+            if(NativeAccount.current!=null)return;
+            LinearLayout form=app.col();app.pad(form,20,10);
+            form.addView(app.txt("가입 방법을 선택해 주세요.",14,GRAY,false),MATCH,WRAP);
+            AlertDialog dialog=NativeDialogs.builder(app).setTitle("회원가입").setView(form).setPositiveButton("닫기",null).create();
+            for(int i=0;i<PROVIDERS.length;i++){
+                final int selected=i;boolean available=MainActivity.has(methods,PROVIDERS[i]);
+                app.gap(form,8);
+                TextView option=app.btn(LABELS[i]+"로 회원가입"+(available?"":" · 준비 중"),false,()->{dialog.dismiss();begin(selected,true);});
+                option.setEnabled(available);form.addView(option,MATCH,WRAP);
+            }
+            boolean emailReady=MainActivity.has(methods,"EMAIL");
+            app.gap(form,8);
+            TextView email=app.btn("이메일로 회원가입"+(emailReady?"":" · 준비 중"),true,()->{dialog.dismiss();loadEmailSignup();});
+            email.setEnabled(emailReady);form.addView(email,MATCH,WRAP);
+            if(methods.length()==0){app.gap(form,10);form.addView(app.txt("가입 약관과 인증 서비스 설정이 완료되면 회원가입할 수 있어요.",13,GRAY,false),MATCH,WRAP);}
+            dialog.show();
+        },error->{checking=false;hidePending();app.toast("가입 방법을 확인하지 못했어요. 연결 후 다시 시도해 주세요.");});
+    }
+
+    private void loadEmailSignup(){
+        if(checking||NativeAccount.current!=null)return;
+        checking=true;showPending("가입 약관을 불러오는 중…");
+        request(()->NativeAccount.oauthPolicies(origin),policy->{
+            checking=false;hidePending();
+            if(!"PUBLISHED".equals(policy.optString("status"))){app.toast("가입 약관이 아직 게시되지 않았어요.");return;}
+            try{emailSignupForm(policy);}catch(Exception invalid){app.toast("가입 약관을 불러오지 못했어요.");}
+        },error->{checking=false;hidePending();app.toast("가입 약관을 확인하지 못했어요.");});
+    }
+
+    private void emailSignupForm(JSONObject policy)throws Exception{
+        JSONObject terms=document(policy,"terms"),collection=document(policy,"collection"),marketing=document(policy,"marketing");
+        int age=policy.getInt("minimumAge");
+        LinearLayout form=app.col();app.pad(form,20,10);
+        EditText name=app.input("활동 이름","",40),email=app.input("이메일","",254),password=app.input("비밀번호 (10자 이상)","",128),confirm=app.input("비밀번호 확인","",128);
+        email.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);email.setAutofillHints(View.AUTOFILL_HINT_EMAIL_ADDRESS);
+        for(EditText field:new EditText[]{password,confirm}){field.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);field.setAutofillHints("newPassword");field.setSaveEnabled(false);}
+        for(EditText field:new EditText[]{name,email,password,confirm}){form.addView(field,MATCH,WRAP);app.gap(form,8);}
+        CheckBox oldEnough=new CheckBox(app);oldEnough.setText("만 "+age+"세 이상이에요");form.addView(oldEnough,MATCH,WRAP);
+        CheckBox termsApproved=policyRow(form,terms),collectionApproved=policyRow(form,collection),marketingApproved=policyRow(form,marketing);
+        form.addView(app.link("개인정보 처리방침 보기",GRAY,()->showDocument(documentOrEmpty(policy,"privacy"))),MATCH,WRAP);
+        TextView notice=app.txt("이메일에 전송된 6자리 인증번호를 확인해 주세요.",13,GRAY,false);form.addView(notice,MATCH,WRAP);
+        View progress=loadingRow(app,"인증번호 보내는 중…");progress.setVisibility(View.GONE);form.addView(progress,MATCH,WRAP);
+        AlertDialog dialog=NativeDialogs.builder(app).setTitle("이메일 회원가입").setView(form).setPositiveButton("인증번호 받기",null).setNegativeButton("취소",null).create();
+        registration=dialog;dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String display=name.getText().toString().trim(),address=email.getText().toString().trim(),pass=password.getText().toString();
+            if(display.isEmpty()){name.setError("활동 이름을 입력해 주세요.");return;}
+            if(!android.util.Patterns.EMAIL_ADDRESS.matcher(address).matches()){email.setError("이메일을 확인해 주세요.");return;}
+            if(pass.length()<10){password.setError("비밀번호는 10자 이상이에요.");return;}
+            if(!pass.contentEquals(confirm.getText())){confirm.setError("비밀번호가 서로 달라요.");return;}
+            if(!oldEnough.isChecked()||!termsApproved.isChecked()||!collectionApproved.isChecked()){notice.setText("필수 약관과 나이를 확인해 주세요.");return;}
+            try{
+                JSONObject consent=consentPayload(terms,collection,marketing,age,marketingApproved.isChecked());
+                runRegistration(dialog,notice,progress,()->NativeAccount.beginEmailSignup(origin,address,display,pass,consent),key->{
+                    password.setText("");confirm.setText("");dialog.dismiss();emailCodeForm(address,key);
+                });
+            }catch(Exception invalid){notice.setText("약관 정보가 잘못됐어요. 다시 가입을 시작해 주세요.");}
+        });
+    }
+
+    private void emailCodeForm(String email,String challenge){
+        LinearLayout form=app.col();app.pad(form,20,10);
+        TextView notice=app.txt(email+"의 받은편지함에서 6자리 인증번호를 확인해 주세요.",14,GRAY,false);form.addView(notice,MATCH,WRAP);app.gap(form,10);
+        EditText code=app.input("이메일 인증번호 6자리","",6);code.setInputType(InputType.TYPE_CLASS_NUMBER);code.setSaveEnabled(false);form.addView(code,MATCH,WRAP);
+        View progress=loadingRow(app,"인증 확인 중…");progress.setVisibility(View.GONE);form.addView(progress,MATCH,WRAP);
+        AlertDialog dialog=NativeDialogs.builder(app).setTitle("이메일 인증").setView(form).setPositiveButton("가입 완료",null).setNegativeButton("취소",null).setNeutralButton("다시 받기",null).create();
+        registration=dialog;dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String entered=code.getText().toString();if(!entered.matches("[0-9]{6}")){code.setError("인증번호 6자리를 입력해 주세요.");return;}
+            runRegistration(dialog,notice,progress,()->NativeAccount.verifyEmailSignup(origin,email,challenge,entered),session->{code.setText("");dialog.dismiss();finish(session);});
+        });
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->runRegistration(dialog,notice,progress,()->{
+            NativeAccount.resendEmailSignup(origin,email,challenge);return true;
+        },ignored->{code.setText("");notice.setText("새 인증번호를 보냈어요. 최신 번호를 확인해 주세요.");}));
+    }
+
+    private <T> void runRegistration(AlertDialog dialog,TextView notice,View progress,Callable<T> work,Consumer<T> done){
+        for(int which:new int[]{AlertDialog.BUTTON_POSITIVE,AlertDialog.BUTTON_NEGATIVE,AlertDialog.BUTTON_NEUTRAL}){
+            Button button=dialog.getButton(which);if(button!=null)button.setEnabled(false);
+        }
+        dialog.setCancelable(false);progress.setVisibility(View.VISIBLE);
+        View focus=dialog.getCurrentFocus();if(focus!=null)((android.view.inputmethod.InputMethodManager)app.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(focus.getWindowToken(),0);
+        request(work,result->{if(dialog.isShowing()) {registrationReady(dialog,progress);done.accept(result);}},error->{
+            if(!dialog.isShowing())return;registrationReady(dialog,progress);
+            int status=error instanceof NativeAccount.Failure?((NativeAccount.Failure)error).status:0;
+            notice.setText(status==410?"인증번호가 만료됐어요. 가입을 다시 시작해 주세요.":status==400?"입력 내용이나 인증번호를 확인해 주세요.":status==412?"약관이 변경됐어요. 가입을 다시 시작해 주세요.":status==429?"요청이 많아요. 잠시 후 다시 시도해 주세요.":status==503?"가입 또는 메일 인증 서비스가 아직 연결되지 않았어요.":"서버에 연결하지 못했어요. 다시 시도해 주세요.");
+        });
+    }
+
+    private void registrationReady(AlertDialog dialog,View progress){
+        progress.setVisibility(View.GONE);dialog.setCancelable(true);
+        for(int which:new int[]{AlertDialog.BUTTON_POSITIVE,AlertDialog.BUTTON_NEGATIVE,AlertDialog.BUTTON_NEUTRAL}){
+            Button button=dialog.getButton(which);if(button!=null)button.setEnabled(true);
+        }
     }
 
     private void loadMethods(LinearLayout entries) {
@@ -204,15 +307,21 @@ final class NativeOAuth {
     }
 
     private void begin(int provider) {
-        begin(provider, null, "");
+        begin(provider,false);
     }
 
+    private void begin(int provider,boolean signup){begin(provider,null,"",signup);}
+
     private void begin(int provider, NativeAccount.Session linking, String password) {
+        begin(provider,linking,password,false);
+    }
+
+    private void begin(int provider, NativeAccount.Session linking, String password,boolean signup) {
         if (checking || NativeAccount.current != linking) return;
         clear();
         checking = true;
         showPending(linking == null ? "소셜 인증을 여는 중…" : "카카오 인증을 여는 중…");
-        request(() -> linking == null ? NativeAccount.beginOAuth(origin, PROVIDERS[provider]) : linking.beginKakaoLink(password), reply -> {
+        request(() -> linking == null ? NativeAccount.beginOAuth(origin, PROVIDERS[provider],signup) : linking.beginKakaoLink(password), reply -> {
             checking = false;
             hidePending();
             if (NativeAccount.current != linking) return;
@@ -348,10 +457,7 @@ final class NativeOAuth {
     private void showConsent(String provider, String key, JSONObject policy) throws Exception {
         JSONObject terms = document(policy, "terms"), collection = document(policy, "collection"), marketing = document(policy, "marketing");
         int age = policy.getInt("minimumAge");
-        JSONObject consent = new JSONObject()
-            .put("versions", new JSONObject().put("terms", terms.getString("version")).put("collection", collection.getString("version")))
-            .put("accepted", new JSONObject().put("terms", true).put("collection", true).put("age", true).put("minimumAge", age))
-            .put("marketing", new JSONObject().put("accepted", false).put("version", marketing.getString("version")));
+        JSONObject consent = consentPayload(terms,collection,marketing,age,false);
         LinearLayout form = app.col();
         app.pad(form, 22, 10);
         CheckBox oldEnough = new CheckBox(app);
@@ -393,10 +499,17 @@ final class NativeOAuth {
     private CheckBox policyRow(LinearLayout form, JSONObject document) throws Exception {
         CheckBox consent = new CheckBox(app);
         String title = document.getString("title");
-        consent.setText(title + " 동의");
+        consent.setText(title.endsWith("동의") ? title : title + " 동의");
         form.addView(consent, MATCH, WRAP);
         form.addView(app.link(title + " 보기", GRAY, () -> showDocument(document)), MATCH, WRAP);
         return consent;
+    }
+
+    private static JSONObject consentPayload(JSONObject terms,JSONObject collection,JSONObject marketing,int age,boolean marketingAccepted)throws Exception{
+        return new JSONObject()
+            .put("versions", new JSONObject().put("terms", terms.getString("version")).put("collection", collection.getString("version")))
+            .put("accepted",new JSONObject().put("terms",true).put("collection",true).put("age",true).put("minimumAge",age))
+            .put("marketing",new JSONObject().put("accepted",marketingAccepted).put("version",marketing.getString("version")));
     }
 
     private static JSONObject document(JSONObject policy, String id) throws Exception {
@@ -438,6 +551,7 @@ final class NativeOAuth {
     void destroy() {
         hidePending();
         if (enrollment != null) enrollment.dismiss();
+        if (registration != null) registration.dismiss();
     }
     private void clear() {
         challenge = "";

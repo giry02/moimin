@@ -13,6 +13,8 @@ const pic='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAA
 const club={revision:0,name:'퇴근 후 책 모임',kind:'HOBBY',region:'부산',introduction:'한 달에 한 권 함께 읽어요.',cover:pic,publicActivities:[],
   discovery:{topics:['BOOK'],district:'',style:'NEIGHBORHOOD',recruitment:'OPEN',welcome:'',joinGuide:'',joinMode:'APPROVAL'}};
 const gid='reading-001',aid='book-day';
+const box=(type,body)=>{const header=Buffer.alloc(8);header.writeUInt32BE(8+body.length);header.write(type,4,'ascii');return Buffer.concat([header,body]);};
+const mp4=Buffer.concat([box('ftyp',Buffer.from('isom\0\0\0\0mp42')),box('moov',box('trak',box('mdia',box('hdlr',Buffer.from('\0\0\0\0\0\0\0\0vide'))))),box('mdat',Buffer.from('test'))]);
 async function fixture(t,{separatePhotos=false,...opts}={}) {
   const errors=[];
   const directory=mkdtempSync(join(tmpdir(),'moimin-local-'));
@@ -41,6 +43,57 @@ async function fixture(t,{separatePhotos=false,...opts}={}) {
   const command=(s,action,d={},code=200,group=gid)=>rpc('group_command',{p_group_id:group,p_action:action,p_data:d},s,code);
   return {...api,call,origin,rpc,command,make,signIn,directory,mediaDirectory};
 }
+
+test('private binary video, idempotent combined place review and scoped album comments',async t=>{
+  const {command,make,call,db,rpc,origin,mediaDirectory}=await fixture(t);
+  const owner=await make('video-owner'),stranger=await make('video-stranger');
+  await command(owner,'publish',club);
+  await command(owner,'create-appointment',{id:aid,title:'검수 약속',date:new Date(Date.now()+86400000).toISOString().slice(0,10),meetingPoint:'부산',kind:'MEETUP'});
+  const scope={p_group_id:gid,p_activity_id:aid};
+  const uploadId=randomUUID();
+  async function upload(session,bytes=mp4,caption='검수 영상',type='video/mp4',id=uploadId){
+    return fetch(origin+'/api/album/video?'+new URLSearchParams({groupId:gid,activityId:aid,uploadId:id}),{
+      method:'POST',headers:{Origin:origin,'X-Requested-With':'Spotlog',Cookie:session.cookie,'Content-Type':type,'X-Moimin-Caption':Buffer.from(caption).toString('base64url')},body:bytes});
+  }
+  assert.equal((await upload(stranger)).status,403);
+  assert.equal((await upload(owner,Buffer.from('bad video'))).status,400);
+  assert.equal((await upload(owner,mp4,'검수','image/png')).status,415);
+  assert.equal((await upload(owner,Buffer.alloc(4*1024*1024+1))).status,413);
+  await command(owner,'album-video',{activityId:aid,uploadId,bytes:{type:'Buffer',data:[1,2,3]}},400);
+  assert.equal((await upload(owner)).status,200);
+  assert.equal((await upload(owner)).status,200);
+  assert.equal((await upload(owner,mp4,'변경된 설명')).status,409);
+  const feed=await rpc('workspace_feed',scope,owner);
+  assert.equal(feed.media.length,1);const [video]=feed.media;
+  assert.equal(video.kind,'VIDEO');assert.equal(video.caption,'검수 영상');assert.ok(!('uploadDigest' in video));
+  const response=await call(video.url.slice(5),undefined,owner);
+  assert.equal(response.headers.get('content-type'),'video/mp4');assert.deepEqual(Buffer.from(await response.arrayBuffer()),mp4);
+  const range=await call(video.url.slice(5),undefined,owner,206,{Range:'bytes=0-11'});
+  assert.equal(range.headers.get('content-range'),`bytes 0-11/${mp4.length}`);
+  assert.deepEqual(Buffer.from(await range.arrayBuffer()),mp4.subarray(0,12));
+  await call(video.url.slice(5),undefined,owner,416,{Range:'bytes=99999-'});
+  await call(video.url.slice(5),undefined,stranger,404);
+  await command(owner,'album-comment',{id:'video-comment',postId:video.id,activityId:aid,body:'영상 댓글'});
+  await command(owner,'album-comment',{id:'video-reply',postId:video.id,activityId:aid,parentId:'video-comment',body:'영상 답글'});
+  assert.equal((await rpc('workspace_feed',scope,owner)).media[0].comments.length,2);
+  db.prepare("INSERT OR REPLACE INTO sample_catalog VALUES('places',?)").run(JSON.stringify([{id:'review-cafe',name:'등록 카페',kind:'CAFE',area:'부산'}]));
+  const post={id:'rated-photo',category:'REVIEW',title:'카페 후기',body:'사진과 별점',activityId:aid,
+    attachments:[{id:'photo-1',caption:'카페',url:pic}],placeRatings:[{placeId:'review-cafe',placeName:'다른 이름',rating:4}]};
+  await command(owner,'post',post);await command(owner,'post',post);
+  await command(owner,'post',{...post,body:'중복 시도'},409);
+  await command(owner,'post',{...post,id:'rated-fake',placeRatings:[{placeId:'not-in-catalog',placeName:'가짜',rating:5}]},403);
+  const saved=await rpc('workspace_feed',scope,owner);
+  assert.equal(saved.posts.length,1);assert.equal(saved.posts[0].photoCount,1);
+  assert.deepEqual(saved.posts[0].placeRatings,[{placeId:'review-cafe',placeName:'등록 카페',rating:4}]);
+  assert.ok(!('requestDigest' in saved.posts[0]));
+  const assessment=await call('rag/assessment?'+new URLSearchParams({groupId:gid,activityId:aid,placeId:'review-cafe'}),undefined,owner);
+  assert.equal((await assessment.json()).boardReviews[0].rating,4);
+  for(const {payload} of db.prepare('SELECT payload FROM entries').all())assert.doesNotMatch(payload,/base64|data:video/);
+  assert.equal(readdirSync(mediaDirectory).length,3); // cover, video, review photo
+  await call('account/delete',{confirmed:true,password,expectedUserId:owner.id},owner);
+  assert.equal(readdirSync(mediaDirectory).length,0);
+  await call(video.url.slice(5),undefined,stranger,404);
+});
 
 test('two users: approval, event, shared photo, reply, report, ownership and full withdrawal across sessions',async t=>{
   const {command,make,signIn,call,db,rpc,origin,directory,mediaDirectory}=await fixture(t,{separatePhotos:true});

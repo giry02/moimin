@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { createServer } from 'node:http';
 import { createAuth } from '../server/local/auth.mjs';
+import { createMailDelivery } from '../server/local/mail-delivery.mjs';
 import { draftPolicies, signupConsentPayload } from '../src/accountPolicies.ts';
 import { clearLocalAccountData } from '../src/localAccountService.ts';
 
@@ -13,6 +14,22 @@ const policy = {
   documents: draftPolicies.documents.map(doc => ({ ...doc, version: 'fixture.v1' })),
 };
 const consent = signupConsentPayload(policy, { terms: true, age: true, collection: true, marketing: false });
+
+test('transactional mail uses configured sender and sends only a code with the requested purpose', async () => {
+  const sent = [];
+  const mail = createMailDelivery({ MOIMIN_RESEND_API_KEY:'re_test_key',MOIMIN_MAIL_FROM:'모이민 <auth@example.test>' },async (url,request)=>{
+    sent.push({url,request,body:JSON.parse(request.body)});return Response.json({id:'fixture'});
+  });
+  await mail({email:'person@example.test',code:'123456'});
+  await mail({email:'person@example.test',code:'234567',purpose:'password-reset'});
+  assert.equal(sent[0].url,'https://api.resend.com/emails');
+  assert.equal(sent[0].request.redirect,'error');
+  assert.deepEqual(sent[0].body.to,['person@example.test']);
+  assert.match(sent[0].body.text,/123456/);
+  assert.match(sent[1].body.subject,/비밀번호 재설정/);
+  await assert.rejects(mail({email:'person@example.test',code:'abcdef'}),/invalid-mail-content/);
+  assert.equal(createMailDelivery({MOIMIN_RESEND_API_KEY:'re_test_key'}),undefined);
+});
 
 async function service(t, options = {}) {
   let clock = Date.now();

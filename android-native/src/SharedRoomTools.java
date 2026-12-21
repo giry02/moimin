@@ -4,13 +4,22 @@ import android.app.AlertDialog;
 import android.text.InputType;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.temporal.TemporalAdjusters;
+import java.time.DayOfWeek;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import static kr.moimin.android.MainActivity.*;
@@ -21,21 +30,27 @@ final class SharedRoomTools {
     interface Command {
         void run(String action, JSONObject data, Runnable saved, Runnable failed);
     }
+    interface PhotoAccess {
+        void choose(Runnable preparing, Consumer<String> selected, Runnable failed);
+        void display(ImageView view,String path,BooleanSupplier open);
+    }
     private final MainActivity app;
     private final String actor, groupId, activityId;
     private final Command command;
+    private final PhotoAccess photos;
     private JSONObject club, event, feed;
     private AlertDialog sheet;
     private LinearLayout list;
     private String focus = "";
     private boolean writable, saving;
 
-    SharedRoomTools(MainActivity app, String actor, String groupId, String activityId, Command command) {
+    SharedRoomTools(MainActivity app, String actor, String groupId, String activityId, Command command,PhotoAccess photos) {
         this.app = app;
         this.actor = actor;
         this.groupId = groupId;
         this.activityId = activityId;
         this.command = command;
+        this.photos = photos;
     }
 
     void update(JSONObject club, JSONObject event, JSONObject feed, boolean writable) {
@@ -49,9 +64,12 @@ final class SharedRoomTools {
     String title(JSONObject reference) {
         JSONObject row = item(reference);
         if (row == null) return "";
-        return "POLL".equals(reference.optString("type"))
-            ? "투표 · " + row.optString("question")
-            : "준비 · " + row.optString("title") + (row.optBoolean("completed") ? " · 완료" : "");
+        switch(reference.optString("type")){
+            case "POLL": return "투표 · " + row.optString("question");
+            case "GAME": return gameType(row.optString("type"))+" · "+row.optString("title");
+            case "CHALLENGE": return "챌린지 · "+row.optString("title")+(row.optBoolean("closed")?" · 종료":"");
+            default: return "준비 · " + row.optString("title") + (row.optBoolean("completed") ? " · 완료" : "");
+        }
     }
 
     void open(JSONObject reference) {
@@ -71,8 +89,15 @@ final class SharedRoomTools {
     private JSONObject item(JSONObject reference) {
         if (reference == null || feed == null) return null;
         String type = reference.optString("type"), id = reference.optString("id");
-        if (!"POLL".equals(type) && !"TASK".equals(type)) return null;
-        for (JSONObject row : rows(feed.optJSONArray("POLL".equals(type) ? "polls" : "tasks"))) {
+        String collection;
+        switch(type){
+            case "POLL":collection="polls";break;
+            case "TASK":collection="tasks";break;
+            case "GAME":collection="games";break;
+            case "CHALLENGE":collection="challenges";break;
+            default:return null;
+        }
+        for (JSONObject row : rows(feed.optJSONArray(collection))) {
             if (id.equals(row.optString("id")) && groupId.equals(row.optString("groupId"))
                 && activityId.equals(row.optString("activityId", ""))) return row;
         }
@@ -89,15 +114,21 @@ final class SharedRoomTools {
         if (list == null || feed == null) return;
         list.removeAllViews();
         if (!focus.isEmpty()) {
-            list.addView(app.link("이 방의 투표와 준비 모두 보기", INK, () -> { focus = ""; render(); }), MATCH, WRAP);
+            list.addView(app.link("이 방의 참여 기능 모두 보기", INK, () -> { focus = ""; render(); }), MATCH, WRAP);
         } else if (writable) {
             LinearLayout controls = app.row();
             controls.addView(app.btn("투표 만들기", true, () -> pollForm(null)), app.fill());
             app.gap(controls, 8);
             controls.addView(app.btn("할 일 추가", false, this::taskForm), app.fill());
             list.addView(controls, MATCH, WRAP);
+            app.gap(list,8);
+            LinearLayout activities=app.row();
+            activities.addView(app.btn("함께 놀기",false,this::gamePicker),app.fill());
+            app.gap(activities,8);
+            activities.addView(app.btn("챌린지 만들기",false,this::challengePicker),app.fill());
+            list.addView(activities,MATCH,WRAP);
         }
-        if (!writable) note(list, "끝난 약속의 투표와 준비 기록을 확인할 수 있어요.");
+        if (!writable) note(list, "끝난 약속의 투표, 준비, 놀이와 챌린지 기록을 확인할 수 있어요.");
         int displayed = 0;
         for (JSONObject poll : rows(feed.optJSONArray("polls"))) {
             if (focus.isEmpty() || focus.equals(poll.optString("id"))) { poll(poll); displayed++; }
@@ -105,7 +136,13 @@ final class SharedRoomTools {
         for (JSONObject task : rows(feed.optJSONArray("tasks"))) {
             if (focus.isEmpty() || focus.equals(task.optString("id"))) { task(task); displayed++; }
         }
-        if (displayed == 0) note(list, focus.isEmpty() ? "등록한 투표나 할 일이 없어요." : "이 항목의 현재 기록을 찾지 못했어요.");
+        for(JSONObject game:rows(feed.optJSONArray("games"))){
+            if(focus.isEmpty()||focus.equals(game.optString("id"))){game(game);displayed++;}
+        }
+        for(JSONObject challenge:rows(feed.optJSONArray("challenges"))){
+            if(focus.isEmpty()||focus.equals(challenge.optString("id"))){challenge(challenge);displayed++;}
+        }
+        if (displayed == 0) note(list, focus.isEmpty() ? "등록한 투표, 준비, 놀이 또는 챌린지가 없어요." : "이 항목의 현재 기록을 찾지 못했어요.");
     }
 
     private boolean editor() {
@@ -269,11 +306,265 @@ final class SharedRoomTools {
         });
     }
 
+    private static String gameType(String type){
+        return "LADDER".equals(type)?"사다리타기":"DRAW".equals(type)?"한 명 뽑기":"돌림판";
+    }
+    private static String snapshotName(JSONArray rows,String key,String field,String id){
+        for(JSONObject row:MainActivity.rows(rows))if(id.equals(row.optString(key)))return row.optString(field);
+        return "확인할 수 없는 항목";
+    }
+    private void game(JSONObject game){
+        app.gap(list,10);
+        String type=game.optString("type"),id=game.optString("id");
+        list.addView(app.txt(game.optString("title"),16,INK,true),MATCH,WRAP);
+        note(list,gameType(type)+" · "+game.optInt("round",1)+"회차 · 결과 확정");
+        JSONObject result=game.optJSONObject("result");
+        if(result==null)return;
+        JSONArray participants=game.optJSONArray("members"),options=game.optJSONArray("options");
+        LinearLayout outcome=app.col();app.pad(outcome,12,8);outcome.setBackground(app.bg(0xffeaf2ef,12));
+        if("LADDER".equals(type)){
+            for(JSONObject assignment:rows(result.optJSONArray("assignments"))){
+                String person=snapshotName(participants,"id","name",assignment.optString("memberId"));
+                String role=snapshotName(options,"id","label",assignment.optString("optionId"));
+                outcome.addView(app.txt(person+"  →  "+role,15,TEAL,true),MATCH,WRAP);app.gap(outcome,8);
+            }
+        } else {
+            String winner="DRAW".equals(type)
+                ?snapshotName(participants,"id","name",result.optString("memberId"))
+                :snapshotName(options,"id","label",result.optString("optionId"));
+            outcome.addView(app.txt("당첨 결과",12,TEAL,false));app.gap(outcome,5);
+            outcome.addView(app.txt(winner,20,TEAL,true),MATCH,WRAP);
+        }
+        list.addView(outcome,MATCH,WRAP);
+        if(writable)list.addView(app.link("같은 조건으로 다시 하기",TEAL,()->{
+            if(!saving)NativeDialogs.builder(app).setTitle("새 회차를 진행할까요?")
+                .setMessage("기존 결과는 기록에 남겨요.").setNegativeButton("취소",null)
+                .setPositiveButton("다시 하기",(dialog,which)->{
+                    String nextId=UUID.randomUUID().toString();
+                    change("rerun-game",request(nextId,"previousId",id,"messageId",nextId),null);
+                }).show();
+        }),MATCH,WRAP);
+        app.line(list);
+    }
+    private void gamePicker(){
+        if(!writable||saving)return;
+        String[] labels={"돌림판 · 직접 항목","돌림판 · 모임원","한 명 뽑기","사다리타기 · 역할 정하기"};
+        NativeDialogs.builder(app).setTitle("함께 놀기").setItems(labels,(dialog,index)->{
+            String type=index==3?"LADDER":index==2?"DRAW":"WHEEL";
+            gameForm(type,index!=0);
+        }).setNegativeButton("취소",null).show();
+    }
+    private void gameForm(String type,boolean useMembers){
+        List<JSONObject> members=rows(club.optJSONArray("members"));
+        if(useMembers&&members.size()<2){app.toast("모임원 두 명 이상이 필요해요. 직접 항목 돌림판은 사용할 수 있어요.");return;}
+        LinearLayout form=app.col();app.pad(form,18,8);
+        EditText title=field(form,"놀이 제목",gameType(type),100);
+        boolean[] selected=new boolean[members.size()];
+        if(useMembers){
+            String[] names=new String[members.size()];
+            for(int i=0;i<members.size();i++){
+                names[i]=members.get(i).optString("name");selected[i]=members.size()<=12||i<2;
+            }
+            TextView choice=app.link("참여자 선택 · "+selectedCount(selected)+"명",INK,()->{});
+            choice.setOnClickListener(view->{
+                boolean[] pending=selected.clone();
+                NativeDialogs.builder(app).setTitle("함께할 멤버 선택 · 2~12명")
+                    .setMultiChoiceItems(names,pending,(dialog,index,checked)->pending[index]=checked)
+                    .setNegativeButton("취소",null).setPositiveButton("적용",(dialog,which)->{
+                        System.arraycopy(pending,0,selected,0,selected.length);
+                        choice.setText("참여자 선택 · "+selectedCount(selected)+"명");
+                    }).show();
+            });form.addView(choice,MATCH,WRAP);
+        }
+        boolean needsOptions=!useMembers||"LADDER".equals(type);
+        EditText options=needsOptions?multiField(form,"LADDER".equals(type)?"역할 (참여자마다 하나)":"돌림판 항목 (한 줄에 하나)","",1200):null;
+        if(needsOptions)note(form,"항목을 2~12개, 각각 80자 안으로 서로 다르게 적어 주세요.");
+        note(form,"서버에서 결과를 확정해 이 대화방에 공유해요.");
+        AlertDialog dialog=formDialog(form,gameType(type)+" 만들기");
+        String id=UUID.randomUUID().toString();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String name=title.getText().toString().trim();
+            if(name.isEmpty()){title.setError("이름을 입력해 주세요.");return;}
+            JSONArray ids=new JSONArray(),labels=new JSONArray();
+            if(useMembers){
+                for(int i=0;i<members.size();i++)if(selected[i])ids.put(members.get(i).optString("id"));
+                if(ids.length()<2||ids.length()>12){app.toast("참여자를 2~12명 골라 주세요.");return;}
+            }
+            if(options!=null){
+                Set<String> values=new HashSet<>();
+                for(String raw:options.getText().toString().split("\\r?\\n")){
+                    String label=raw.trim().replaceAll("\\s+"," ");if(label.isEmpty())continue;
+                    String normalized=java.text.Normalizer.normalize(label,java.text.Normalizer.Form.NFKC).toLowerCase(Locale.ROOT);
+                    if(label.length()>80||!values.add(normalized)){options.setError("항목을 80자 안으로 중복 없이 적어 주세요.");return;}
+                    labels.put(label);
+                }
+                if(labels.length()<2||labels.length()>12||"LADDER".equals(type)&&labels.length()!=ids.length()){
+                    options.setError("LADDER".equals(type)?"참여자 수와 역할 수를 맞춰 주세요.":"항목을 2~12개 입력해 주세요.");return;
+                }
+            }
+            JSONObject input=request(null,"id",id,"type",type,"title",name);
+            if(useMembers)put(input,"memberIds",ids);
+            if(needsOptions)put(input,"options",labels);
+            change("create-game",request(id,"input",input,"messageId",id),dialog);
+        });
+    }
+    private static int selectedCount(boolean[] selected){int count=0;for(boolean value:selected)if(value)count++;return count;}
+
+    private final String[] challengeTypes={"WALK","READING","FOOD","TRAVEL_PHOTO","CUSTOM"};
+    private final String[] challengeLabels={"산책","독서","카페·맛집 기록","여행 사진","직접 만들기"};
+    private final String[] challengeTitles={"함께 걷는 산책","조금씩 함께 읽기","오늘의 한 곳 기록","여행의 한 장면",""};
+    private final String[] challengeDescriptions={"걸으며 발견한 풍경과 오늘의 한마디를 남겨요.","읽은 책과 기억에 남는 생각을 나눠요.",
+        "직접 다녀온 카페나 음식점 이야기를 남겨요.","함께 기억하고 싶은 여행 사진과 이야기를 남겨요.",""};
+    private void challengePicker(){
+        if(!writable||saving)return;
+        NativeDialogs.builder(app).setTitle("함께할 챌린지").setItems(challengeLabels,(dialog,index)->challengeForm(index))
+            .setNegativeButton("취소",null).show();
+    }
+    private void challengeForm(int template){
+        LinearLayout form=app.col();app.pad(form,18,8);
+        EditText title=field(form,"챌린지 이름",challengeTitles[template],100);
+        EditText description=multiField(form,"소개",challengeDescriptions[template],1000);
+        LocalDate today=MainActivity.today(),start=today,end=today.plusDays(6);
+        if(event!=null){
+            try{LocalDate from=LocalDate.parse(event.optString("date"));if(from.isAfter(start))start=from;}catch(Exception ignored){}
+            LocalDate finalDay=activityEndDay();if(finalDay!=null)end=finalDay;
+            else end=start.plusDays(6);
+        }
+        EditText from=field(form,"시작일 · YYYY-MM-DD",start.toString(),10);
+        EditText until=field(form,"종료일 · YYYY-MM-DD",end.toString(),10);
+        EditText count=field(form,"주간 목표 횟수",template==2||template==3?"1":"3",1);
+        count.setInputType(InputType.TYPE_CLASS_NUMBER);
+        note(form,"멤버는 진행 기간 중 하루 한 번 글과 사진으로 인증할 수 있어요.");
+        AlertDialog dialog=formDialog(form,"챌린지 만들기");String id=UUID.randomUUID().toString();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String name=title.getText().toString().trim();
+            if(name.isEmpty()){title.setError("이름을 입력해 주세요.");return;}
+            LocalDate begin,last;int goal;
+            try{begin=LocalDate.parse(from.getText().toString());last=LocalDate.parse(until.getText().toString());
+                goal=Integer.parseInt(count.getText().toString());}
+            catch(Exception invalid){app.toast("날짜 형식과 주간 목표 횟수를 확인해 주세요.");return;}
+            if(begin.isBefore(MainActivity.today())||last.isBefore(begin)||last.isAfter(begin.plusDays(365))||goal<1||goal>7){
+                app.toast("시작일은 오늘 이후, 기간은 1년 이내, 주간 목표는 1~7회로 선택해 주세요.");return;
+            }
+            if(event!=null){
+                LocalDate first=calendarDay(event.optString("date")),finalDay=activityEndDay();
+                if(first!=null&&begin.isBefore(first)||finalDay!=null&&last.isAfter(finalDay)){
+                    app.toast("약속 기간 안에서 챌린지를 만들어 주세요.");return;
+                }
+            }
+            JSONObject input=request(null,"id",id,"template",challengeTypes[template],"title",name,
+                "description",description.getText().toString().trim(),"startDate",begin.toString(),"endDate",last.toString(),
+                "frequency","WEEKLY","weeklyTarget",goal);
+            change("create-challenge",request(id,"input",input,"messageId",id),dialog);
+        });
+    }
+    private static LocalDate calendarDay(String value){try{return LocalDate.parse(value);}catch(Exception invalid){return null;}}
+    private LocalDate activityEndDay(){
+        if(event==null)return null;
+        String value=event.optString("endDate");
+        return calendarDay(value.isEmpty()?event.optString("date"):value);
+    }
+    private void challenge(JSONObject challenge){
+        app.gap(list,10);
+        String id=challenge.optString("id"),today=MainActivity.today().toString();
+        String begin=challenge.optString("startDate"),end=challenge.optString("endDate");
+        boolean ended=challenge.optBoolean("closed")||end.compareTo(today)<0;
+        JSONArray participants=challenge.optJSONArray("participantIds");
+        boolean joined=has(participants,actor),certified=false;
+        app.gap(list,4);list.addView(app.txt(challenge.optString("title"),16,INK,true),MATCH,WRAP);
+        note(list,begin+" ~ "+end+" · "+(ended?"종료":begin.compareTo(today)>0?"준비 중":"진행 중"));
+        String description=challenge.optString("description");if(!description.isEmpty())note(list,description);
+        int ownWeek=0,total=0;
+        LocalDate monday=MainActivity.today().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+        List<JSONObject> certifications=rows(challenge.optJSONArray("certifications"));
+        for(JSONObject cert:certifications)if(actor.equals(cert.optString("userId"))){
+            total++;if(today.equals(cert.optString("date")))certified=true;
+            try{LocalDate day=LocalDate.parse(cert.optString("date"));if(!day.isBefore(monday)&&!day.isAfter(MainActivity.today()))ownWeek++;}catch(Exception ignored){}
+        }
+        LinearLayout progress=app.col();app.pad(progress,12,9);progress.setBackground(app.bg(0xffeaf2ef,12));
+        progress.addView(app.txt("참여 "+(participants==null?0:participants.length())+"명 · 전체 인증 "+certifications.size()+"회",14,TEAL,true),MATCH,WRAP);
+        app.gap(progress,5);progress.addView(app.txt("내 이번 주 "+ownWeek+" / "+challenge.optInt("weeklyTarget",1)+"회 · 누적 "+total+"회",13,INK,false));
+        list.addView(progress,MATCH,WRAP);app.gap(list,8);
+        if(writable&&!ended){
+            if(!joined)list.addView(app.btn("챌린지 참가",true,()->change("join-challenge",request(id),null)),MATCH,WRAP);
+            else{
+                if(!certified&&begin.compareTo(today)<=0)list.addView(app.btn("오늘 인증하기",true,()->certificationForm(challenge)),MATCH,WRAP);
+                else note(list,certified?"오늘 인증을 완료했어요.":"시작일부터 인증할 수 있어요.");
+                list.addView(app.link("참가 취소",GRAY,()->NativeDialogs.builder(app).setTitle("챌린지 참가를 취소할까요?")
+                    .setNegativeButton("유지",null).setPositiveButton("참가 취소",(dialog,which)->change("leave-challenge",request(id),null)).show()),MATCH,WRAP);
+            }
+            if(editor()||actor.equals(challenge.optString("createdBy")))list.addView(app.link("챌린지 종료",RED,()->NativeDialogs.builder(app)
+                .setTitle("챌린지를 종료할까요?").setNegativeButton("취소",null).setPositiveButton("종료",(dialog,which)->change("close-challenge",request(id),null)).show()),MATCH,WRAP);
+        }
+        if(!certifications.isEmpty()){
+            list.addView(app.link("인증 기록 "+certifications.size()+"개",TEAL,()->challengeRecords(challenge)),MATCH,WRAP);
+        }
+        app.line(list);
+    }
+    private void challengeRecords(JSONObject challenge){
+        LinearLayout records=app.col();app.pad(records,18,8);
+        ScrollView scroll=new ScrollView(app);scroll.addView(records,MATCH,WRAP);
+        AlertDialog dialog=NativeDialogs.builder(app).setTitle("챌린지 인증 기록").setView(scroll).setPositiveButton("닫기",null).create();
+        List<JSONObject> certifications=rows(challenge.optJSONArray("certifications"));
+        for(int i=certifications.size()-1;i>=0;i--){
+            JSONObject cert=certifications.get(i);String author=memberName(cert.optString("userId"));
+            records.addView(app.txt(author+" · "+cert.optString("date"),14,INK,true),MATCH,WRAP);app.gap(records,4);
+            records.addView(app.txt(cert.optString("text"),14,INK,false),MATCH,WRAP);
+            JSONObject photo=cert.optJSONObject("photo");
+            if(photo!=null&&photos!=null){
+                String path=photo.optString("dataUrl");
+                if(path.matches("/api/media/[a-f0-9-]{36}")){
+                    app.gap(records,8);ImageView image=new ImageView(app);image.setContentDescription("챌린지 인증 사진");
+                    image.setBackground(app.bg(LIGHT,10));image.setClipToOutline(true);records.addView(image,MATCH,app.dp(160));
+                    photos.display(image,path,dialog::isShowing);
+                }
+            }
+            app.gap(records,10);app.line(records);app.gap(records,10);
+        }
+        dialog.show();
+    }
+    private String memberName(String id){return snapshotName(club.optJSONArray("members"),"id","name",id);}
+    private void certificationForm(JSONObject challenge){
+        LinearLayout form=app.col();app.pad(form,18,8);
+        EditText text=multiField(form,"오늘 인증 내용","",1000);
+        TextView status=app.txt("사진 없음",13,GRAY,false);form.addView(status,MATCH,WRAP);
+        JSONObject[] attachment={null};boolean[] loading={false};AlertDialog[] editor={null};
+        if(photos!=null){
+            form.addView(app.btn("인증 사진 첨부",false,()->{
+                if(loading[0])return;
+                photos.choose(()->{loading[0]=true;status.setText("사진을 준비하는 중…");},url->{
+                    loading[0]=false;if(editor[0]==null||!editor[0].isShowing())return;
+                    try{
+                        if(!url.startsWith("data:image/jpeg;base64,"))throw new IllegalArgumentException();
+                        byte[] bytes=android.util.Base64.decode(url.substring(url.indexOf(',')+1),android.util.Base64.DEFAULT);
+                        attachment[0]=request(null,"name","인증사진.jpg","mime","image/jpeg","size",bytes.length,"dataUrl",url);
+                        status.setText("인증 사진 선택됨");
+                    }catch(Exception invalid){status.setText("사진을 준비하지 못했어요.");}
+                },()->{loading[0]=false;status.setText("사진을 준비하지 못했어요.");});
+            }),MATCH,WRAP);
+            form.addView(app.link("사진 제거",GRAY,()->{if(!loading[0]){attachment[0]=null;status.setText("사진 없음");}}),MATCH,WRAP);
+        }
+        editor[0]=formDialog(form,"오늘 챌린지 인증");
+        editor[0].getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(loading[0]){app.toast("사진을 준비하고 있어요.");return;}
+            String body=text.getText().toString().trim();if(body.isEmpty()){text.setError("인증 내용을 입력해 주세요.");return;}
+            JSONObject input=request(null,"text",body);if(attachment[0]!=null)put(input,"photo",attachment[0]);
+            change("certify-challenge",request(challenge.optString("id"),"input",input),editor[0]);
+        });
+    }
+
     private EditText field(LinearLayout form, String label, String value, int maximum) {
         note(form, label);
         EditText input = app.input(label, value, maximum);
         input.setInputType(InputType.TYPE_CLASS_TEXT);
         form.addView(input, MATCH, WRAP);
+        return input;
+    }
+    private EditText multiField(LinearLayout form,String label,String value,int maximum){
+        EditText input=field(form,label,value,maximum);
+        input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        input.setSingleLine(false);input.setMinLines(3);input.setMaxLines(6);
+        input.setGravity(android.view.Gravity.TOP|android.view.Gravity.START);
         return input;
     }
 
@@ -311,6 +602,10 @@ final class SharedRoomTools {
         command.run(action, data, () -> {
             saving = false;
             if (editorDialog != null && editorDialog.isShowing()) editorDialog.dismiss();
+            if("create-game".equals(action)||"rerun-game".equals(action)||"create-challenge".equals(action)){
+                focus=data.optString("id");
+                if(list!=null&&list.getParent() instanceof ScrollView)((ScrollView)list.getParent()).scrollTo(0,0);
+            }
         }, () -> {
             saving = false;
             if (editorDialog != null && editorDialog.isShowing()) editorDialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);

@@ -26,6 +26,7 @@ final class NativeVenueKnowledge {
     private final MainActivity app;
     private final NativeAccount.Session account;
     private final ExecutorService io;
+    private Runnable openPhotoReview;
     NativeVenueKnowledge(MainActivity app,NativeAccount.Session account,ExecutorService io) {
         this.app=app;this.account=account;this.io=io;
     }
@@ -185,6 +186,9 @@ final class NativeVenueKnowledge {
         for(int i=0;i<value.length();i++){char c=value.charAt(i);if((c<32||c==127)&&!(allowWhitespace&&(c=='\t'||c=='\n'||c=='\r')))return true;}
         return false;
     }
+    void assessment(String group,String activity,String id,String title,Runnable photoReview){
+        openPhotoReview=photoReview;assessment(group,activity,id,title);
+    }
     void assessment(String group,String activity,String id,String title){
         if(!active())return;
         JSONObject scope=object("groupId",group,"activityId",activity,"placeId",id);
@@ -194,8 +198,21 @@ final class NativeVenueKnowledge {
         page.addView(NativeUi.loadingRow(app,"평가를 불러오는 중…"),MATCH,WRAP);
         Consumer<JSONObject> draw=data->{
             if(!dialog.isShowing())return;page.removeAllViews();JSONObject summary=data.optJSONObject("summary");
-            page.addView(app.txt(summary!=null&&summary.optInt("reviewCount")>0?(activity.isEmpty()?"모임 별점 ":"이 약속 별점 ")+summary.optString("averageRating")+" · "+summary.optInt("reviewCount")+"명":(activity.isEmpty()?"등록된 모임 평가가 없어요.":"이 약속에 등록된 평가가 없어요."),15,INK,true),MATCH,WRAP);
+            java.util.List<JSONObject> boardReviews=MainActivity.rows(data.optJSONArray("boardReviews"));
+            String emptyAssessment=boardReviews.isEmpty()?(activity.isEmpty()?"등록된 모임 평가가 없어요.":"이 약속에 등록된 평가가 없어요."):"별도로 등록된 이용 평가가 없어요.";
+            page.addView(app.txt(summary!=null&&summary.optInt("reviewCount")>0?(activity.isEmpty()?"모임 별점 ":"이 약속 별점 ")+summary.optString("averageRating")+" · "+summary.optInt("reviewCount")+"명":emptyAssessment,15,INK,true),MATCH,WRAP);
             for(JSONObject review:MainActivity.rows(data.optJSONArray("reviews"))){app.gap(page,6);page.addView(app.txt(review.optInt("rating")+"점 · "+review.optString("note"),14,GRAY,false),MATCH,WRAP);}
+            if(!boardReviews.isEmpty()){
+                app.gap(page,14);page.addView(app.txt("게시판 장소 후기",15,INK,true),MATCH,WRAP);
+                for(JSONObject post:boardReviews){
+                    app.gap(page,8);String photos=post.optInt("photoCount")>0?" · 사진 "+post.optInt("photoCount")+"장":"";
+                    page.addView(app.txt("★ "+post.optInt("rating")+" · "+post.optString("title")+photos,14,INK,true),MATCH,WRAP);
+                    page.addView(app.limit(app.txt(post.optString("excerpt"),13,GRAY,false),3),MATCH,WRAP);
+                }
+            }
+            if(openPhotoReview!=null&&data.optBoolean("canReview")){
+                app.gap(page,8);page.addView(app.btn("사진·별점 후기 쓰기",true,()->{dialog.dismiss();openPhotoReview.run();}),MATCH,WRAP);
+            }
             JSONObject own=data.optJSONObject("ownReview");
             if(data.optBoolean("canReview")){
                 app.gap(page,14);page.addView(app.txt("내 이용 후기",15,INK,true));
@@ -225,7 +242,7 @@ final class NativeVenueKnowledge {
                 if(data.optBoolean("canMenuEdit")&&account.id.equals(menu.optString("authorId")))page.addView(app.link("수정 · 삭제",TEAL,()->menuForm(dialog,scope,group,activity,id,title,menu)),MATCH,WRAP);
             }
             if(data.optBoolean("canMenuEdit")){app.gap(page,8);page.addView(app.btn("확인한 메뉴·가격 등록",false,()->menuForm(dialog,scope,group,activity,id,title,null)),MATCH,WRAP);}
-            page.addView(app.txt("사진 후기는 기존 모임 게시판에서 작성할 수 있어요.",12,GRAY,false),MATCH,WRAP);
+            if(openPhotoReview==null)page.addView(app.txt("사진과 별점을 함께 쓰는 후기는 모임 게시판에서 작성할 수 있어요.",12,GRAY,false),MATCH,WRAP);
         };
         run(()->account.venueAssessment(path),draw,()->{if(dialog.isShowing()){page.removeAllViews();page.addView(app.txt("후기를 조회할 수 없어요. 모임·장소 상태를 확인해 주세요.",14,RED,false));}});
     }

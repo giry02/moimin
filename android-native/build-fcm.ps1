@@ -1,6 +1,7 @@
 # Build the optional native Firebase Messaging APK using Gradle 8.13 and Android SDK 36.
 param(
-    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$FirebaseConfig,
+    [string]$FirebaseConfig,
+    [switch]$RuntimeFirebaseConfig,
     [string]$KakaoKeyFile,
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$Output,
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$BuildDirectory,
@@ -31,6 +32,8 @@ if (!$LocalAccountPort -and [string]::IsNullOrWhiteSpace($env:MOIMIN_ANDROID_API
 }
 
 $applicationId=if($LocalAccountPort){'kr.moimin.android.localaccount'}else{'kr.moimin.android.account'}
+if ([bool]$FirebaseConfig -eq [bool]$RuntimeFirebaseConfig) { throw 'Choose FirebaseConfig or RuntimeFirebaseConfig.' }
+if ($FirebaseConfig) {
 $firebase=Get-Content -Raw -Encoding UTF8 -LiteralPath $FirebaseConfig | ConvertFrom-Json
 $clients=@($firebase.client | Where-Object {$_.client_info.android_client_info.package_name -eq $applicationId})
 if($firebase.private_key -or $clients.Count -ne 1) { throw "Firebase Android client config must match $applicationId." }
@@ -42,6 +45,7 @@ $appIdPattern='^1:{0}:android:[0-9a-f]{{10,64}}$' -f $sender
 if($sender -notmatch '^[0-9]{6,20}$' -or $project -cnotmatch '^[a-z][a-z0-9-]{4,28}[a-z0-9]$' -or
     $appId -cnotmatch $appIdPattern -or $key -cnotmatch '^AIza[a-zA-Z0-9_-]{30,80}$') {
     throw 'Firebase client configuration is invalid.'
+}
 }
 
 $kakaoNativeKey=if($KakaoKeyFile){(Get-Content -Raw -Encoding UTF8 -LiteralPath $KakaoKeyFile).Trim()}else{([string]$env:MOIMIN_KAKAO_NATIVE_APP_KEY).Trim()}
@@ -65,6 +69,7 @@ try {
     }
     Remove-Variable kakaoNativeKey
 
+    if ($FirebaseConfig) {
     [IO.File]::WriteAllText((Join-Path $values 'firebase.xml'),@"
 <resources>
     <string name="google_app_id" translatable="false">$appId</string>
@@ -73,6 +78,7 @@ try {
     <string name="gcm_defaultSenderId" translatable="false">$sender</string>
 </resources>
 "@)
+    }
 
     $manifest=[xml](Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $PSScriptRoot 'AndroidManifest.xml'))
     $android='http://schemas.android.com/apk/res/android'
@@ -88,6 +94,7 @@ try {
     }
     $application=$manifest.DocumentElement.application
     $application.RemoveAttribute('debuggable',$android)
+    if ($RuntimeFirebaseConfig) { Set-AndroidAttribute $application 'name' 'kr.moimin.android.MoiminFirebaseApplication' }
     if ($LocalAccountPort) {
         $application.RemoveAttribute('usesCleartextTraffic',$android)
         Set-AndroidAttribute $application 'networkSecurityConfig' '@xml/loopback'
