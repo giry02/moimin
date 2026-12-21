@@ -31,6 +31,30 @@ test('transactional mail uses configured sender and sends only a code with the r
   assert.equal(createMailDelivery({MOIMIN_RESEND_API_KEY:'re_test_key'}),undefined);
 });
 
+test('Brevo transactional mail uses a verified sender, fixed destination API, and the signup or reset purpose', async () => {
+  const sent = [];
+  const settings = { MOIMIN_BREVO_API_KEY: 'fixture-api-key', MOIMIN_MAIL_FROM: 'auth@example.test' };
+  const mail = createMailDelivery(settings, async (url, request) => {
+    sent.push({ url, request, body: JSON.parse(request.body) });
+    return Response.json({ messageId: 'fixture' }, { status: 201 });
+  });
+  await mail({ email: 'person@example.test', code: '123456' });
+  await mail({ email: 'person@example.test', code: '234567', purpose: 'password-reset' });
+  assert.equal(sent[0].url, 'https://api.brevo.com/v3/smtp/email');
+  assert.equal(sent[0].request.headers['api-key'], 'fixture-api-key');
+  assert.equal(sent[0].request.redirect, 'error');
+  assert.deepEqual(sent[0].body.sender, { name: '스팟인모임', email: 'auth@example.test' });
+  assert.deepEqual(sent[0].body.to, [{ email: 'person@example.test' }]);
+  assert.match(sent[0].body.textContent, /123456/);
+  assert.match(sent[1].body.subject, /비밀번호 재설정/);
+  await assert.rejects(mail({ email: 'person@example.test', code: '<html>' }), /invalid-mail-content/);
+  assert.equal(createMailDelivery({ MOIMIN_BREVO_API_KEY: 'fixture-api-key' }), undefined);
+  assert.throws(() => createMailDelivery({ ...settings, MOIMIN_RESEND_API_KEY: 're_test_key' }), /Select one mail provider/);
+  assert.throws(() => createMailDelivery({ ...settings, MOIMIN_MAIL_FROM: 'Name <auth@example.test>' }), /invalid-mail-provider/);
+  const failed = createMailDelivery(settings, async () => new Response(null, { status: 400 }));
+  await assert.rejects(failed({ email: 'person@example.test', code: '123456' }), /email-delivery-failed/);
+});
+
 async function service(t, options = {}) {
   let clock = Date.now();
   const db = new DatabaseSync(':memory:');

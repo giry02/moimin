@@ -1,7 +1,7 @@
 import { listenLoopback } from './helpers/listen-loopback.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign, verify } from 'node:crypto';
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -32,7 +32,7 @@ const jwt = claims => {
 const origin = 'http://127.0.0.1:5348';
 const epoch = Date.UTC(2026,11,17,1,0,0);
 
-async function fixture(t, { policies = published, sendCode, libsql = false } = {}) {
+async function fixture(t, { policies = published, sendCode, libsql = false, applePem = false } = {}) {
   const tempRoot = realpathSync(tmpdir());
   const directory = mkdtempSync(join(tempRoot,'moimin-oauth-'));
   const appleKey = join(directory, 'apple-fixture.pem');
@@ -44,7 +44,9 @@ async function fixture(t, { policies = published, sendCode, libsql = false } = {
     MOIMIN_OAUTH_KAKAO_CLIENT_ID:'kakao-fixture-id', MOIMIN_OAUTH_KAKAO_CLIENT_SECRET:'fixture-kakao-secret',
     MOIMIN_OAUTH_NAVER_CLIENT_ID:'naver-fixture-id', MOIMIN_OAUTH_NAVER_CLIENT_SECRET:'fixture-naver-secret',
     MOIMIN_OAUTH_APPLE_CLIENT_ID:'apple-fixture-id', MOIMIN_OAUTH_APPLE_TEAM_ID:'ABCDEFGHIJ',
-    MOIMIN_OAUTH_APPLE_KEY_ID:'1234567890', MOIMIN_OAUTH_APPLE_PRIVATE_KEY_FILE:appleKey,
+    MOIMIN_OAUTH_APPLE_KEY_ID:'1234567890',
+    ...(applePem ? { MOIMIN_OAUTH_APPLE_PRIVATE_KEY_PEM:apple.privateKey.export({format:'pem',type:'pkcs8'}) }
+      : {MOIMIN_OAUTH_APPLE_PRIVATE_KEY_FILE:appleKey}),
   };
   const fetcher = async (url, opts) => {
     assert.equal(opts.redirect,'error');
@@ -66,7 +68,16 @@ async function fixture(t, { policies = published, sendCode, libsql = false } = {
       assert.equal(params.get('code_challenge_method'),'S256');
       assert.equal(sha(opts.body.get('code_verifier')),params.get('code_challenge'));
     }
-    if (provider === 'apple') assert.match(opts.body.get('client_secret'),/^[\w-]+\.[\w-]+\.[\w-]+$/);
+    if (provider === 'apple') {
+      const [header, payload, signature] = opts.body.get('client_secret').split('.');
+      assert.deepEqual(JSON.parse(Buffer.from(header,'base64url')),{alg:'ES256',kid:'1234567890'});
+      const claims = JSON.parse(Buffer.from(payload,'base64url'));
+      assert.equal(claims.iss,'ABCDEFGHIJ');
+      assert.equal(claims.sub,params.get('client_id'));
+      assert.equal(claims.aud,'https://appleid.apple.com');
+      assert.equal(claims.exp,claims.iat+300);
+      assert.ok(verify('sha256',Buffer.from(header+'.'+payload),{key:apple.publicKey,dsaEncoding:'ieee-p1363'},Buffer.from(signature,'base64url')));
+    }
     checks.push(provider);
     if (provider === 'naver') return Response.json({access_token:'synthetic-token',token_type:'bearer'});
     const seconds = Math.floor(now/1000);
@@ -195,6 +206,21 @@ test('Apple form-post callback supports signed OIDC and leaves new registration 
   assert.equal((await f.callback('apple',flow)).status,303);
   assert.deepEqual((await f.request('/social/session')).body,{state:'GUEST',authError:'OAUTH_SIGNUP_UNAVAILABLE'});
   assert.deepEqual(f.checks,['apple']);
+});
+
+test('Apple serverless PEM secret supports native signup and subsequent login without a key file', async t => {
+  const f = await fixture(t,{applePem:true});
+  const flow = await f.start('apple',{android:true});
+  assert.equal((await f.callback('apple',flow)).status,200);
+  const options = {android:true,body:{challenge:flow.challenge}};
+  assert.deepEqual((await f.request('/oauth/native-status',options)).body,{state:'PENDING_SIGNUP',provider:'APPLE'});
+  const created = await f.request('/oauth/native-signup',{android:true,body:{challenge:flow.challenge,expectedProvider:'APPLE',consent}});
+  assert.equal(created.body.user.provider,'APPLE');
+  const returning = await f.start('apple',{android:true});
+  assert.equal((await f.callback('apple',returning,{code:'returning-apple'})).status,200);
+  const login = await f.request('/oauth/native-status',{android:true,body:{challenge:returning.challenge}});
+  assert.equal(login.body.state,'SIGNED_IN');
+  assert.equal(login.body.user.id,created.body.user.id);
 });
 
 const linkBody = password => ({ returnTo:'/#profile', intent:'link', password });

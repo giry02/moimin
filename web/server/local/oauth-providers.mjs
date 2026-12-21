@@ -33,9 +33,11 @@ function providerConfigs(env) {
       if (credential(clientSecret)) configured[name] = { ...endpoint, clientId, clientSecret };
       continue;
     }
-    const teamId = env[prefix + 'TEAM_ID'], keyId = env[prefix + 'KEY_ID'], keyFile = env[prefix + 'PRIVATE_KEY_FILE'];
-    if (!/^[A-Z0-9]{10}$/.test(teamId ?? '') || !/^[A-Z0-9]{10}$/.test(keyId ?? '') || !keyFile) continue;
-    const privateKey = createPrivateKey(readFileSync(keyFile));
+    const teamId = env[prefix + 'TEAM_ID'], keyId = env[prefix + 'KEY_ID'];
+    const keyFile = env[prefix + 'PRIVATE_KEY_FILE'], keyPem = env[prefix + 'PRIVATE_KEY_PEM'];
+    if (!/^[A-Z0-9]{10}$/.test(teamId ?? '') || !/^[A-Z0-9]{10}$/.test(keyId ?? '') || !(keyFile || keyPem)) continue;
+    if (keyFile && keyPem) throw new Error('ambiguous-apple-signing-key');
+    const privateKey = createPrivateKey(keyPem || readFileSync(keyFile));
     if (privateKey.asymmetricKeyType !== 'ec' || privateKey.asymmetricKeyDetails?.namedCurve !== 'prime256v1') throw new Error('invalid-apple-signing-key');
     configured[name] = { ...endpoint, clientId, teamId, keyId, privateKey };
   }
