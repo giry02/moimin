@@ -2,8 +2,11 @@ package kr.moimin.android;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.Rect;
 
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -20,6 +23,7 @@ import android.view.MotionEvent;
 import android.view.ViewConfiguration;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
@@ -337,17 +341,16 @@ final class Community {
             final JSONObject entry = notice;
             TextView banner = lines("공지    " + entry.optString("title") + "   ·   " + shortText(entry.optString("body")), 13, RUST, true, 1);
             banner.setBackgroundColor(BLUSH); pad(banner, 17, 13);
-            banner.setOnClickListener(v -> new AlertDialog.Builder(a).setTitle(entry.optString("title")).setMessage(entry.optString("body")).setPositiveButton("닫기", null).show());
+            banner.setOnClickListener(v -> NativeDialogs.builder(a).setTitle(entry.optString("title")).setMessage(entry.optString("body")).setPositiveButton("닫기", null).show());
             body.addView(banner);
         }
         ListView history = list(false); pad(history, 13, 8); history.setStackFromBottom(true);
         body.addView(history, weight(false));
         boolean editable = writable(group, activity);
-        TextView replying = lines("", 13, RUST, true, 2); pad(replying, 16, 12);
-        replying.setBackgroundColor(BLUSH); replying.setVisibility(View.GONE); body.addView(replying);
-        EditText input = field("메시지 입력", 4000, true);
         JSONObject[] replyTo = {null};
-        replying.setOnClickListener(v -> { replyTo[0] = null; replying.setVisibility(View.GONE); });
+        NativeReplyDraft replying = new NativeReplyDraft(a, () -> replyTo[0] = null);
+        replying.clearReply(); body.addView(replying,FULL,WRAP);
+        EditText input = field("메시지 입력", 4000, true);
         ArrayList<JSONObject> messages = new ArrayList<>();
         HashMap<String,JSONObject> originals = new HashMap<>();
         for (JSONObject m : rows("messages")) {
@@ -360,8 +363,10 @@ final class Community {
         put(cursors,roomId,Instant.ofEpochMilli(Math.max(System.currentTimeMillis(),latest)).toString());
         put(a.state, "readCursors", cursors); a.save();
         Consumer<JSONObject> reply = item -> {
-            replyTo[0] = item; replying.setText("답장 취소  ×     " + author(group, activity, item) + "  ·  " + shortText(preview(item)));
-            replying.setVisibility(View.VISIBLE); focus(input);
+            replyTo[0] = item;
+            String original = item.optString("stickerImage").isEmpty() ? preview(item) : "이모티콘";
+            replying.showReply(author(group, activity, item),shortText(original));
+            a.focusChatReply(input,()->replyTo[0]==item);
         };
         Consumer<String> render = term -> {
             ArrayList<JSONObject> filtered = new ArrayList<>();
@@ -402,7 +407,7 @@ final class Community {
             JSONArray stateMessages = array(a.state, "messages"); stateMessages.put(msg); put(a.state, "messages", stateMessages);
             if (time(msg) > time(cursors.optString(roomId))) put(cursors,roomId,msg.optString("createdAt"));
             messages.add(msg); originals.put(msg.optString("id"), msg); a.save();
-            replying.performClick(); input.setText("");
+            replyTo[0] = null; replying.clearReply(); input.setText("");
             if (search.getVisibility() == View.VISIBLE) { query.setText(""); search.setVisibility(View.GONE); searchButton.setContentDescription("대화 검색"); }
             render.accept("");
         };
@@ -429,15 +434,18 @@ final class Community {
         String replyId = message.optString("replyToMessageId");
         if (!replyId.isEmpty()) {
             JSONObject origin = originals.get(replyId);
+            String original = origin == null ? "원문을 볼 수 없어요." :
+                    origin.optString("stickerImage").isEmpty() ? preview(origin) : "이모티콘";
             a.addChatQuote(bubble, origin == null ? "" : author(group, activity, origin),
-                    origin == null ? "원문을 볼 수 없어요." : preview(origin), own);
+                    original, own);
         }
         String sticker = message.optString("stickerImage");
         JSONObject proposal = message.optJSONObject("placeProposal");
         JSONObject place = proposal == null ? null : a.find("places", proposal.optString("publicPlaceId"));
         if (!sticker.isEmpty()) {
             ImageView art = a.photo(sticker, 112, 10); art.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            art.setContentDescription("이모티콘"); bubble.addView(art, dp(112), dp(112)); bubble.setBackground(null);
+            art.setContentDescription("이모티콘"); bubble.addView(art, dp(112), dp(112));
+            if (replyId.isEmpty()) bubble.setBackground(null);
         } else if (place != null) {
             LinearLayout card = box(true);
             card.addView(a.photo(place.optString("image"),52,9),dp(52),dp(52)); gap(card,9);
@@ -448,11 +456,20 @@ final class Community {
             bubble.setOnClickListener(v -> a.go("place:" + place.optString("id")));
         } else bubble.addView(text(preview(message),15,INK,false),WRAP,WRAP);
         if (reply != null) {
+            String messageText = sticker.isEmpty() && proposal == null ? message.optString("body") : "";
             bubble.setOnLongClickListener(v -> {
-                new AlertDialog.Builder(a).setItems(new String[]{"답장"}, (dialog, index) -> reply.accept(message)).show();
+                boolean canCopy = !messageText.trim().isEmpty();
+                String[] actions = canCopy ? new String[]{"답장","복사"} : new String[]{"답장"};
+                String[] icons = canCopy ? new String[]{"reply","copy"} : new String[]{"reply"};
+                NativeMessageMenu.show(a,bubble,new String[0],new String[0],new boolean[0],null,actions,icons,false,index -> {
+                    if (canCopy && index == 1) {
+                        ClipboardManager clipboard = (ClipboardManager)a.getSystemService(Activity.CLIPBOARD_SERVICE);
+                        if (clipboard != null) clipboard.setPrimaryClip(ClipData.newPlainText("메시지",messageText));
+                    } else reply.accept(message);
+                });
                 return true;
             });
-            offerSwipeReply(bubble, () -> reply.accept(message));
+            offerSwipeReply(bubble, own, () -> reply.accept(message));
         }
         column.addView(bubble, WRAP, WRAP);
         JSONObject reactions = object(message,"reactions");
@@ -465,53 +482,107 @@ final class Community {
     }
 
     void offerSwipeReply(View bubble, Runnable reply) {
+        offerSwipeReply(bubble, false, reply);
+    }
+
+    void offerSwipeReply(View bubble, boolean own, Runnable reply) {
         int slop = ViewConfiguration.get(a).getScaledTouchSlop();
         int threshold = dp(58);
         bubble.setOnTouchListener(new View.OnTouchListener() {
             private float startX;
             private float startY;
+            private int pointerId;
+            private int direction;
+            private int availableShift;
             private boolean dragging;
             private boolean rejected;
+            private boolean swallow;
             private boolean ready;
+
+            private void cancelTap(View view, MotionEvent event) {
+                view.cancelLongPress();
+                MotionEvent cancel = MotionEvent.obtain(event);
+                cancel.setAction(MotionEvent.ACTION_CANCEL);
+                view.onTouchEvent(cancel);
+                cancel.recycle();
+            }
+
+            private void release(View view, boolean send) {
+                dragging = false; rejected = true; ready = false; swallow = true;
+                ViewParent parent = view.getParent();
+                if (parent != null) parent.requestDisallowInterceptTouchEvent(false);
+                view.animate().translationX(0).setDuration(150).start();
+                if (send && view.isAttachedToWindow()) reply.run();
+            }
 
             @Override public boolean onTouch(View view, MotionEvent event) {
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         view.animate().cancel(); view.setTranslationX(0);
                         startX = event.getRawX(); startY = event.getRawY();
-                        dragging = false; rejected = false; ready = false;
+                        pointerId = event.getPointerId(0);
+                        dragging = false; rejected = false; ready = false; swallow = false;
                         return false;
                     case MotionEvent.ACTION_MOVE:
+                        if (swallow) return true;
                         if (rejected) return false;
+                        if (event.getPointerCount() != 1 || event.getPointerId(0) != pointerId) {
+                            if (dragging) release(view,false);
+                            else { cancelTap(view,event); swallow = true; }
+                            return true;
+                        }
                         float dx = event.getRawX() - startX, dy = event.getRawY() - startY;
                         if (!dragging) {
                             if (Math.max(Math.abs(dx), Math.abs(dy)) < slop) return false;
-                            if (dx <= 0 || dx < Math.abs(dy) * 1.3f) { rejected = true; return false; }
+                            if (Math.abs(dx) < Math.abs(dy) * 1.3f) { rejected = true; return false; }
+                            if ((!own && dx <= 0) || event.getEventTime() - event.getDownTime() >= ViewConfiguration.getLongPressTimeout()) {
+                                cancelTap(view,event); swallow = true; return true;
+                            }
+                            direction = dx < 0 ? -1 : 1;
+                            availableShift = swipeSpace(view,direction);
                             dragging = true;
-                            view.getParent().requestDisallowInterceptTouchEvent(true);
-                            view.cancelLongPress(); view.setPressed(false);
+                            ViewParent parent = view.getParent();
+                            if (parent != null) parent.requestDisallowInterceptTouchEvent(true);
+                            cancelTap(view,event);
                         }
-                        boolean next = dx >= threshold;
+                        float shift = Math.max(0, dx * direction);
+                        boolean next = shift >= threshold;
                         if (next && !ready) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
                         ready = next;
-                        float shift = Math.max(0, dx);
                         if (shift > threshold) shift = Math.min(dp(77), threshold + (shift - threshold) * .24f);
-                        view.setTranslationX(shift);
+                        view.setTranslationX(direction * Math.min(availableShift, shift));
                         return true;
                     case MotionEvent.ACTION_POINTER_DOWN:
-                    case MotionEvent.ACTION_CANCEL:
-                    case MotionEvent.ACTION_UP:
-                        if (!dragging) return false;
-                        boolean send = event.getActionMasked() == MotionEvent.ACTION_UP && ready;
-                        dragging = false; rejected = true; ready = false;
-                        view.getParent().requestDisallowInterceptTouchEvent(false);
-                        view.animate().translationX(0).setDuration(150).start();
-                        if (send) reply.run();
+                        if (dragging) release(view,false);
+                        else { cancelTap(view,event); swallow = true; }
                         return true;
-                    default: return dragging;
+                    case MotionEvent.ACTION_CANCEL:
+                        if (dragging) { release(view,false); return true; }
+                        return swallow;
+                    case MotionEvent.ACTION_UP:
+                        if (!dragging) return swallow;
+                        boolean send = event.getPointerId(0) == pointerId && (event.getRawX() - startX) * direction >= threshold;
+                        release(view,send);
+                        return true;
+                    default: return dragging || swallow;
                 }
             }
         });
+    }
+
+    private int swipeSpace(View bubble, int direction) {
+        Rect bubbleBounds = new Rect();
+        if (!bubble.getGlobalVisibleRect(bubbleBounds)) return 0;
+        int space = dp(77);
+        for (ViewParent ancestor = bubble.getParent(); ancestor instanceof ViewGroup; ancestor = ancestor.getParent()) {
+            ViewGroup container = (ViewGroup)ancestor;
+            if (!container.getClipChildren()) continue;
+            Rect bounds = new Rect();
+            if (!container.getGlobalVisibleRect(bounds)) return 0;
+            space = Math.min(space, direction > 0 ? bounds.right - bubbleBounds.right : bubbleBounds.left - bounds.left);
+            if (space <= 0) return 0;
+        }
+        return space;
     }
 
     private static boolean scoped(JSONObject item, JSONObject group, JSONObject activity) {
@@ -592,9 +663,12 @@ final class Community {
         if (!member(group) || "ACTIVITY".equals(group.optString("spaceType"))) { denied(); return; }
         LinearLayout body = a.screen(group.optString("name"),true);
         a.addGroupTabs(body, groupId, album ? "album" : "board");
-        LinearLayout bar = box(true); pad(bar, 16, 11);
-        bar.addView(lines(album ? "모임 앨범" : "모임 게시판", 16, INK, true, 1),weight(true)); gap(bar, 8);
-        if (writable(group, null)) bar.addView(button(album ? "＋ 사진 추가" : "＋ 글쓰기", true, () -> compose(group,album)), WRAP, WRAP);
+        LinearLayout bar = box(true); pad(bar, 16, 8);
+        bar.addView(lines(album ? "모임 앨범" : "모임 게시판", 16, INK, true, 2),weight(true)); gap(bar, 8);
+        if (writable(group, null)) {
+            TextView add = button(album ? "＋ 사진 추가" : "＋ 글쓰기", true, () -> compose(group,album));
+            add.setMinHeight(dp(48)); bar.addView(add, WRAP, WRAP);
+        }
         body.addView(bar);
         List<JSONObject> posts = rows("posts");
         posts.removeIf(p -> !validSource(group,p));
@@ -606,18 +680,29 @@ final class Community {
             photos.sort((l,r) -> Long.compare(time(r.source),time(l.source)));
             if (photos.isEmpty()) { body.addView(note("함께 찍은 첫 사진을 올려 보세요.")); return; }
             GridView grid = new GridView(a);
-            grid.setNumColumns(3); grid.setHorizontalSpacing(dp(3)); grid.setVerticalSpacing(dp(3)); pad(grid, 8, 0);
+            grid.setNumColumns(3); grid.setHorizontalSpacing(dp(4)); grid.setVerticalSpacing(dp(4)); pad(grid, 16, 0);
             grid.setAdapter(adapter(photos.size(), index -> {
-                Photo photo = photos.get(index); FrameLayout tile = new FrameLayout(a);
-                int edge = Math.max(dp(70),(grid.getWidth()-dp(22))/3);
-                ImageView image = a.photo(photo.url,150,5); image.setContentDescription(photo.caption.isEmpty() ? "모임 사진" : photo.caption);
-                tile.addView(image,new FrameLayout.LayoutParams(FULL,edge));
+                Photo photo = photos.get(index);
+                FrameLayout tile = new FrameLayout(a) {
+                    @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                        int width = MeasureSpec.getSize(widthSpec);
+                        super.onMeasure(widthSpec, width > 0 && MeasureSpec.getMode(widthSpec) != MeasureSpec.UNSPECIFIED
+                                ? MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY) : heightSpec);
+                    }
+                };
+                tile.setLayoutParams(new AbsListView.LayoutParams(FULL,WRAP));
+                ImageView image = a.photo(photo.url,150,5);
+                image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                tile.addView(image,new FrameLayout.LayoutParams(FULL,FULL));
                 int count = array(photo.source,"comments").length();
                 if (count > 0) {
-                    TextView label = text("댓글 " + count,11,Color.WHITE,true); pad(label,6,4); label.setBackground(rounded(0x90000000,8));
+                    TextView label = lines("댓글 " + count,11,Color.WHITE,true,1); pad(label,6,4); label.setBackground(rounded(0x90000000,8));
+                    label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
                     FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(WRAP, WRAP, Gravity.END | Gravity.BOTTOM);
-                    params.setMargins(0,0,dp(6),dp(6)); tile.addView(label,params);
+                    params.setMargins(dp(4),0,dp(4),dp(4)); tile.addView(label,params);
                 }
+                tile.setContentDescription((photo.caption.isEmpty() ? "모임 사진" : photo.caption) + " · 댓글 " + count + "개");
+                tile.setFocusable(true);
                 tile.setOnClickListener(v -> detail(group,photo.source,photo));
                 return tile;
             }));
@@ -628,25 +713,40 @@ final class Community {
         if (posts.isEmpty()) { list.setAdapter(adapter(1,i -> note("첫 이야기나 사진 후기를 남겨 보세요."))); return; }
         list.setAdapter(adapter(posts.size(), index -> {
             JSONObject item = posts.get(index);
-            LinearLayout card = box(false); pad(card,17,17);
+            LinearLayout card = box(false); pad(card,16,14);
             LinearLayout meta = box(true); card.addView(meta);
             meta.addView(avatar(group,null,item),dp(34),dp(34)); gap(meta,9);
-            meta.addView(lines(author(group,null,item) + "  ·  " + category(item),13,MUTED,true,1),weight(true));
-            meta.addView(text(date(item),12,MUTED,false)); gap(card,12);
+            TextView byline = lines(author(group,null,item) + " · " + category(item),13,MUTED,true,2);
+            TextView timestamp = text(date(item).replace(' ','\u00a0'),12,MUTED,false);
+            if(a.getResources().getConfiguration().screenWidthDp < 360 || a.getResources().getConfiguration().fontScale > 1.2f) {
+                LinearLayout identity = box(false); identity.addView(byline,FULL,WRAP);
+                if (!date(item).isEmpty()) identity.addView(timestamp,FULL,WRAP);
+                meta.addView(identity,weight(true));
+            } else {
+                meta.addView(byline,weight(true)); gap(meta,8); meta.addView(timestamp,WRAP,WRAP);
+            }
+            gap(card,10);
             card.addView(lines(item.optString("title"),17,INK,true,2)); gap(card,6);
             card.addView(lines(item.optString("body"),14,0xff4f5153,false,3));
             ratings(card,item);
             List<JSONObject> attachments = rows(array(item,"attachments"));
             if (!attachments.isEmpty()) {
-                LinearLayout photos = box(true); gap(card,11);
+                LinearLayout photos = box(true); gap(card,10);
+                int width = Math.min(460,a.getResources().getConfiguration().screenWidthDp) - 32;
+                int height = attachments.size() == 1 ? Math.max(148,Math.min(210,Math.round(width * .55f)))
+                        : Math.max(108,Math.min(144,Math.round(width * .39f)));
                 for (int i = 0; i < Math.min(2,attachments.size()); i++) {
-                    if (i != 0) gap(photos,5);
+                    if (i != 0) gap(photos,6);
                     photos.addView(a.photo(attachments.get(i).optString("url"),320,12),
-                            new LinearLayout.LayoutParams(0,dp(attachments.size() == 1 ? 174 : 126),1));
+                            new LinearLayout.LayoutParams(0,dp(height),1));
                 }
                 card.addView(photos);
             }
-            gap(card,12); card.addView(text("좋아요 " + array(item,"likes").length() + "     댓글 " + array(item,"comments").length() + "    ›",13, MUTED,false));
+            gap(card,10);
+            LinearLayout footer = box(true);
+            footer.addView(text("좋아요 " + array(item,"likes").length() + " · 댓글 " + array(item,"comments").length(),13,MUTED,false),weight(true));
+            gap(footer,8);footer.addView(a.icon("chevronright",16,MUTED));
+            card.addView(footer,FULL,WRAP);
             card.setOnClickListener(v -> detail(group,item,null));
             return card;
         }));
@@ -661,11 +761,21 @@ final class Community {
     // The comment composer stays pinned above the IME while the photo and thread scroll.
     private android.app.Dialog sheet(String title, LinearLayout content) {
         android.app.Dialog dialog = new android.app.Dialog(a,android.R.style.Theme_Material_Light_NoActionBar);
-        LinearLayout page = box(false); page.setBackgroundColor(Color.WHITE);
-        LinearLayout bar = box(true); pad(bar,17,8); page.addView(bar);
-        bar.addView(lines(title,19,INK,true,1), weight(true)); gap(bar,9);
-        bar.addView(button("닫기", false, dialog::dismiss),WRAP,WRAP);
-        page.addView(content,weight(false)); dialog.setContentView(page); SafeInsets.apply(dialog.getWindow(),page);
+        FrameLayout windowContent = new FrameLayout(a);
+        windowContent.setBackgroundColor(NativeUi.PAPER);
+        LinearLayout page = new LinearLayout(a) {
+            @Override protected void onMeasure(int widthSpec,int heightSpec) {
+                int width = Math.min(MeasureSpec.getSize(widthSpec),dp(460));
+                super.onMeasure(MeasureSpec.makeMeasureSpec(width,MeasureSpec.EXACTLY),heightSpec);
+            }
+        };
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setBackgroundColor(Color.WHITE);
+        page.addView(a.modalHeader(title,dialog::dismiss),FULL,WRAP);
+        a.line(page);
+        page.addView(content,weight(false));
+        windowContent.addView(page,new FrameLayout.LayoutParams(FULL,FULL,Gravity.TOP|Gravity.CENTER_HORIZONTAL));
+        dialog.setContentView(windowContent); SafeInsets.apply(dialog.getWindow(),windowContent);
         dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         dialog.getWindow().setStatusBarColor(Color.WHITE);
         dialog.getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
@@ -678,10 +788,12 @@ final class Community {
         LinearLayout body = box(false);
         android.app.Dialog dialog = sheet(photo == null ? category(item) : "사진",body);
         ScrollView scroll = new ScrollView(a); body.addView(scroll,weight(false));
-        LinearLayout content = box(false); pad(content,18,14); scroll.addView(content);
-        content.addView(text(author(group,activity,item) + "   ·   " + date(item),13,MUTED,true)); gap(content,11);
+        LinearLayout content = box(false); pad(content,16,14); scroll.addView(content);
+        String timestamp = date(item);
+        content.addView(text(author(group,activity,item) + (timestamp.isEmpty() ? "" : " · " + timestamp),13,MUTED,true),FULL,WRAP); gap(content,10);
         if (photo != null) {
             ImageView large = a.photo(photo.url,680,12); large.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            large.setContentDescription(photo.caption.isEmpty() ? "모임 사진" : photo.caption);
             large.setAdjustViewBounds(true); large.setMaxHeight(dp(480)); content.addView(large,FULL,WRAP);
             if (!photo.caption.isEmpty()) { gap(content,10); content.addView(text(photo.caption,14,MUTED,false)); }
         }
@@ -691,18 +803,20 @@ final class Community {
             ratings(content,item);
             if (photo == null) for (JSONObject image : rows(array(item,"attachments"))) {
                 gap(content,14); ImageView large = a.photo(image.optString("url"),600,12);
+                large.setContentDescription(image.optString("caption","첨부 사진"));
                 large.setAdjustViewBounds(true); large.setMaxHeight(dp(400)); large.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 content.addView(large,FULL,WRAP);
                 if (!image.optString("caption").isEmpty()) { gap(content,5); content.addView(text(image.optString("caption"),13,MUTED,false)); }
             }
         }
-        gap(content,20);
+        gap(content,16); a.line(content); gap(content,4);
         LinearLayout toolbar = box(true); content.addView(toolbar);
         TextView count = text("",16,INK,true); toolbar.addView(count,weight(true));
         boolean canWrite = writable(group,activity);
         if (post && canWrite) {
             JSONArray likes = array(item,"likes");
             TextView like = button("",false,() -> {});
+            like.setMinHeight(dp(48));
             Runnable redraw = () -> {
                 boolean selected = has(likes,a.uid);
                 like.setText((selected ? "♥ " : "♡ ") + "좋아요 " + likes.length());
@@ -731,24 +845,27 @@ final class Community {
                 for (JSONObject nested : all) if (root.optString("id").equals(nested.optString("parentId"))) conversation.add(nested);
                 for (JSONObject comment : conversation) {
                     LinearLayout block = box(false);
-                    block.setPadding(comment == root ? 0 : dp(24),dp(12),0,dp(6));
+                    block.setPadding(comment == root ? 0 : dp(18),dp(10),0,dp(8));
                     LinearLayout head = box(true);
-                    head.addView(lines((comment == root ? "" : "↳  ") + author(group,activity,comment) + "   ·   " + date(comment),13,MUTED,true,1),weight(true));
+                    String when = date(comment);
+                    head.addView(lines((comment == root ? "" : "↳ ") + author(group,activity,comment) + (when.isEmpty() ? "" : " · " + when),13,MUTED,true,2),weight(true));
                     if (canWrite && root == comment) {
                         TextView respond = button("답글",false,() -> {
                             parentId[0] = root.optString("id"); reply.setText("답글 취소  ×    " + shortText(root.optString("body")));
                             reply.setVisibility(View.VISIBLE); focus(input);
                         });
-                        respond.setBackground(null); respond.setTextColor(RUST); head.addView(respond,WRAP,WRAP);
+                        respond.setBackground(null); respond.setTextColor(RUST); respond.setMinHeight(dp(48)); pad(respond,8,6);
+                        gap(head,6); head.addView(respond,WRAP,WRAP);
                     }
-                    block.addView(head); gap(block,4); block.addView(text(comment.optString("body"),15,INK,false)); thread.addView(block);
+                    block.addView(head,FULL,WRAP); gap(block,3); block.addView(text(comment.optString("body"),15,INK,false),FULL,WRAP); thread.addView(block,FULL,WRAP);
                 }
             }
         };
         update.run();
         if (canWrite) {
-            LinearLayout composer = box(true); pad(composer,13,9); composer.addView(input,weight(true)); gap(composer,8);
-            composer.addView(button("등록",true,() -> {
+            LinearLayout composer = box(true); composer.setGravity(Gravity.BOTTOM); pad(composer,16,10);
+            input.setMinHeight(dp(48)); composer.addView(input,weight(true)); gap(composer,8);
+            TextView submit = button("등록",true,() -> {
                 String value = input.getText().toString().trim();
                 if (value.isEmpty()) { input.setError("댓글을 입력해 주세요."); return; }
                 if (!writable(group,activity) || !validSource(group,item)) { a.toast("댓글을 쓸 수 없어요."); return; }
@@ -757,7 +874,9 @@ final class Community {
                 comments.put(message); put(item,"comments",comments); a.save();
                 input.setText(""); reply.performClick(); hideKeyboard(input); update.run();
                 scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
-            }),WRAP,WRAP);
+            });
+            submit.setMinHeight(dp(48)); composer.addView(submit,WRAP,WRAP);
+            a.line(body);
             body.addView(composer);
         }
         dialog.setOnDismissListener(d -> { if (!a.isFinishing() && !a.isDestroyed()) a.refresh(); });
@@ -768,7 +887,7 @@ final class Community {
         LinearLayout body = box(false);
         android.app.Dialog dialog = sheet(album ? "사진 추가" : "새 글 쓰기",body);
         ScrollView scroll = new ScrollView(a); body.addView(scroll,weight(false));
-        LinearLayout form = box(false); pad(form,17,10); scroll.addView(form);
+        LinearLayout form = box(false); pad(form,16,12); scroll.addView(form);
         EditText title = field("제목",100,false);
         EditText copy = field(album ? "사진에 대한 한마디 (선택)" : "모임에 남기고 싶은 이야기를 적어 주세요",4000,true);
         copy.setMinLines(album ? 2 : 4); copy.setGravity(Gravity.START | Gravity.TOP);
@@ -780,7 +899,8 @@ final class Community {
             photoSelection = uri -> {
                 selected[0] = uri; preview.removeAllViews();
                 ImageView thumb = a.photo(uri.toString(),330,13); thumb.setContentDescription("첨부 사진");
-                preview.addView(thumb,FULL,dp(174)); gap(preview,5);
+                thumb.setScaleType(ImageView.ScaleType.FIT_CENTER); thumb.setAdjustViewBounds(true); thumb.setMaxHeight(dp(220));
+                preview.addView(thumb,FULL,WRAP); gap(preview,6);
                 preview.addView(button("사진 빼기",false,() -> { selected[0] = null; preview.removeAllViews(); }));
                 gap(preview,9);
             };
@@ -789,7 +909,7 @@ final class Community {
             try { a.startActivityForResult(picker,PICK_PHOTO); }
             catch (android.content.ActivityNotFoundException error) { photoSelection = null; a.toast("사진을 선택할 앱이 없어요."); }
         });
-        form.addView(attach);
+        attach.setMinHeight(dp(48)); form.addView(attach,FULL,WRAP);
         CheckBox review = new CheckBox(a); review.setText("장소 후기로 남기기"); review.setTextColor(INK);
         review.setMinHeight(dp(48)); review.setTextSize(15);
         AutoCompleteTextView place = new AutoCompleteTextView(a);
@@ -803,7 +923,7 @@ final class Community {
             ArrayList<String> labels = new ArrayList<>();
             for (JSONObject p : places) labels.add(p.optString("name")+" · "+p.optString("area"));
             place.setAdapter(new ArrayAdapter<>(a,android.R.layout.simple_dropdown_item_1line,labels));
-            place.setHint("방문한 장소를 선택하거나 검색하세요"); place.setTextSize(15); place.setTextColor(INK);
+            place.setHint("방문한 장소 검색·선택"); place.setTextSize(15); place.setTextColor(INK);
             place.setHintTextColor(MUTED); place.setBackground(rounded(LIGHT,12)); pad(place,12,11);
             place.setSingleLine(true); place.setThreshold(1);
             place.setOnClickListener(v -> place.showDropDown());
@@ -814,8 +934,8 @@ final class Community {
             review.setOnCheckedChangeListener((button, checked) -> extra.setVisibility(checked ? View.VISIBLE : View.GONE));
             form.addView(extra);
         }
-        LinearLayout footer = box(false); pad(footer,17,12);
-        footer.addView(button(album ? "앨범에 추가" : "게시하기",true,() -> {
+        LinearLayout footer = box(false); pad(footer,16,12);
+        TextView submit = button(album ? "앨범에 추가" : "게시하기",true,() -> {
             if (!writable(group,null)) { a.toast("현재 이 모임에 글을 쓸 수 없어요."); return; }
             String value = copy.getText().toString().trim(), heading = title.getText().toString().trim();
             if (album && selected[0] == null) { a.toast("사진을 먼저 선택해 주세요."); return; }
@@ -852,7 +972,9 @@ final class Community {
             }
             String key = album ? "media" : "posts"; JSONArray entries = array(a.state,key); entries.put(item);
             put(a.state,key,entries); a.save(); dialog.dismiss(); a.refresh(); a.toast(album ? "앨범에 추가했어요." : "게시판에 글을 남겼어요.");
-        }));
+        });
+        submit.setMinHeight(dp(48)); footer.addView(submit,FULL,WRAP);
+        a.line(body);
         body.addView(footer);
         dialog.setOnDismissListener(d -> photoSelection = null);
         dialog.show();

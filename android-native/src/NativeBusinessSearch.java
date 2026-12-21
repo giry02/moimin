@@ -55,7 +55,7 @@ final class NativeBusinessSearch {
         groupId=group; selected=callback; selectLabel=label;
         LinearLayout content=app.col(); app.pad(content,16,12);
         ScrollView scroll=new ScrollView(app); scroll.addView(content,MATCH,WRAP);
-        picker=new AlertDialog.Builder(app).setTitle("카카오 업체 검색").setView(scroll).setNegativeButton("닫기",null).show();
+        picker=NativeDialogs.builder(app).setTitle("카카오 업체 검색").setView(scroll).setNegativeButton("닫기",null).show();
         build(content,initialQuery,"");
     }
 
@@ -238,7 +238,7 @@ final class NativeBusinessSearch {
         }), MATCH, WRAP);
         app.gap(body, 8);
         body.addView(app.txt("정보 제공 · 카카오맵", 12, GRAY, false));
-        detail[0]=new AlertDialog.Builder(app).setTitle(place.optString("name")).setView(body).setPositiveButton("닫기", null).show();
+        detail[0]=NativeDialogs.builder(app).setTitle(place.optString("name")).setView(body).setPositiveButton("닫기", null).show();
     }
 
     private void renderActions(LinearLayout target,JSONObject place) {

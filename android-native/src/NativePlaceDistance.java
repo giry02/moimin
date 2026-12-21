@@ -108,7 +108,7 @@ final class NativePlaceDistance {
         if (waiting) return;
         String[] choices = hasOrigin() ? new String[]{"현재 위치 사용", "기준 장소 고르기", "거리 기준 해제"}
             : new String[]{"현재 위치 사용", "기준 장소 고르기"};
-        new AlertDialog.Builder(app).setTitle("어디를 기준으로 찾을까요?").setItems(choices, (dialog, choice) -> {
+        NativeDialogs.builder(app).setTitle("어디를 기준으로 찾을까요?").setItems(choices, (dialog, choice) -> {
             if (choice == 0) app.requestRecommendationLocation(this);
             else if (choice == 1) choosePlace();
             else clear();
@@ -121,7 +121,7 @@ final class NativePlaceDistance {
         String[] labels = {promptRadiusKm>0?"문장 거리 조건 적용":"거리 제한 없음 · 가까운순", "500m 이내", "1km 이내", "3km 이내", "5km 이내", "10km 이내", "20km 이내"};
         int checked = 0;
         for (int i = 0; i < values.length; i++) if (values[i] == radiusKm) checked = i;
-        new AlertDialog.Builder(app).setTitle("직선거리 범위").setSingleChoiceItems(labels, checked, (dialog, choice) -> {
+        NativeDialogs.builder(app).setTitle("직선거리 범위").setSingleChoiceItems(labels, checked, (dialog, choice) -> {
             radiusKm = values[choice]; dialog.dismiss(); notifyChanged();
         }).setNegativeButton("닫기", null).show();
     }
@@ -137,7 +137,7 @@ final class NativePlaceDistance {
         query.setContentDescription("기준 장소 검색"); content.addView(query, MATCH, WRAP);
         LinearLayout rows = app.col(); content.addView(rows, MATCH, WRAP);
         ScrollView scroll = new ScrollView(app); scroll.addView(content, MATCH, WRAP);
-        AlertDialog dialog = new AlertDialog.Builder(app).setTitle("기준 장소 고르기").setView(scroll).setNegativeButton("닫기", null).show();
+        AlertDialog dialog = NativeDialogs.builder(app).setTitle("기준 장소 고르기").setView(scroll).setNegativeButton("닫기", null).show();
         Runnable draw = () -> {
             rows.removeAllViews(); String term = query.getText().toString().trim().toLowerCase(Locale.ROOT);
             int shown = 0;

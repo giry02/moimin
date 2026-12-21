@@ -9,5 +9,35 @@
         <item name="android:colorAccent">#171716</item>
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:alertDialogTheme">@style/MoiminAlert</item>
+    </style>
+    <style name="MoiminAlert" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">#13715e</item>
+        <item name="android:colorControlActivated">#13715e</item>
+        <item name="android:colorControlHighlight">#2013715e</item>
+        <item name="android:colorBackground">#f8f8f6</item>
+        <item name="android:textColorPrimary">#171716</item>
+        <item name="android:textColorSecondary">#565650</item>
+        <item name="android:windowMinWidthMajor">0dp</item>
+        <item name="android:windowMinWidthMinor">0dp</item>
+        <item name="android:windowTitleStyle">@style/MoiminAlertTitle</item>
+        <item name="android:dialogPreferredPadding">20dp</item>
+        <item name="android:listPreferredItemPaddingStart">20dp</item>
+        <item name="android:listPreferredItemPaddingEnd">20dp</item>
+        <item name="android:listPreferredItemHeightSmall">52dp</item>
+        <item name="android:textAppearanceListItemSmall">@style/MoiminAlertItem</item>
+        <item name="android:textColorAlertDialogListItem">#171716</item>
+        <item name="android:backgroundDimAmount">0.36</item>
+    </style>
+    <style name="MoiminAlertTitle" parent="@android:style/TextAppearance.Material.Title">
+        <item name="android:textColor">#171716</item>
+        <item name="android:textSize">19sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:accessibilityHeading">true</item>
+    </style>
+    <style name="MoiminAlertItem" parent="@android:style/TextAppearance.Material.Body1">
+        <item name="android:textSize">15sp</item>
+        <item name="android:textColor">#171716</item>
     </style>
 </resources>

@@ -7,7 +7,9 @@ import android.text.InputType;
 import android.text.Spannable;
 import android.text.SpannableString;
 import android.text.style.ForegroundColorSpan;
+import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.Space;
 import android.widget.ArrayAdapter;
 import android.widget.EditText;
@@ -95,11 +97,8 @@ final class SharedMeetingLedger {
         boolean open = canEdit && finalBatch == null;
         overview(page, open);
         if (open) {
-            LinearLayout actions = app.row();
-            actions.addView(app.btn("지출 추가", true, () -> expense(null)), app.fill());
-            app.gap(actions, 8);
-            actions.addView(app.btn("입금 추가", false, () -> deposit(null)), app.fill());
-            page.addView(actions, MATCH, WRAP);
+            addPair(page, app.btn("지출 추가", true, () -> expense(null)),
+                app.btn("입금 추가", false, () -> deposit(null)), 8);
             app.gap(page, 8);
         }
         TextView estimate = app.btn("AI 예상 예산", false, () -> estimate(open));
@@ -119,7 +118,21 @@ final class SharedMeetingLedger {
         if (transfers == null || transfers.length() == 0) label(page, "주고받을 금액이 없어요.");
         for (JSONObject item : MainActivity.rows(transfers)) {
             String instruction = name(item.optString("fromId")) + " → " + name(item.optString("toId"));
-            label(page, instruction + " · " + won(item.optLong("amount")));
+            LinearLayout line = app.row();
+            app.pad(line, 0, 8);
+            TextView amount = amountLabel(item.optLong("amount"), 15, INK);
+            boolean inline = textWidth(amount) < pageWidth() / 2;
+            line.addView(app.txt(instruction, 14, INK, false), app.fill());
+            if (inline) {
+                app.gap(line, 8);
+                line.addView(amount, WRAP, WRAP);
+            }
+            page.addView(line, MATCH, WRAP);
+            if (!inline) {
+                amount.setGravity(Gravity.END);
+                page.addView(amount, MATCH, WRAP);
+                app.gap(page, 8);
+            }
             if (finalBatch != null && canEdit) {
                 boolean paid = item.optBoolean("paid");
                 page.addView(app.btn(paid ? "완료 표시 취소" : "송금 완료로 표시", false, () -> change.submit(
@@ -127,8 +140,9 @@ final class SharedMeetingLedger {
             } else if (item.optBoolean("paid")) label(page, "처리 완료");
         }
         if (canEdit) {
+            app.gap(page, 8);
             String title = finalBatch == null ? "최종 정산 확정" : "정산 다시 열기";
-            page.addView(app.btn(title, true, () -> new AlertDialog.Builder(app).setTitle(title)
+            page.addView(app.btn(title, true, () -> NativeDialogs.builder(app).setTitle(title)
                 .setNegativeButton("취소", null).setPositiveButton("확인", (dialog, which) -> change.submit(
                     json("type", finalBatch == null ? "finalize" : "reopen"), () -> {})).show()), MATCH, WRAP);
         }
@@ -144,11 +158,11 @@ final class SharedMeetingLedger {
         budget.addView(app.txt(activityId.isEmpty() ? "모임 단위 정산" : "약속 단위 정산", 12, GRAY, true), MATCH, WRAP);
         app.gap(budget, 4);
         budget.addView(app.txt("전체 예산", 13, GRAY, true), MATCH, WRAP);
-        app.gap(budget, 4);
-        budget.addView(app.txt(won(ledger.optLong("budget")), 24, INK, true), MATCH, WRAP);
         head.addView(budget, app.fill());
         if (open) head.addView(app.link("예산 설정", INK, this::settings), WRAP, WRAP);
         card.addView(head, MATCH, WRAP);
+        app.gap(card, 4);
+        card.addView(amountLabel(ledger.optLong("budget"), 24, INK), MATCH, WRAP);
         app.gap(card, 12);
         figureRow(card, "지출 합계", summary.optLong("spent"), "예산 잔액", summary.optLong("budgetRemaining"));
         app.gap(card, 8);
@@ -159,25 +173,63 @@ final class SharedMeetingLedger {
         app.gap(page, 12);
     }
 
-    private void figureRow(LinearLayout host, String first, long firstValue, String second, long secondValue) {
-        LinearLayout row = app.row();
-        figure(row, first, firstValue);
-        app.gap(row, 12);
-        figure(row, second, secondValue);
-        host.addView(row, MATCH, WRAP);
+    private int pageWidth() {
+        return app.dp(Math.min(460, app.getResources().getConfiguration().screenWidthDp) - 32);
     }
 
-    private void figure(LinearLayout row, String title, long amount) {
+    private float textWidth(TextView text) {
+        return text.getPaint().measureText(text.getText().toString());
+    }
+
+    private TextView amountLabel(long amount, int size, int color) {
+        TextView text = app.txt(won(amount), size, color, true);
+        text.setFontFeatureSettings("tnum");
+        text.setMaxLines(1);
+        text.setAutoSizeTextTypeUniformWithConfiguration(12, size, 1, TypedValue.COMPLEX_UNIT_SP);
+        return text;
+    }
+
+    // Keep equal columns when they fit, including inside a narrower receipt dialog.
+    private void addPair(LinearLayout host, View first, View second, int gap) {
+        int spacing = app.dp(gap);
+        first.measure(0, 0);
+        second.measure(0, 0);
+        int required = Math.max(first.getMeasuredWidth(), second.getMeasuredWidth()) * 2 + spacing;
+        LinearLayout pair = new LinearLayout(app) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                boolean stack = required > MeasureSpec.getSize(widthSpec);
+                setOrientation(stack ? VERTICAL : HORIZONTAL);
+                for (int i = 0; i < 2; i++) {
+                    LayoutParams params = (LayoutParams) getChildAt(i).getLayoutParams();
+                    params.width = stack ? MATCH : 0;
+                    params.weight = stack ? 0 : 1;
+                    params.setMarginStart(i == 1 && !stack ? spacing : 0);
+                    params.topMargin = i == 1 && stack ? spacing : 0;
+                }
+                super.onMeasure(widthSpec, heightSpec);
+            }
+        };
+        pair.setBaselineAligned(false);
+        pair.addView(first, WRAP, WRAP);
+        pair.addView(second, WRAP, WRAP);
+        host.addView(pair, MATCH, WRAP);
+    }
+
+    private void figureRow(LinearLayout host, String first, long firstValue, String second, long secondValue) {
+        addPair(host, figure(first, firstValue), figure(second, secondValue), 12);
+    }
+
+    private LinearLayout figure(String title, long amount) {
         LinearLayout col = app.col();
         col.addView(app.txt(title, 12, GRAY, false), MATCH, WRAP);
         app.gap(col, 4);
-        col.addView(app.txt(won(amount), 15, amount < 0 ? RED : INK, true), MATCH, WRAP);
-        row.addView(col, app.fill());
+        col.addView(amountLabel(amount, 15, amount < 0 ? RED : INK), MATCH, WRAP);
+        return col;
     }
 
     private void estimate(boolean open) {
         new NativeBudget(app).show(Math.max(1, activeMembers().size()), ledger.optJSONArray("expenses"), budgetEvidence,
-            open ? amount -> new AlertDialog.Builder(app).setTitle("예상 예산 적용")
+            open ? amount -> NativeDialogs.builder(app).setTitle("예상 예산 적용")
                 .setMessage("전체 예산 " + won(amount) + "을 이 정산에 적용할까요? 1인 예치금 기준은 예산 설정에서 따로 조정할 수 있어요.")
                 .setNegativeButton("취소", null)
                 .setPositiveButton("적용", (dialog, which) -> change.submit(json("type", "settings", "budget", amount,
@@ -444,16 +496,17 @@ final class SharedMeetingLedger {
         text.addView(app.txt(title, 14, INK, true), MATCH, WRAP);
         app.gap(text, 4);
         text.addView(app.txt(detail, 12, GRAY, false), MATCH, WRAP);
-        String money=won(amount);
-        boolean inline=app.getResources().getConfiguration().screenWidthDp>=360 && money.length()<=12;
+        TextView money = amountLabel(amount, 15, INK);
+        // Reserve space for the type, chevron, gutters and a readable title.
+        boolean inline = textWidth(money) + app.dp(92 + 124) <= pageWidth();
         if(!inline){
             app.gap(text,4);
-            text.addView(app.txt(money,15,INK,true),MATCH,WRAP);
+            text.addView(money,MATCH,WRAP);
         }
         row.addView(text, app.fill());
         if(inline){
             app.gap(row,8);
-            row.addView(app.txt(money,15,INK,true),WRAP,WRAP);
+            row.addView(money,WRAP,WRAP);
         }
         app.gap(row,8);
         row.addView(app.icon("chevronright", 16, GRAY));
@@ -463,7 +516,7 @@ final class SharedMeetingLedger {
     }
 
     private void historyRecordDetails(String heading, String title, JSONObject item, String detail, Runnable open) {
-        AlertDialog.Builder builder = new AlertDialog.Builder(app).setTitle(heading)
+        AlertDialog.Builder builder = NativeDialogs.builder(app).setTitle(heading)
             .setMessage(title + "\n" + won(item.optLong("amount")) + "\n" + detail)
             .setNegativeButton("닫기", null);
         if (open != null) builder.setPositiveButton("정산 열기", (dialog, which) -> open.run());
@@ -483,7 +536,7 @@ final class SharedMeetingLedger {
         }
         ScrollView scroll = new ScrollView(app);
         scroll.addView(fields, MATCH, WRAP);
-        new AlertDialog.Builder(app).setTitle("확정한 정산 상세").setView(scroll).setPositiveButton("닫기", null).show();
+        NativeDialogs.builder(app).setTitle("확정한 정산 상세").setView(scroll).setPositiveButton("닫기", null).show();
     }
 
     private JSONObject localHistory(YearMonth month) {
@@ -550,7 +603,7 @@ final class SharedMeetingLedger {
         boolean expense = "지출".equals(label);
         detail.addView(app.txt(expense ? item.optString("title") : "예치금 입금", 18, INK, true), MATCH, WRAP);
         app.gap(detail, 8);
-        detail.addView(app.txt(won(item.optLong("amount")), 23, INK, true), MATCH, WRAP);
+        detail.addView(amountLabel(item.optLong("amount"), 23, INK), MATCH, WRAP);
         label(detail, "날짜 " + item.optString("date"));
         label(detail, (expense ? "결제자 " : "입금자 ") + name(item.optString(expense ? "payerId" : "memberId")));
         if (expense) {
@@ -562,7 +615,7 @@ final class SharedMeetingLedger {
         }
         ScrollView scroll = new ScrollView(app);
         scroll.addView(detail, MATCH, WRAP);
-        AlertDialog dialog = new AlertDialog.Builder(app).setTitle(label + " 상세").setView(scroll).setPositiveButton("닫기", null).create();
+        AlertDialog dialog = NativeDialogs.builder(app).setTitle(label + " 상세").setView(scroll).setPositiveButton("닫기", null).create();
         if (receipt != null) {
             detail.addView(app.btn("영수증 보기", false, () -> { dialog.dismiss(); preview.accept(receipt); }), MATCH, WRAP);
             app.gap(detail, 8);
@@ -573,7 +626,7 @@ final class SharedMeetingLedger {
             app.gap(actions, 8);
             actions.addView(app.btn("삭제", false, () -> {
                 dialog.dismiss();
-                new AlertDialog.Builder(app).setTitle(label + " 내역 삭제").setNegativeButton("취소", null)
+                NativeDialogs.builder(app).setTitle(label + " 내역 삭제").setNegativeButton("취소", null)
                 .setPositiveButton("삭제", (confirmation, which) -> change.submit(json("type",
                     expense ? "delete-expense" : "delete-deposit", "id", item.optString("id")), () -> {})).show();
             }), app.fill());
@@ -616,11 +669,13 @@ final class SharedMeetingLedger {
         fields.addView(app.btn("나눌 사람 선택", false, () -> {
             String[] names = people.stream().map(item -> item.optString("name")).toArray(String[]::new);
             boolean[] pending = split.clone();
-            new AlertDialog.Builder(app).setTitle("나눌 사람을 선택해 주세요").setMultiChoiceItems(names, pending,
+            NativeDialogs.builder(app).setTitle("나눌 사람을 선택해 주세요").setMultiChoiceItems(names, pending,
                 (dialog, which, checked) -> pending[which] = checked).setNegativeButton("취소", null)
                 .setPositiveButton("적용", (dialog, which) -> System.arraycopy(pending, 0, split, 0, split.length)).show();
         }), MATCH, WRAP);
+        app.gap(fields, 8);
         TextView attachment = label(fields, receipt[0] == null ? "첨부된 영수증 없음" : "영수증 첨부됨");
+        app.gap(fields, 4);
         int[] attachmentVersion = {0}, selectionVersion = {0};
         Long[] detectedAmount = {null};
         AlertDialog[] expenseDialog = {null};
@@ -656,12 +711,12 @@ final class SharedMeetingLedger {
                 });
             });
         };
-        LinearLayout receiptActions=app.row();
-        receiptActions.addView(app.btn("영수증 사진 첨부",false,()->attachReceipt.accept(false)),app.fill());
-        app.gap(receiptActions,8);
-        receiptActions.addView(app.btn("영수증 촬영",false,()->attachReceipt.accept(true)),app.fill());
-        fields.addView(receiptActions,MATCH,WRAP);
-        fields.addView(applyAmount,MATCH,WRAP);
+        addPair(fields, app.btn("영수증 사진 첨부",false,()->attachReceipt.accept(false)),
+            app.btn("영수증 촬영",false,()->attachReceipt.accept(true)), 8);
+        LinearLayout.LayoutParams applyParams = app.lp(MATCH, WRAP);
+        applyParams.topMargin = app.dp(8);
+        fields.addView(applyAmount, applyParams);
+        app.gap(fields, 8);
         // Applying a recognised value is explicitly chosen by the user and does not save a record.
         applyAmount.setOnClickListener(view -> {
             if(detectedAmount[0]==null)return;

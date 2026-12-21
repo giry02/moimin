@@ -107,7 +107,7 @@ final class NativePush {
 
     private static void showControls(MainActivity activity,NativeAccount.Session session,Provider sdk,String project) {
         boolean optedIn=enabled(activity,session);
-        new AlertDialog.Builder(activity).setTitle("시스템 알림")
+        NativeDialogs.builder(activity).setTitle("시스템 알림")
             .setMessage(optedIn ? "이 기기는 앱을 닫은 뒤에도 새 대화와 공지를 받을 수 있어요."
                 : "앱이 닫혀 있을 때도 새 대화와 공지를 받으려면 이 기기의 알림을 켜 주세요.")
             .setNegativeButton("닫기",null)

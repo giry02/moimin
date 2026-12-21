@@ -394,7 +394,7 @@ final class NativeSettlement {
         activity.gap(body, 7);
         ScrollView content = new ScrollView(activity);
         content.addView(body, MATCH, WRAP);
-        AlertDialog details = new AlertDialog.Builder(activity).setTitle(recordTitle).setView(content)
+        AlertDialog details = NativeDialogs.builder(activity).setTitle(recordTitle).setView(content)
             .setNegativeButton("닫기", null).create();
         boolean paid = record.optBoolean("paid");
         if (!deposit) {
@@ -422,7 +422,7 @@ final class NativeSettlement {
 
     private void changeCompletion(JSONObject record) {
         boolean paid = record.optBoolean("paid");
-        new AlertDialog.Builder(activity)
+        NativeDialogs.builder(activity)
             .setTitle(paid ? "정산 완료를 취소할까요?" : "정산을 완료할까요?")
             .setMessage(paid ? "내역은 유지되고 정산 상태가 미완료로 표시돼요." : "참여자 간 정산이 끝났다면 완료일을 기록할 수 있어요.")
             .setNegativeButton("닫기", null)
@@ -450,7 +450,7 @@ final class NativeSettlement {
     }
 
     private void deleteRecord(String kind, JSONObject record) {
-        new AlertDialog.Builder(activity).setTitle(kind.equals(DEPOSIT) ? "예치금 기록을 삭제할까요?" : "지출 기록을 삭제할까요?")
+        NativeDialogs.builder(activity).setTitle(kind.equals(DEPOSIT) ? "예치금 기록을 삭제할까요?" : "지출 기록을 삭제할까요?")
             .setNegativeButton("취소", null).setPositiveButton("삭제", (dialog, position) -> {
                 JSONObject ledger = ledger();
                 JSONArray original = records(ledger, kind);
@@ -484,7 +484,7 @@ final class NativeSettlement {
         if (!deposit) {
             field(body, "지출 이름", name);
             LinearLayout categoryChoice = activity.row();
-            TextView select = activity.btn(category[0], false, () -> new AlertDialog.Builder(activity).setTitle("지출 분류")
+            TextView select = activity.btn(category[0], false, () -> NativeDialogs.builder(activity).setTitle("지출 분류")
                 .setItems(CATEGORIES, (dialog, index) -> {
                     category[0] = CATEGORIES[index];
                     ((TextView) categoryChoice.getChildAt(0)).setText(category[0]);
@@ -504,7 +504,7 @@ final class NativeSettlement {
         LinearLayout payerChoice = activity.row();
         TextView payerButton = activity.btn(payers.get(payer[0]), false, () -> {
             List<String> ids = new ArrayList<>(payers.keySet());
-            new AlertDialog.Builder(activity).setTitle(deposit ? "납부자" : "결제자").setItems(payers.values().toArray(new String[0]), (dialog, index) -> {
+            NativeDialogs.builder(activity).setTitle(deposit ? "납부자" : "결제자").setItems(payers.values().toArray(new String[0]), (dialog, index) -> {
                 payer[0] = ids.get(index);
                 ((TextView) payerChoice.getChildAt(0)).setText(payers.get(payer[0]));
             }).show();
@@ -598,7 +598,7 @@ final class NativeSettlement {
         ScrollView scroll = new ScrollView(activity);
         scroll.addView(body, MATCH, WRAP);
         body.requestFocus();
-        AlertDialog dialog = new AlertDialog.Builder(activity).setTitle(title).setView(scroll)
+        AlertDialog dialog = NativeDialogs.builder(activity).setTitle(title).setView(scroll)
             .setNegativeButton("취소", null).setPositiveButton("저장", null).create();
         Window window = dialog.getWindow();
         if (window != null) window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE

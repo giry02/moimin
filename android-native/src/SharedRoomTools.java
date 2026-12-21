@@ -61,7 +61,7 @@ final class SharedRoomTools {
         list = app.col();
         app.pad(list, 18, 8);
         scroll.addView(list, MATCH, WRAP);
-        sheet = new AlertDialog.Builder(app).setTitle("투표와 준비").setView(scroll)
+        sheet = NativeDialogs.builder(app).setTitle("투표와 준비").setView(scroll)
             .setPositiveButton("닫기", null).create();
         sheet.setOnDismissListener(dialog -> { sheet = null; list = null; });
         render();
@@ -148,14 +148,14 @@ final class SharedRoomTools {
             () -> change("vote-poll", request(id, "optionId", JSONObject.NULL), null)), MATCH, WRAP);
         if (writable && (editor() || poll.optString("creatorId").equals(actor))) {
             if (!ended && !anyVotes) list.addView(app.link("투표 수정", INK, () -> pollForm(poll)), MATCH, WRAP);
-            if (!ended) list.addView(app.link("투표 마감", INK, () -> new AlertDialog.Builder(app)
+            if (!ended) list.addView(app.link("투표 마감", INK, () -> NativeDialogs.builder(app)
                 .setTitle("투표를 마감할까요?").setNegativeButton("취소", null)
                 .setPositiveButton("마감하기", (dialog, which) -> change("close-poll", request(id), null)).show()), MATCH, WRAP);
             if (winner.isEmpty() && !options.isEmpty()) {
                 String[] labels = new String[options.size()];
                 for (int i = 0; i < options.size(); i++) labels[i] = options.get(i).optString("label");
-                list.addView(app.link("후보 확정", INK, () -> new AlertDialog.Builder(app).setTitle("확정할 후보를 선택해 주세요")
-                    .setItems(labels, (dialog, index) -> new AlertDialog.Builder(app).setTitle(labels[index] + " 후보를 확정할까요?")
+                list.addView(app.link("후보 확정", INK, () -> NativeDialogs.builder(app).setTitle("확정할 후보를 선택해 주세요")
+                    .setItems(labels, (dialog, index) -> NativeDialogs.builder(app).setTitle(labels[index] + " 후보를 확정할까요?")
                         .setMessage("참석과 일정은 그대로 유지돼요.").setNegativeButton("취소", null)
                         .setPositiveButton("확정", (confirm, which) -> change("confirm-poll",
                             request(id, "optionId", options.get(index).optString("id")), null)).show())
@@ -255,7 +255,7 @@ final class SharedRoomTools {
         }
         final int[] selected = {0};
         TextView assignee = app.link("담당자 · 공동 준비", INK, () -> {});
-        assignee.setOnClickListener(view -> new AlertDialog.Builder(app).setTitle("담당자")
+        assignee.setOnClickListener(view -> NativeDialogs.builder(app).setTitle("담당자")
             .setSingleChoiceItems(names.toArray(new String[0]), selected[0], (dialog, position) -> {
                 selected[0] = position; assignee.setText("담당자 · " + names.get(position)); dialog.dismiss();
             }).setNegativeButton("취소", null).show());
@@ -288,7 +288,7 @@ final class SharedRoomTools {
     private AlertDialog formDialog(LinearLayout form, String title) {
         ScrollView scroll = new ScrollView(app);
         scroll.addView(form, MATCH, WRAP);
-        AlertDialog dialog = new AlertDialog.Builder(app).setTitle(title).setView(scroll)
+        AlertDialog dialog = NativeDialogs.builder(app).setTitle(title).setView(scroll)
             .setNegativeButton("취소", null).setPositiveButton("저장", null).create();
         dialog.show();
         return dialog;

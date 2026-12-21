@@ -383,7 +383,7 @@ final class Planner {
                     groups.add(candidate); names.add(candidate.optString("name"));
                 }
             }
-            new AlertDialog.Builder(a).setTitle("어디에서 만날까요?").setItems(names.toArray(new String[0]), (d,i) -> {
+            NativeDialogs.builder(a).setTitle("어디에서 만날까요?").setItems(names.toArray(new String[0]), (d,i) -> {
                 group = groups.get(i);
                 groupButton.setText(names.get(i) + "  ·  모임 변경");
             }).show();
@@ -487,7 +487,7 @@ final class Planner {
                 adapter.notifyDataSetChanged(); list.setSelection(0);
             };
             watch(query, () -> { query.removeCallbacks(search); query.postDelayed(search, 170); });
-            AlertDialog dialog = new AlertDialog.Builder(a).setTitle("만날 장소 고르기").setView(content)
+            AlertDialog dialog = NativeDialogs.builder(a).setTitle("만날 장소 고르기").setView(content)
                     .setNegativeButton("닫기", null).create();
             list.setOnItemClickListener((parent, v, index, id) -> {
                 if (index < rows.size()) { choosePlace(rows.get(index)); dialog.dismiss(); }

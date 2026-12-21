@@ -42,7 +42,7 @@ final class NativeVenueKnowledge {
     }
     void visit(String id){
         if(!active())return;
-        new AlertDialog.Builder(app).setTitle("방문 기록")
+        NativeDialogs.builder(app).setTitle("방문 기록")
             .setMessage("추천 활용을 켠 경우 직접 방문한 장소를 오늘의 개인 방문 기록으로 저장할 수 있어요.")
             .setItems(new String[]{"오늘 방문 기록하기","오늘 방문 기록 지우기","추천 활용 설정"},(dialog,index)->{
                 if(index==2){settings();return;}
@@ -53,14 +53,14 @@ final class NativeVenueKnowledge {
     void settings(){
         if(!active()){app.toast("계정으로 로그인해 주세요.");return;}
         LinearLayout page=app.col();app.pad(page,20,12);
-        AlertDialog dialog=new AlertDialog.Builder(app).setTitle("개인 추천 활용 설정").setView(page).setNegativeButton("닫기",null).show();
+        AlertDialog dialog=NativeDialogs.builder(app).setTitle("개인 추천 활용 설정").setView(page).setNegativeButton("닫기",null).show();
         page.addView(NativeUi.loadingRow(app,"설정을 불러오는 중…"),MATCH,WRAP);
         run(account::venuePreferences,data->{if(!dialog.isShowing())return;page.removeAllViews();boolean enabled=data.optBoolean("enabled");
             page.addView(app.txt("지역·업종 검색 횟수와 내가 직접 기록한 방문을 내 추천에 활용해요. 모임 밖의 이용 기록은 다른 회원에게 공개되지 않아요.",14,GRAY,false),MATCH,WRAP);
             app.gap(page,12);page.addView(app.btn(enabled?"추천 활용 끄기":"추천 활용 켜기",true,()->{
                 dialog.dismiss();run(()->(JSONObject)account.request("/api/rag/preferences",object("action","SET_TRACKING","enabled",!enabled)),result->settings(),()->app.toast("설정을 저장하지 못했어요."));
             }),MATCH,WRAP);
-            app.gap(page,8);page.addView(app.btn("개인 추천 기록 지우기",false,()->new AlertDialog.Builder(app).setTitle("개인 추천 기록 삭제")
+            app.gap(page,8);page.addView(app.btn("개인 추천 기록 지우기",false,()->NativeDialogs.builder(app).setTitle("개인 추천 기록 삭제")
                 .setMessage("서버의 추천용 저장·검색·방문 기록을 삭제할까요?").setNegativeButton("취소",null).setPositiveButton("삭제",(d,i)->{
                     dialog.dismiss();run(()->(JSONObject)account.request("/api/rag/preferences",object("action","CLEAR")),result->settings(),()->app.toast("삭제하지 못했어요."));}).show()),MATCH,WRAP);
             if(data.optJSONArray("publicRatingPlaceIds")!=null&&data.optJSONArray("publicRatingPlaceIds").length()>0){
@@ -87,7 +87,7 @@ final class NativeVenueKnowledge {
         if(group.isEmpty())page.addView(app.link("개인 추천 활용 설정",GRAY,this::settings),MATCH,WRAP);
         app.gap(page,10);page.addView(results,MATCH,WRAP);
         ScrollView scroll=new ScrollView(app);scroll.addView(page,MATCH,WRAP);
-        AlertDialog dialog=new AlertDialog.Builder(app).setTitle("후기 기반 장소 추천").setView(scroll).setNegativeButton("닫기",null).show();
+        AlertDialog dialog=NativeDialogs.builder(app).setTitle("후기 기반 장소 추천").setView(scroll).setNegativeButton("닫기",null).show();
         if(dialog.getWindow()!=null)dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         button.setOnClickListener(view->{
             String question=query.getText().toString().trim();if(question.isEmpty()){query.setError("원하는 장소나 상황을 입력해 주세요.");return;}
@@ -190,7 +190,7 @@ final class NativeVenueKnowledge {
         JSONObject scope=object("groupId",group,"activityId",activity,"placeId",id);
         String path="/api/rag/assessment?groupId="+Uri.encode(group)+"&activityId="+Uri.encode(activity)+"&placeId="+Uri.encode(id);
         LinearLayout page=app.col();app.pad(page,18,10);ScrollView scroll=new ScrollView(app);scroll.addView(page,MATCH,WRAP);
-        AlertDialog dialog=new AlertDialog.Builder(app).setTitle(title+" · 후기·메뉴").setView(scroll).setNegativeButton("닫기",null).show();
+        AlertDialog dialog=NativeDialogs.builder(app).setTitle(title+" · 후기·메뉴").setView(scroll).setNegativeButton("닫기",null).show();
         page.addView(NativeUi.loadingRow(app,"평가를 불러오는 중…"),MATCH,WRAP);
         Consumer<JSONObject> draw=data->{
             if(!dialog.isShowing())return;page.removeAllViews();JSONObject summary=data.optJSONObject("summary");
@@ -213,9 +213,9 @@ final class NativeVenueKnowledge {
                     assessmentChange(dialog,object("action","SAVE_FEEDBACK","scope",scope,"input",input),group,activity,id,title);
                 }),MATCH,WRAP);
                 if(own!=null&&!own.has("withdrawnAt")){
-                    app.gap(page,6);page.addView(app.btn("내 후기 삭제",false,()->new AlertDialog.Builder(app).setTitle("내 후기 삭제").setMessage("작성한 평가와 공개 동의를 삭제할까요?").setNegativeButton("취소",null).setPositiveButton("삭제",(d,i)->assessmentChange(dialog,object("action","WITHDRAW_FEEDBACK","scope",scope,"expectedRevision",own.optInt("revision")),group,activity,id,title)).show()),MATCH,WRAP);
+                    app.gap(page,6);page.addView(app.btn("내 후기 삭제",false,()->NativeDialogs.builder(app).setTitle("내 후기 삭제").setMessage("작성한 평가와 공개 동의를 삭제할까요?").setNegativeButton("취소",null).setPositiveButton("삭제",(d,i)->assessmentChange(dialog,object("action","WITHDRAW_FEEDBACK","scope",scope,"expectedRevision",own.optInt("revision")),group,activity,id,title)).show()),MATCH,WRAP);
                     if(data.optBoolean("canPublishPublicRating")){
-                        boolean published=data.optBoolean("ownPublicRating");app.gap(page,6);page.addView(app.btn(published?"공개 별점 공유 철회":"별점만 공개 추천에 반영",false,()->new AlertDialog.Builder(app).setTitle(published?"공개 별점 철회":"공개 별점 동의").setMessage("3명 이상이 동의한 별점 평균과 평가자 수만 공개 추천에 활용해요.").setNegativeButton("취소",null).setPositiveButton(published?"철회":"동의",(d,i)->assessmentChange(dialog,object("action",published?"WITHDRAW_PUBLIC_RATING":"PUBLISH_PUBLIC_RATING","scope",scope,"expectedRevision",own.optInt("revision")),group,activity,id,title)).show()),MATCH,WRAP);
+                        boolean published=data.optBoolean("ownPublicRating");app.gap(page,6);page.addView(app.btn(published?"공개 별점 공유 철회":"별점만 공개 추천에 반영",false,()->NativeDialogs.builder(app).setTitle(published?"공개 별점 철회":"공개 별점 동의").setMessage("3명 이상이 동의한 별점 평균과 평가자 수만 공개 추천에 활용해요.").setNegativeButton("취소",null).setPositiveButton(published?"철회":"동의",(d,i)->assessmentChange(dialog,object("action",published?"WITHDRAW_PUBLIC_RATING":"PUBLISH_PUBLIC_RATING","scope",scope,"expectedRevision",own.optInt("revision")),group,activity,id,title)).show()),MATCH,WRAP);
                     }
                 }
             }
@@ -233,7 +233,7 @@ final class NativeVenueKnowledge {
         LinearLayout page=app.col();app.pad(page,18,10);EditText name=app.input("메뉴 이름",menu==null?"":menu.optString("name"),100),price=app.input("가격 (예: 1인당 35,000원)",menu==null?"":menu.optString("priceText"),80),note=app.input("가격 참고 사항",menu==null?"":menu.optString("note"),600);
         for(EditText field:new EditText[]{name,price,note}){page.addView(field,MATCH,WRAP);app.gap(page,8);}
         EditText date=app.input("확인일 YYYY-MM-DD",menu==null?java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).toString():menu.optString("checkedOn"),10);page.addView(date,MATCH,WRAP);
-        AlertDialog form=new AlertDialog.Builder(app).setTitle("메뉴·가격").setView(page).setNegativeButton("취소",null).setPositiveButton("저장",null).create();
+        AlertDialog form=NativeDialogs.builder(app).setTitle("메뉴·가격").setView(page).setNegativeButton("취소",null).setPositiveButton("저장",null).create();
         if(menu!=null)form.setButton(AlertDialog.BUTTON_NEUTRAL,"삭제",(d,i)->assessmentChange(parent,object("action","WITHDRAW_MENU","scope",scope,"menuId",menu.optString("id"),"expectedRevision",menu.optInt("revision")),group,activity,id,title));form.show();
         form.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{if(name.getText().toString().trim().isEmpty()){name.setError("메뉴명을 입력해 주세요.");return;}
             String checked=date.getText().toString().trim();try{if(!checked.equals(java.time.LocalDate.parse(checked).toString())||java.time.LocalDate.parse(checked).isAfter(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul"))))throw new Exception();}catch(Exception invalid){date.setError("확인한 날짜를 입력해 주세요.");return;}
@@ -245,7 +245,7 @@ final class NativeVenueKnowledge {
     }
     private void multiChoice(LinearLayout page,String title,String[] labels,boolean[] values){
         TextView button=app.btn(choiceLabel(title,labels,values),false,()->{});
-        button.setOnClickListener(v->{boolean[] draft=values.clone();new AlertDialog.Builder(app).setTitle(title)
+        button.setOnClickListener(v->{boolean[] draft=values.clone();NativeDialogs.builder(app).setTitle(title)
             .setMultiChoiceItems(labels,draft,(dialog,index,checked)->draft[index]=checked).setNegativeButton("취소",null)
             .setPositiveButton("확인",(dialog,index)->{System.arraycopy(draft,0,values,0,values.length);button.setText(choiceLabel(title,labels,values));}).show();});
         page.addView(button,MATCH,WRAP);

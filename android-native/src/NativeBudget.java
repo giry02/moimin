@@ -7,6 +7,8 @@ import android.graphics.drawable.ColorDrawable;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
@@ -31,6 +33,7 @@ import static kr.moimin.android.NativeUi.*;
 
 final class NativeBudget {
     private static final int MAX_PEOPLE = 500;
+    private static final int MAX_PANEL_WIDTH = 520;
     private static final int MAX_UNITS = 20_000;
     private static final long MAX_RATE = 10_000_000;
     private static final int[] RESERVES = { 0, 5, 10, 15 };
@@ -158,11 +161,7 @@ final class NativeBudget {
         root.setBackground(a.bg(WHITE, 20));
         root.setClipToOutline(true);
         root.setFocusableInTouchMode(true);
-        LinearLayout heading = a.row();
-        heading.setPadding(a.dp(16), a.dp(4), a.dp(8), a.dp(4));
-        heading.addView(a.txt("AI 예상 예산", 20, INK, true), a.fill());
-        heading.addView(a.link("닫기", GRAY, dialog::dismiss));
-        root.addView(heading, MATCH, WRAP);
+        root.addView(a.modalHeader("AI 예상 예산",dialog::dismiss), MATCH, WRAP);
         a.line(root);
 
         ScrollView scroll = new ScrollView(a);
@@ -174,6 +173,7 @@ final class NativeBudget {
         root.addView(scroll, a.rest());
 
         attendees = numberInput("예상 참여 인원", Integer.toString(Math.max(1, Math.min(headcount, MAX_PEOPLE))), 3);
+        attendees.setGravity(Gravity.CENTER);
         LinearLayout people = a.row();
         people.addView(a.txt("인원 수", 16, INK, true), a.fill());
         people.addView(attendees, a.dp(80), WRAP);
@@ -206,10 +206,15 @@ final class NativeBudget {
             applyPrompt(prompt);
         });
         example.setTextSize(12);a.pad(example,4,8);
-        promptActions.addView(example,a.fill());a.gap(promptActions,8);
         TextView find=a.btn("항목 찾아 담기",true,()->applyPrompt(prompt));
         find.setTextSize(13);a.pad(find,8,8);
-        promptActions.addView(find,WRAP,WRAP);
+        example.measure(0,0);
+        find.measure(0,0);
+        boolean stacked = example.getMeasuredWidth() + find.getMeasuredWidth() + a.dp(8) > contentWidth() - a.dp(24);
+        if (stacked) promptActions.setOrientation(LinearLayout.VERTICAL);
+        promptActions.addView(example, stacked ? a.lp(MATCH, WRAP) : a.fill());
+        a.gap(promptActions, stacked ? 4 : 8);
+        promptActions.addView(find, stacked ? MATCH : WRAP, WRAP);
         draft.addView(promptActions,MATCH,WRAP);
         suggestionStatus = a.txt("", 13, GRAY, false);
         suggestionStatus.setVisibility(View.GONE);
@@ -242,11 +247,13 @@ final class NativeBudget {
         });
         if (onApply == null) apply.setVisibility(View.GONE);
         footerTotal = a.txt("", 13, GRAY, true);
-        footerTotal.setGravity(android.view.Gravity.CENTER);
+        footerTotal.setGravity(Gravity.CENTER);
+        footerTotal.setFontFeatureSettings("tnum");
         footerTotal.setVisibility(View.GONE);
         footer.addView(footerTotal, MATCH, WRAP);
-        a.gap(footer, 4);
-        footer.addView(apply, MATCH, WRAP);
+        LinearLayout.LayoutParams applyLayout = a.lp(MATCH, WRAP);
+        applyLayout.topMargin = a.dp(8);
+        footer.addView(apply, applyLayout);
         root.addView(footer, MATCH, WRAP);
         watch(attendees, this::renderEstimate);
         renderEstimate();
@@ -258,29 +265,34 @@ final class NativeBudget {
                     WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         }
         dialog.show();
-        if (window != null) {
-            int width = Math.min(a.dp(460), a.getResources().getDisplayMetrics().widthPixels - a.dp(24));
-            int height = Math.min(a.dp(760), a.getResources().getDisplayMetrics().heightPixels - a.dp(72));
-            window.setLayout(width, height);
-        }
+        a.sizeModalPanel(window,MAX_PANEL_WIDTH,760);
         root.requestFocus();
+    }
+
+    private int contentWidth() {
+        // sizeModalPanel leaves 12dp on each side. Page and footer each use 16dp padding.
+        return a.dp(Math.min(MAX_PANEL_WIDTH, a.getResources().getConfiguration().screenWidthDp - 24) - 32);
     }
 
     private void addCategoryRows(LinearLayout page) {
         Option[] options = Option.values();
-        int columns=a.getResources().getConfiguration().screenWidthDp>=360 && a.getResources().getConfiguration().fontScale<=1.15f?3:2;
+        int widest = 0;
+        for (Option option : options) {
+            TextView chip = a.chip(option.label, false, () -> toggle(option));
+            chip.setMinHeight(a.dp(44));
+            a.pad(chip,8,8);
+            chip.setBackground(a.border(WHITE,10));
+            chip.setTextColor(INK);
+            chips.put(option, chip);
+            chip.measure(0, 0);
+            widest = Math.max(widest, chip.getMeasuredWidth());
+        }
+        int columns = Math.max(1, Math.min(3, (contentWidth() + a.dp(8)) / (widest + a.dp(8))));
         for (int i = 0; i < options.length; i += columns) {
             LinearLayout line = a.row();
             for (int j = i; j < Math.min(i + columns, options.length); j++) {
                 if (j > i) a.gap(line, 8);
-                Option option = options[j];
-                TextView chip = a.chip(option.label, false, () -> toggle(option));
-                chip.setMinHeight(a.dp(44));
-                a.pad(chip,8,8);
-                chip.setBackground(a.border(WHITE,10));
-                chip.setTextColor(INK);
-                chips.put(option, chip);
-                line.addView(chip, a.fill());
+                line.addView(chips.get(options[j]), a.fill());
             }
             page.addView(line, MATCH, WRAP);
             if(i+columns<options.length)a.gap(page,8);
@@ -290,14 +302,14 @@ final class NativeBudget {
     private void updateReserveOptions() {
         reserveOptions.removeAllViews();
         for (int percent : RESERVES) {
-            if (percent != 0) a.gap(reserveOptions, 4);
+            if (percent != 0) a.gap(reserveOptions, 8);
             TextView chip = a.chip(percent + "%", percent == reservePercent, () -> {
                 reservePercent = percent;
                 updateReserveOptions();
                 renderEstimate();
             });
             chip.setMinHeight(a.dp(44));
-            a.pad(chip,8,8);
+            a.pad(chip,4,8);
             chip.setBackground(a.bg(percent==reservePercent?INK:LIGHT,10));
             chip.setContentDescription("예비비 " + percent + "퍼센트");
             reserveOptions.addView(chip, a.fill());
@@ -420,7 +432,7 @@ final class NativeBudget {
         Money all = subtotal.plus(reserve);
         Money individual = all.dividedUp(people);
         proposed = all.mid;
-        footerTotal.setText("총 " + won(all.mid) + " · 1인당 " + won(individual.mid));
+        joinAmounts(footerTotal, "총 " + won(all.mid), "1인당 " + won(individual.mid), contentWidth());
         footerTotal.setVisibility(View.VISIBLE);
 
         LinearLayout summary = a.col();
@@ -428,14 +440,22 @@ final class NativeBudget {
         summary.setBackground(a.bg(LIGHT, 13));
         summary.addView(a.txt("총 예상 비용 · " + people + "명", 14, GRAY, true));
         a.gap(summary, 4);
-        summary.addView(a.txt(won(all.mid), 26, INK, true));
+        TextView totalAmount = a.txt(won(all.mid), 26, INK, true);
+        totalAmount.setFontFeatureSettings("tnum");
+        totalAmount.setMaxLines(1);
+        totalAmount.setAutoSizeTextTypeUniformWithConfiguration(13, 26, 1, TypedValue.COMPLEX_UNIT_SP);
+        summary.addView(totalAmount, MATCH, WRAP);
         a.gap(summary, 4);
-        summary.addView(a.txt("예상 범위 " + range(all), 13, GRAY, false));
-        a.gap(summary, 6);
-        summary.addView(a.txt("모임 전 1인당 준비 예상 금액 " + won(individual.mid), 14, INK, true));
-        summary.addView(a.txt("1인당 예상 범위 " + range(individual), 12, GRAY, false));
-        a.gap(summary, 6);
-        summary.addView(a.txt("항목 소계 " + won(subtotal.mid) + " · 예비비 " + won(reserve.mid), 13, GRAY, false));
+        int width = contentWidth() - summary.getPaddingLeft() - summary.getPaddingRight();
+        summary.addView(rangeLabel("예상 범위", all, 13, width), MATCH, WRAP);
+        a.gap(summary, 10);
+        summary.addView(priceLabel("모임 전 1인당 준비 예상 금액", won(individual.mid), 14, INK, true, width), MATCH, WRAP);
+        a.gap(summary, 4);
+        summary.addView(rangeLabel("1인당 예상 범위", individual, 12, width), MATCH, WRAP);
+        a.gap(summary, 8);
+        TextView subtotalLabel = a.txt("", 13, GRAY, false);
+        joinAmounts(subtotalLabel, "항목 소계 " + won(subtotal.mid), "예비비 " + won(reserve.mid), width);
+        summary.addView(subtotalLabel, MATCH, WRAP);
         results.addView(summary, MATCH, WRAP);
         a.gap(results, 13);
         results.addView(a.txt("항목별 예상 비용", 17, INK, true));
@@ -447,25 +467,47 @@ final class NativeBudget {
         toggleApply(true);
     }
 
+    private void joinAmounts(TextView target, String first, String second, int width) {
+        String line = first + " · " + second;
+        target.setText(target.getPaint().measureText(line) <= width ? line : first + "\n" + second);
+    }
+
+    private TextView priceLabel(String label, String price, int size, int color, boolean bold, int width) {
+        TextView text = a.txt(label + " " + price, size, color, bold);
+        if (text.getPaint().measureText(text.getText().toString()) > width) text.setText(label + "\n" + price);
+        return text;
+    }
+
+    private TextView rangeLabel(String label, Money money, int size, int width) {
+        if (money.low == money.high) return priceLabel(label, won(money.mid), size, GRAY, false, width);
+        String low = won(money.low), high = won(money.high);
+        TextView text = priceLabel(label, low + " ~ " + high, size, GRAY, false, width);
+        if (text.getPaint().measureText(low + " ~ " + high) > width) {
+            String join = text.getPaint().measureText(label + " " + low) <= width ? " " : "\n";
+            text.setText(label + join + low + "\n~ " + high);
+        }
+        return text;
+    }
+
     private void addBreakdown(Option option, Money total, int people) {
         AmountEntry line = selected.get(option);
         Money rate = unitsPrice(option, line);
         LinearLayout item = a.row();
         item.setPadding(0, a.dp(11), 0, a.dp(10));
         LinearLayout details = a.col();
-        String totalLabel=won(total.mid);
-        if(totalLabel.length()>12||a.getResources().getConfiguration().fontScale>1.2f){
-            details.addView(a.txt(option.label,15,INK,true),MATCH,WRAP);
-            a.gap(details,4);
-            details.addView(a.txt(totalLabel,15,INK,true),MATCH,WRAP);
-        }else details.addView(a.txt(option.label+" · "+totalLabel,15,INK,true),MATCH,WRAP);
+        TextView edit = a.link("수정", GRAY, () -> edit(option, line));
+        edit.setMinWidth(a.dp(44));
+        edit.setContentDescription(option.label + " 예상 비용 수정");
+        edit.measure(0, 0);
+        int width = contentWidth() - edit.getMeasuredWidth() - a.dp(8);
+        TextView itemTotal = a.txt("", 15, INK, true);
+        joinAmounts(itemTotal, option.label, won(total.mid), width);
+        details.addView(itemTotal, MATCH, WRAP);
         a.gap(details, 4);
-        details.addView(a.txt(quantity(option, line, people) + option.unit.label + " × " + won(rate.mid),13,GRAY,false),MATCH,WRAP);
+        details.addView(priceLabel(quantity(option, line, people) + option.unit.label + " ×", won(rate.mid), 13, GRAY, false, width), MATCH, WRAP);
         if(total.low!=total.high){
             a.gap(details,4);
-            String low=won(total.low),high=won(total.high);
-            String rangeLabel="예상 범위 "+low+(low.length()+high.length()>22?"\n~ ":" ~ ")+high;
-            details.addView(a.txt(rangeLabel,13,GRAY,false),MATCH,WRAP);
+            details.addView(rangeLabel("예상 범위", total, 13, width), MATCH, WRAP);
         }
         a.gap(details, 4);
         Evidence sample = history.get(option);
@@ -473,9 +515,8 @@ final class NativeBudget {
             ? sample.detail() : "예산 계산용 참고 단가 (실시간 가격 미조회)";
         details.addView(a.txt(source, 12, GRAY, false));
         item.addView(details, a.fill());
-        TextView edit = a.link("수정", GRAY, () -> edit(option, line));
-        edit.setContentDescription(option.label + " 예상 비용 수정");
-        item.addView(edit, a.dp(44), WRAP);
+        a.gap(item, 8);
+        item.addView(edit, WRAP, WRAP);
         results.addView(item, MATCH, WRAP);
         a.line(results);
     }
@@ -497,7 +538,7 @@ final class NativeBudget {
         form.addView(rate, MATCH, WRAP);
         a.gap(form, 8);
         form.addView(a.txt("비워두면 권장 수량과 기록 또는 기준 단가를 적용해요.", 13, GRAY, false));
-        AlertDialog edit = new AlertDialog.Builder(a).setTitle(option.label + " 비용 수정")
+        AlertDialog edit = NativeDialogs.builder(a).setTitle(option.label + " 비용 수정")
                 .setView(form).setNegativeButton("취소", null).setPositiveButton("적용", null).create();
         edit.show();
         edit.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
@@ -564,7 +605,6 @@ final class NativeBudget {
     }
 
     private String won(long value) { return wonFormat.format(value) + "원"; }
-    private String range(Money money) { return money.low == money.high ? won(money.mid) : won(money.low) + " ~ " + won(money.high); }
 
     private static EnumMap<Option, Evidence> collectEvidence(JSONArray expenses, LocalDate today) {
         EnumMap<Option, Evidence> matches = new EnumMap<>(Option.class);

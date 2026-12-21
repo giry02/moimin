@@ -14,6 +14,7 @@ import android.view.inputmethod.*;
 import android.widget.*;
 import java.io.*;
 import java.util.concurrent.*;
+import java.util.function.BooleanSupplier;
 
 abstract class NativeUi extends Activity {
     static final int WHITE=0xffffffff,INK=0xff171716, GRAY=0xff6f6f69, LIGHT=0xfff1f1ee,
@@ -85,7 +86,19 @@ abstract class NativeUi extends Activity {
         if(bold) v.setTypeface(Typeface.create("sans-serif-medium",Typeface.BOLD));
         return v;
     }
-    TextView limit(TextView v,int lines){v.setMaxLines(lines);v.setEllipsize(TextUtils.TruncateAt.END);return v;}
+    TextView limit(TextView v,int lines){
+        v.setMaxLines(lines);v.setEllipsize(TextUtils.TruncateAt.END);
+        if(lines==2)wrapWords(v);
+        return v;
+    }
+    TextView wrapWords(TextView v){
+        v.setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED);
+        if(Build.VERSION.SDK_INT>=33&&v.getText().toString().matches("(?s).*[가-힣].*")){
+            v.setTextLocale(java.util.Locale.KOREAN);
+            v.setLineBreakWordStyle(android.graphics.text.LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE);
+        }
+        return v;
+    }
 
     GradientDrawable chatBubble(boolean own) {
         GradientDrawable bubble = bg(own ? 0xffffede6 : WHITE, 16);
@@ -121,42 +134,74 @@ abstract class NativeUi extends Activity {
         });
         return button;
     }
-    void addChatQuote(LinearLayout bubble, String author, String original, boolean own) {
-        // Measure the quote independently from a one-character reply.
-        bubble.setMinimumWidth(dp(182));
-        LinearLayout quote = col();
+    static String chatReplyTitle(String author){
+        if(author==null||author.trim().isEmpty())return "이전 메시지에 답장";
+        return author+("나".equals(author)?"에게 답장":"님에게 답장");
+    }
+    static String chatReplySnippet(String original){
+        String snippet=original==null?"":original.replace('\n',' ').replace('\r',' ').trim();
+        return snippet.isEmpty()?"메시지":snippet;
+    }
+    void focusChatReply(EditText field,BooleanSupplier stillSelected){
+        field.requestFocus();
+        Runnable show=()->{
+            if(!field.isAttachedToWindow()||!field.hasFocus()||!field.hasWindowFocus()||!stillSelected.getAsBoolean())return;
+            if(Build.VERSION.SDK_INT>=30&&field.getWindowInsetsController()!=null)
+                field.getWindowInsetsController().show(WindowInsets.Type.ime());
+            getSystemService(InputMethodManager.class).showSoftInput(field,InputMethodManager.SHOW_IMPLICIT);
+        };
+        field.post(show);
+        // A dismissed PopupWindow returns focus to the activity on a later UI frame.
+        field.postDelayed(show,180);
+    }
+    View addChatQuote(LinearLayout bubble, String author, String original, boolean own) {
+        // Keep the quotation readable even when the new reply is a single letter or emoji.
+        bubble.setMinimumWidth(dp(180));
+        FrameLayout quote=new FrameLayout(this);
         quote.setMinimumWidth(dp(156));
-        quote.setBackground(bg(own ? 0xfff8dfd4 : 0xfff1f3ef, 9));
-        pad(quote, 9, 7);
-        int titleColor = 0xff47695a;
-        int textColor = 0xff624d44;
-        String title = author.isEmpty() ? "이전 메시지에 답장"
-                : author + ("나".equals(author) ? "에게 답장" : "님에게 답장");
-        quote.addView(limit(txt(title, 12, titleColor, true), 1), WRAP, WRAP);
-        if (!original.isEmpty()) {
-            gap(quote, 4);
-            quote.addView(limit(txt(original.replace('\n', ' ').replace('\r', ' ').trim(), 12, textColor, false), 2), WRAP, WRAP);
-        }
-        bubble.addView(quote, WRAP, WRAP);
-        gap(bubble, 7);
+        quote.setBackground(bg(own?0xfff8dfd4:0xfff1f3ef,8));
+        quote.setClipToOutline(true);
+        LinearLayout copy=col();copy.setPadding(dp(10),dp(7),dp(10),dp(7));
+        int titleColor=own?0xff794d40:TEAL;
+        int textColor=own?0xff624d44:GRAY;
+        copy.addView(limit(txt(chatReplyTitle(author),12,titleColor,true),1),WRAP,WRAP);
+        gap(copy,3);
+        copy.addView(limit(txt(chatReplySnippet(original),12,textColor,false),2),WRAP,WRAP);
+        quote.addView(copy,new FrameLayout.LayoutParams(WRAP,WRAP));
+        bubble.addView(quote,WRAP,WRAP);
+        gap(bubble,7);
+        return quote;
     }
     TextView btn(String s,boolean dark,Runnable r){
-        TextView v=txt(s,15,dark?WHITE:INK,true);v.setGravity(Gravity.CENTER);v.setMinHeight(dp(44));
-        v.setBackground(dark?bg(INK,10):border(WHITE,10));pad(v,12,9);tappable(v,r);return v;
+        TextView v=txt(s,15,dark?WHITE:INK,true);v.setGravity(Gravity.CENTER);v.setMinHeight(dp(48));
+        if(!dark)v.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        StateListDrawable states=new StateListDrawable();
+        states.addState(new int[]{-android.R.attr.state_enabled},border(LIGHT,12));
+        states.addState(new int[]{},dark?bg(INK,12):border(WHITE,12));
+        v.setBackground(states);
+        v.setTextColor(new ColorStateList(new int[][]{ {-android.R.attr.state_enabled},{} },new int[]{GRAY,dark?WHITE:INK}));
+        pad(v,12,9);tappable(v,r);return v;
     }
     TextView chip(String s,boolean on,Runnable r){
         TextView v=txt(s,13,on?WHITE:GRAY,true);v.setGravity(Gravity.CENTER);
-        v.setBackground(bg(on?INK:LIGHT,20));pad(v,14,9);v.setMinHeight(dp(37));v.setSelected(on);tappable(v,r);return v;
+        v.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        v.setBackground(bg(on?INK:LIGHT,20));pad(v,12,8);v.setMinHeight(dp(40));v.setSelected(on);tappable(v,r);return v;
     }
     TextView link(String s,int color,Runnable r){
-        TextView v=txt(s,14,color,true);v.setGravity(Gravity.CENTER);v.setMinHeight(dp(44));pad(v,6,8);tappable(v,r);return v;
+        TextView v=txt(s,14,color,true);v.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        v.setGravity(Gravity.CENTER);v.setMinHeight(dp(44));pad(v,6,8);tappable(v,r);return v;
     }
     TextView badge(String s,int fg,int color){
         TextView v=txt(s,12,fg,true);v.setBackground(bg(color,8));pad(v,9,5);v.setGravity(Gravity.CENTER);return v;
     }
     EditText input(String hint,String value,int max){
-        EditText v=new EditText(this);v.setSingleLine(true);v.setTextSize(15);v.setTextColor(INK);v.setHintTextColor(MID);v.setHint(hint);v.setText(value);
-        v.setBackground(bg(LIGHT,12));pad(v,14,12);v.setMinHeight(dp(50));v.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});
+        EditText v=new EditText(this);v.setSingleLine(true);v.setTextSize(15);v.setTextColor(INK);v.setHintTextColor(GRAY);v.setHint(hint);v.setText(value);
+        v.setIncludeFontPadding(false);v.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        GradientDrawable focused=bg(WHITE,12);focused.setStroke(dp(1),INK);
+        StateListDrawable field=new StateListDrawable();
+        field.addState(new int[]{android.R.attr.state_focused},focused);
+        field.addState(new int[]{},bg(LIGHT,12));
+        v.setBackground(field);pad(v,14,10);v.setMinHeight(dp(48));v.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});
         v.setImeOptions(EditorInfo.IME_ACTION_DONE|EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         return v;
     }
@@ -173,15 +218,114 @@ abstract class NativeUi extends Activity {
         ImageView v=icon(key,22,INK);v.setContentDescription(label);v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         v.setLayoutParams(lp(dp(44),dp(44)));pad(v,11,11);tappable(v,r);return v;
     }
+    LinearLayout modalHeader(String title,Runnable close){
+        LinearLayout bar=row();
+        bar.setPadding(dp(20),dp(8),dp(12),dp(8));
+        TextView heading=txt(title,20,INK,true);
+        if(Build.VERSION.SDK_INT>=28)heading.setAccessibilityHeading(true);
+        bar.addView(heading,fill());
+        gap(bar,8);
+        ImageView dismiss=action("x","닫기",close);
+        dismiss.setLayoutParams(lp(dp(48),dp(48)));
+        dismiss.setPadding(dp(13),dp(13),dp(13),dp(13));
+        dismiss.setBackground(bg(LIGHT,24));
+        bar.addView(dismiss);
+        return bar;
+    }
+    void sizeModalPanel(Window window,int maxWidthDp,int maxHeightDp){
+        if(window==null)return;
+        window.setDimAmount(.42f);
+        View decor=window.getDecorView();
+        Runnable resize=()->{
+            android.content.res.Configuration configuration=getResources().getConfiguration();
+            int width=dp(Math.max(1,Math.min(maxWidthDp,configuration.screenWidthDp-24)));
+            int height=dp(Math.max(1,Math.min(maxHeightDp,configuration.screenHeightDp-24)));
+            WindowInsets insets=decor.getRootWindowInsets();
+            Rect bounds=new Rect();
+            Rect visible=new Rect();
+            decor.getWindowVisibleDisplayFrame(visible);
+            int top=0,bottom=0,left=0,right=0;
+            int keyboardInset=0;
+            boolean keyboardOpen=false;
+            if(Build.VERSION.SDK_INT>=30){
+                WindowMetrics metrics=getWindowManager().getCurrentWindowMetrics();
+                bounds.set(metrics.getBounds());
+                Insets bars=metrics.getWindowInsets().getInsetsIgnoringVisibility(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+                top=bars.top;bottom=bars.bottom;left=bars.left;right=bars.right;
+                if(insets!=null){
+                    keyboardOpen=insets.isVisible(WindowInsets.Type.ime());
+                    keyboardInset=insets.getInsets(WindowInsets.Type.ime()).bottom;
+                }
+            }else{
+                getWindowManager().getDefaultDisplay().getRectSize(bounds);
+                if(insets!=null){
+                    top=insets.getStableInsetTop();bottom=insets.getStableInsetBottom();
+                    left=insets.getStableInsetLeft();right=insets.getStableInsetRight();
+                }
+            }
+            // The frame fallback must cover the host window width, rather than the dialog's
+            // own bounds. Otherwise each resize could report a smaller frame and shrink again.
+            int visibleBottom=visible.bottom;
+            boolean hostFrame=visible.width()>=bounds.width()-left-right-dp(4)
+                &&visible.top<=bounds.top+top+dp(12)&&visibleBottom>bounds.top+top;
+            if(hostFrame&&window.getCurrentFocus() instanceof EditText&&bounds.bottom-bottom-visibleBottom>dp(96))keyboardOpen=true;
+            if(keyboardOpen){
+                int available=bounds.height()-top-Math.max(bottom,keyboardInset);
+                if(hostFrame)available=Math.min(available,visibleBottom-bounds.top-top);
+                height=Math.min(height,Math.max(1,available-dp(24)));
+            }
+            WindowManager.LayoutParams attributes=window.getAttributes();
+            int gravity=keyboardOpen?(Gravity.TOP|Gravity.CENTER_HORIZONTAL):Gravity.CENTER;
+            int y=keyboardOpen?dp(12):0;
+            if(attributes.width!=width||attributes.height!=height||attributes.gravity!=gravity||attributes.y!=y){
+                attributes.width=width;attributes.height=height;attributes.gravity=gravity;attributes.y=y;
+                window.setAttributes(attributes);
+            }
+        };
+        ViewTreeObserver.OnGlobalLayoutListener layout=resize::run;
+        decor.getViewTreeObserver().addOnGlobalLayoutListener(layout);
+        decor.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
+            @Override public void onViewAttachedToWindow(View view){}
+            @Override public void onViewDetachedFromWindow(View view){
+                if(view.getViewTreeObserver().isAlive())view.getViewTreeObserver().removeOnGlobalLayoutListener(layout);
+                view.removeOnAttachStateChangeListener(this);
+            }
+        });
+        resize.run();
+    }
     void withIcon(TextView text,String key,int color,int size){
-        text.setCompoundDrawables(iconDraw(key,color,size),null,null,null);text.setCompoundDrawablePadding(dp(6));
+        placeIcon(text,key,color,size,false);
+    }
+    void withTrailingIcon(TextView text,String key,int color,int size){
+        placeIcon(text,key,color,size,true);
+    }
+    private void placeIcon(TextView text,String key,int color,int size,boolean trailing){
+        Drawable glyph=new DrawableWrapper(iconDraw(key,color,size)){
+            @Override public void draw(Canvas canvas){
+                // In a centered button TextView centers its text in the space left by the icon.
+                // Draw the icon next to the centered line rather than at the outer padding edge.
+                Layout layout=text.getLayout();
+                if(layout==null||layout.getLineCount()==0||(text.getGravity()&Gravity.HORIZONTAL_GRAVITY_MASK)!=Gravity.CENTER_HORIZONTAL){
+                    super.draw(canvas);return;
+                }
+                float offset=trailing?layout.getWidth()-layout.getLineRight(0):layout.getLineLeft(0);
+                for(int i=1;i<layout.getLineCount();i++){
+                    float line=trailing?layout.getWidth()-layout.getLineRight(i):layout.getLineLeft(i);
+                    offset=Math.min(offset,line);
+                }
+                int saved=canvas.save();canvas.translate((trailing?-1:1)*Math.max(0,offset),0);super.draw(canvas);canvas.restoreToCount(saved);
+            }
+        };
+        glyph.setBounds(0,0,dp(size),dp(size));
+        if(color!=0)glyph.setTintList(new ColorStateList(new int[][]{ {-android.R.attr.state_enabled},{} },new int[]{GRAY,color}));
+        text.setCompoundDrawables(trailing?null:glyph,null,trailing?glyph:null,null);text.setCompoundDrawablePadding(dp(7));
     }
     LinearLayout section(LinearLayout parent,String title,String label,Runnable r){
-        LinearLayout row=row();row.setMinimumHeight(dp(50));row.addView(txt(title,18,INK,true),fill());
-        if(label!=null)row.addView(link(label,GRAY,r));parent.addView(row,MATCH,WRAP);return row;
+        LinearLayout row=row();row.setMinimumHeight(dp(48));row.addView(txt(title,18,INK,true),fill());
+        if(label!=null){gap(row,8);row.addView(link(label,GRAY,r));}parent.addView(row,MATCH,WRAP);return row;
     }
     void option(LinearLayout parent,String iconName,String title,String note,Runnable r){
-        LinearLayout v=row();v.setMinimumHeight(dp(56));pad(v,0,12);v.addView(icon(iconName,20,INK));gap(v,13);
+        LinearLayout v=row();v.setMinimumHeight(dp(56));pad(v,0,10);v.addView(icon(iconName,20,INK));gap(v,12);
         LinearLayout c=col();c.addView(txt(title,15,INK,true)); if(!TextUtils.isEmpty(note)){gap(c,4);c.addView(txt(note,13,GRAY,false));}
         v.addView(c,fill());gap(v,8);v.addView(icon("chevronright",17,MID));tappable(v,r);parent.addView(v,MATCH,WRAP);
     }
@@ -219,8 +363,8 @@ abstract class NativeUi extends Activity {
             String[] icons={"house","compass","users","messagecircle","circleuserround"};
             for(int i=0;i<targets.length;i++){
                 String target=targets[i];boolean active=target.equals(activeTab());int tint=active?INK:GRAY;
-                LinearLayout item=col();item.setGravity(Gravity.CENTER);item.setMinimumHeight(dp(66));pad(item,0,6);
-                item.addView(icon(icons[i],23,tint));gap(item,4);
+                LinearLayout item=col();item.setGravity(Gravity.CENTER);item.setMinimumHeight(dp(60));pad(item,0,6);
+                item.addView(icon(icons[i],23,tint));gap(item,3);
                 TextView t=txt(labels[i],12,tint,active);t.setGravity(Gravity.CENTER);item.addView(t);
                 item.setSelected(active);tappable(item,()->go(target));nav.addView(item,fill());
             }

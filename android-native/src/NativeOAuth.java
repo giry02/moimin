@@ -181,7 +181,7 @@ final class NativeOAuth {
         password.setSaveEnabled(false);
         password.setAutofillHints(View.AUTOFILL_HINT_PASSWORD);
         form.addView(password, MATCH, WRAP);
-        AlertDialog dialog = new AlertDialog.Builder(app).setTitle("카카오 계정 연결").setView(form)
+        AlertDialog dialog = NativeDialogs.builder(app).setTitle("카카오 계정 연결").setView(form)
                 .setNegativeButton("취소", null).setPositiveButton("카카오 인증 시작", null).create();
         dialog.setOnDismissListener(ignored -> password.setText(""));
         dialog.show();
@@ -364,7 +364,7 @@ final class NativeOAuth {
         form.addView(loading, MATCH, WRAP);
         ScrollView content = new ScrollView(app);
         content.addView(form, MATCH, WRAP);
-        enrollment = new AlertDialog.Builder(app).setTitle("가입 약관 확인").setView(content)
+        enrollment = NativeDialogs.builder(app).setTitle("가입 약관 확인").setView(content)
             .setPositiveButton("동의하고 가입하기", null).setNegativeButton("취소", (d, i) -> clear()).create();
         enrollment.setOnCancelListener(d -> clear());
         enrollment.show();
@@ -419,7 +419,7 @@ final class NativeOAuth {
             appendPolicyLines(text, section.optJSONArray("points"));
             text.append('\n');
         }
-        new AlertDialog.Builder(app).setTitle(document.optString("title", "약관"))
+        NativeDialogs.builder(app).setTitle(document.optString("title", "약관"))
             .setMessage(text.toString().trim()).setPositiveButton("닫기", null).show();
     }
     private static void appendPolicyLines(StringBuilder text, JSONArray lines) {

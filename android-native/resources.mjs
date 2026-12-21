@@ -7,7 +7,7 @@ const cwd = path.dirname(fileURLToPath(import.meta.url));
 const res = path.join(process.argv[2], 'drawable');
 const assets = process.argv[3];
 fs.mkdirSync(res,{recursive:true});
-for (const name of 'House Compass Users MessageCircle CircleUserRound ArrowLeft ChevronRight ChevronDown CalendarDays CalendarPlus MapPin Search Bookmark Sparkles Plus LogOut Check Clock Share2 Bell Settings Map CalendarCheck Navigation SlidersHorizontal X UserRound Image MessageSquare Heart ArrowRight CircleCheck MapPinned ListFilter Send Eye EyeOff NotebookPen ClipboardList Star Menu Wallet ReceiptText TrainFront Car Footprints LocateFixed ArrowUpRight ChartNoAxesColumnIncreasing FolderOpen Smile MoreHorizontal'.split(' ')) {
+for (const name of 'House Compass Users MessageCircle CircleUserRound ArrowLeft ChevronRight ChevronDown CalendarDays CalendarPlus MapPin Search Bookmark Sparkles Plus LogOut Check Clock Share2 Bell Settings Map CalendarCheck Navigation SlidersHorizontal X UserRound Image MessageSquare Heart ArrowRight CircleCheck MapPinned ListFilter Send Eye EyeOff NotebookPen ClipboardList Star Menu Wallet ReceiptText TrainFront Car Footprints LocateFixed ArrowUpRight ChartNoAxesColumnIncreasing FolderOpen Smile MoreHorizontal Reply Copy Trash2 Flag'.split(' ')) {
   const paths = icons[name].render({}).props.iconNode.map(([tag,n])=>{
     const {x,y,width:w,height:h,cx,cy,r}=n;
     if(tag==='path') {

@@ -145,7 +145,7 @@ public final class MainActivity extends NativeUi {
             }
             if (!found) save();
         } catch(Exception badData) {
-            new AlertDialog.Builder(this).setMessage("이 계정의 기기 데이터를 불러오지 못했어요. 앱을 다시 열어 주세요.")
+            NativeDialogs.builder(this).setMessage("이 계정의 기기 데이터를 불러오지 못했어요. 앱을 다시 열어 주세요.")
                 .setPositiveButton("닫기",(d,i)->finish()).setCancelable(false).show();
             return;
         }
@@ -548,7 +548,7 @@ public final class MainActivity extends NativeUi {
     private AlertDialog recoveryDialog(String title, LinearLayout form, String submit, String resend) {
         ScrollView contents = new ScrollView(this);
         contents.addView(form, MATCH, WRAP);
-        AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle(title).setView(contents)
+        AlertDialog.Builder builder = NativeDialogs.builder(this).setTitle(title).setView(contents)
                 .setPositiveButton(submit, null).setNegativeButton("취소", null);
         if (resend != null) builder.setNeutralButton(resend, null);
         return builder.show();
@@ -600,7 +600,7 @@ public final class MainActivity extends NativeUi {
         });
     }
     AlertDialog progressDialog(String label, boolean cancelable) {
-        return new AlertDialog.Builder(this).setView(loadingRow(this, label)).setCancelable(cancelable).show();
+        return NativeDialogs.builder(this).setView(loadingRow(this, label)).setCancelable(cancelable).show();
     }
     private void dismissAccountProgress() {
         if (accountPending != null) {
@@ -657,7 +657,7 @@ public final class MainActivity extends NativeUi {
             gap(page,10);
             TextView delete=btn("회원 탈퇴",false,()->{
                 if(password!=null && password.length()==0){password.setError("현재 비밀번호를 입력해 주세요.");return;}
-                new AlertDialog.Builder(this).setTitle("정말 탈퇴할까요?").setMessage("현재 로그인한 계정을 삭제해요.")
+                NativeDialogs.builder(this).setTitle("정말 탈퇴할까요?").setMessage("현재 로그인한 계정을 삭제해요.")
                     .setNegativeButton("취소",null).setPositiveButton("탈퇴하기",(d,w)->{
                         String pass=password==null?"":password.getText().toString();
                         if(password!=null)password.setText("");
@@ -670,7 +670,7 @@ public final class MainActivity extends NativeUi {
             });delete.setTextColor(RED);page.addView(delete,MATCH,WRAP);
         }else {
             page.addView(txt("기기에 저장된 체험 기록과 사진 접근 권한을 지워요. 원본 사진과 서버 계정에는 영향이 없어요.",14,GRAY,false));gap(page,16);
-            page.addView(btn("체험 기록 삭제",false,()->new AlertDialog.Builder(this).setTitle("체험 기록을 삭제할까요?")
+            page.addView(btn("체험 기록 삭제",false,()->NativeDialogs.builder(this).setTitle("체험 기록을 삭제할까요?")
                 .setMessage("직접 만든 모임, 대화, 사진 연결, 약속과 정산은 복구할 수 없어요.")
                 .setNegativeButton("취소",null).setPositiveButton("삭제",(d,w)->accountChange("기록 삭제 중…",this::clearLocalAccount)).show()),MATCH,WRAP);
         }
@@ -722,12 +722,12 @@ public final class MainActivity extends NativeUi {
         if(shared!=null){
             String[] choices={"내 동네 설정","내 약속","가입 신청 관리","장소 추천","카카오 업체 검색","저장한 장소","계정 관리"};
             String[] destinations={"","shared-calendar","requests","places","businesses","saved","account"};
-            new AlertDialog.Builder(this).setTitle("전체 메뉴").setItems(choices,(d,i)->{if(i==0)openRegionSettings();else go(destinations[i]);}).show();
+            NativeDialogs.builder(this).setTitle("전체 메뉴").setItems(choices,(d,i)->{if(i==0)openRegionSettings();else go(destinations[i]);}).show();
             return;
         }
         String[] labels = {"내 동네 설정", "내 약속", "AI 장소 추천", "저장한 장소", "가입 신청 관리", "앱 정보 및 출처"};
         String[] routes = {"", "calendar", "places", "saved", "requests", "licenses"};
-        new AlertDialog.Builder(this).setTitle("모임 메뉴").setItems(labels, (dialog, index) -> {
+        NativeDialogs.builder(this).setTitle("모임 메뉴").setItems(labels, (dialog, index) -> {
             if (index == 0) pickRegion(true);
             else if (index == 2 || index == 5 || signedIn()) go(routes[index]);
             else go("login");
@@ -1036,14 +1036,14 @@ public final class MainActivity extends NativeUi {
         LinkedHashSet<String> areas=new LinkedHashSet<>();areas.add("전체 지역");
         for(JSONObject g:groups)if(!g.optString("region").isEmpty())areas.add(g.optString("region"));
         ArrayList<String> list=new ArrayList<>(areas);
-        new AlertDialog.Builder(this).setTitle(home?"내 동네 설정":"지역 선택").setItems(list.toArray(new String[0]),(d,i)->{
+        NativeDialogs.builder(this).setTitle(home?"내 동네 설정":"지역 선택").setItems(list.toArray(new String[0]),(d,i)->{
             if(i==0){chooseRegion("","",home);return;}
             String selected=list.get(i);
             ArrayList<String> districts=new ArrayList<>();districts.add(selected+" 전체");
             for(JSONObject group:groups)if(group.optString("region").equals(selected)){
                 String label=obj(group,"discovery").optString("district");if(!label.isEmpty()&&!districts.contains(label))districts.add(label);
             }
-            new AlertDialog.Builder(this).setTitle(selected).setItems(districts.toArray(new String[0]),(sheet,index)->chooseRegion(selected,index==0?"":districts.get(index),home)).show();
+            NativeDialogs.builder(this).setTitle(selected).setItems(districts.toArray(new String[0]),(sheet,index)->chooseRegion(selected,index==0?"":districts.get(index),home)).show();
         }).show();
     }
     private void chooseRegion(String reg,String dist,boolean home){
@@ -1252,7 +1252,7 @@ public final class MainActivity extends NativeUi {
         if (!signedIn()) { go("login"); return; }
         if(joined(g)||pending(g)!=null||paused(g)||!"PUBLIC".equals(g.optString("visibility")))return;
         boolean approval="APPROVAL".equals(obj(g,"discovery").optString("joinMode"));
-        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(g.optString("name")).setMessage(approval?"모임장 승인 후 참여할 수 있어요. 신청은 이 기기에만 남아요.":"모임에 바로 가입할까요? 정모 참석 여부는 나중에 정할 수 있어요.");
+        AlertDialog.Builder dialog=NativeDialogs.builder(this).setTitle(g.optString("name")).setMessage(approval?"모임장 승인 후 참여할 수 있어요. 신청은 이 기기에만 남아요.":"모임에 바로 가입할까요? 정모 참석 여부는 나중에 정할 수 있어요.");
         EditText note=input("가입 인사 (선택)","",120);
         if(approval)dialog.setView(note);
         dialog.setNegativeButton("취소",null).setPositiveButton(approval?"신청하기":"가입하기",(d,w)->{
@@ -1397,7 +1397,7 @@ public final class MainActivity extends NativeUi {
         }
     }
     private void withdraw(JSONObject g){
-        new AlertDialog.Builder(this).setTitle("가입 신청을 취소할까요?").setNegativeButton("닫기",null).setPositiveButton("신청 취소",(dialog,i)->{
+        NativeDialogs.builder(this).setTitle("가입 신청을 취소할까요?").setNegativeButton("닫기",null).setPositiveButton("신청 취소",(dialog,i)->{
             JSONObject x=pending(g);if(x!=null){put(x,"status","WITHDRAWN");save();refresh();}
         }).show();
     }
@@ -1608,7 +1608,7 @@ public final class MainActivity extends NativeUi {
         List<JSONObject> items=events("",true);items.removeIf(a->!editable(a));
         ArrayList<String> labels=new ArrayList<>();labels.add("+ 새 약속 만들기");
         for(JSONObject x:items)labels.add(clean(x.optString("title"))+"  ·  "+when(x));
-        new AlertDialog.Builder(this).setTitle("어느 약속에 쓸까요?").setItems(labels.toArray(new String[0]),(d,i)->{
+        NativeDialogs.builder(this).setTitle("어느 약속에 쓸까요?").setItems(labels.toArray(new String[0]),(d,i)->{
             String id=place.optString("id");go(i==0?"new::"+id:"edit:"+items.get(i-1).optString("id")+":"+id);
         }).show();
     }
@@ -1630,16 +1630,34 @@ public final class MainActivity extends NativeUi {
         LinearLayout page=scroll(screen("마이",false));
         header.addView(action("menu", "메뉴", this::openMenu));
         gap(page, 16);
-        LinearLayout card = row(); card.setBackground(border(WHITE, 14)); pad(card, 16, 16);
-        card.addView(icon("circleuserround", 32, 0xff587165)); gap(card, 12);
-        LinearLayout who = col(); who.addView(txt(signedIn() ? state.optString("viewerName") : "내 계정", 18, INK, true));
+        int profileWidth = Math.min(460, getResources().getConfiguration().screenWidthDp);
+        int cardPadding = profileWidth < 360 ? 12 : 16;
+        LinearLayout card = col(); card.setBackground(border(WHITE, 14)); pad(card, cardPadding, 16);
+        LinearLayout identity = row();
+        identity.addView(icon("circleuserround", 32, 0xff587165)); gap(identity, 12);
+        LinearLayout who = col();
+        TextView name = txt(signedIn() ? state.optString("viewerName") : "내 계정", 18, INK, true);
+        name.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_BALANCED);
+        who.addView(name,MATCH,WRAP);
         String regionLabel = (region + " " + district).trim();
         if (!regionLabel.isEmpty()) { gap(who, 4); who.addView(txt(regionLabel, 14, GRAY, false)); }
-        card.addView(who, fill());
-        card.addView(btn(signedIn() ? "계정 관리" : "로그인", false, () -> {
+        identity.addView(who, fill());
+        TextView accountAction = btn(signedIn() ? "계정 관리" : "로그인", false, () -> {
             if (!signedIn()) go("login");
             else go("account");
-        }));
+        });
+        accountAction.setMinHeight(dp(48));
+        float required = dp(32 + 12 + 8) + name.getPaint().measureText(name.getText().toString())
+                + accountAction.getPaint().measureText(accountAction.getText().toString())
+                + accountAction.getPaddingLeft() + accountAction.getPaddingRight();
+        card.addView(identity,MATCH,WRAP);
+        if (required <= dp(profileWidth - 32 - 2 * cardPadding)) {
+            gap(identity,8); identity.addView(accountAction,WRAP,WRAP);
+        } else {
+            gap(card,8);
+            LinearLayout actions = row(); actions.setGravity(Gravity.END);
+            actions.addView(accountAction,WRAP,WRAP); card.addView(actions,MATCH,WRAP);
+        }
         page.addView(card, MATCH, WRAP); gap(page, 16);
         section(page,"내 활동",null,null).setMinimumHeight(dp(36));
         option(page,"mappin","내 동네 설정",(prefs.getString("region","")+" "+prefs.getString("district","")).trim(),this::openRegionSettings);
@@ -1649,8 +1667,11 @@ public final class MainActivity extends NativeUi {
         option(page,"users","가입 신청 관리","받은 신청과 내 신청 내역",()->go(signedIn()?"requests":"login"));
         line(page);
         option(page,"bookmark","저장한 장소",null,()->go(signedIn()?"saved":"login"));
-        if(canSearchBusinesses())option(page,"sparkles","개인 추천 활용 설정","검색·방문 기록 사용 및 공개 평가 관리",()->venueKnowledge().settings());
         line(page);
+        if(canSearchBusinesses()){
+            option(page,"sparkles","개인 추천 활용 설정","검색·방문 기록 사용 및 공개 평가 관리",()->venueKnowledge().settings());
+            line(page);
+        }
         option(page,"sparkles","AI 장소 추천",null,()->go("places"));
         line(page);
         option(page,"search","카카오 업체 검색","음식점·카페·숙소 실제 업체 검색",()->go("businesses"));
@@ -1804,7 +1825,7 @@ public final class MainActivity extends NativeUi {
         try{for(String file:files)body.append(new String(KoreanSearch.read(getAssets().open(file)),StandardCharsets.UTF_8)).append("\n");info("라이선스",body.toString());}
         catch(IOException err){toast("라이선스를 불러오지 못했어요.");}
     }
-    private void info(String title,String body){new AlertDialog.Builder(this).setTitle(title).setMessage(body).setPositiveButton("확인",null).show();}
+    private void info(String title,String body){NativeDialogs.builder(this).setTitle(title).setMessage(body).setPositiveButton("확인",null).show();}
     private void share(String name,String text){
         Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,name+"\n"+text).putExtra(Intent.EXTRA_SUBJECT,name);
         try{startActivity(Intent.createChooser(send,"공유하기"));}catch(ActivityNotFoundException e){toast("공유할 앱이 없어요.");}
