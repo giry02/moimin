@@ -9,13 +9,13 @@ from urllib.parse import urlsplit
 import zipfile
 
 variants = {
-    'default': ('kr.moimin.android.nativeapp', 27, '1.1.26'),
-    'local-qa': ('kr.moimin.android.localqa', 27, '1.1.26'),
-    'local-account': ('kr.moimin.android.localaccount', 27, '1.1.26'),
-    'account': ('kr.moimin.android.account', 27, '1.1.26'),
+    'default': ('kr.moimin.android.nativeapp', 28, '1.1.27'),
+    'local-qa': ('kr.moimin.android.localqa', 28, '1.1.27'),
+    'local-account': ('kr.moimin.android.localaccount', 28, '1.1.27'),
+    'account': ('kr.moimin.android.account', 28, '1.1.27'),
 }
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('apk', type=Path, nargs='?', default=Path(__file__).parent / 'build' / '스팟인모임-네이티브-1.1.26.apk')
+parser.add_argument('apk', type=Path, nargs='?', default=Path(__file__).parent / 'build' / '스팟인모임-네이티브-1.1.27.apk')
 parser.add_argument('--variant', choices=variants, default='default')
 parser.add_argument('--aapt2', type=Path, help='also check the Android manifest using build-tools/aapt2')
 parser.add_argument('--require-kakao', action='store_true', help='require the native Kakao SDK and registered client-key resource')

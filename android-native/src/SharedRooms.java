@@ -2923,6 +2923,9 @@ final class SharedRooms {
         private int postCategory,unread;
         private int chatBodyWidth, fullChatBodyHeight;
         private boolean writable, showLatest, followLatest=true, userScrolling;
+        private PopupWindow messagePopup;
+        private BooleanSupplier menuValid;
+        private boolean pendingDraw, pendingEnd;
         private String replyTo="",before="",lastRead="";
         private final ArrayList<String> pages=new ArrayList<>();
         private final Runnable drawSearch=()->render(false);
@@ -3163,7 +3166,7 @@ final class SharedRooms {
             boardFilters.removeAllViews();filters(boardFilters,postTypes,postCategory,index->{postCategory=index;showPostFilters();render(false);});
         }
         private void markLatest(){
-            if(!visible||busy||unread<1||!list.isAttachedToWindow()||!before.isEmpty()||filter.length()>0||items.length()==0)return;
+            if(pendingDraw||!visible||busy||unread<1||!list.isAttachedToWindow()||!before.isEmpty()||filter.length()>0||items.length()==0)return;
             if(list.getLastVisiblePosition()!=list.getCount()-1||list.getChildCount()==0)return;
             View bottom=list.getChildAt(list.getChildCount()-1);
             if(bottom.getBottom()>list.getHeight()-list.getPaddingBottom()+a.dp(3))return;
@@ -3281,10 +3284,14 @@ final class SharedRooms {
                 if(!cursor.equals(before)){load();return;}
                 club=out.optJSONObject("club");
                 event=out.optJSONObject("event");
-                heading.setText(event!=null?event.optString("title"):club.optString("name"));
-                if(chat&&event!=null&&!isStandalone(club))roomContext.setText(club.optString("name")+" · 약속 대화");
+                String updatedHeading=event!=null?event.optString("title"):club.optString("name");
+                if(!updatedHeading.contentEquals(heading.getText()))heading.setText(updatedHeading);
+                if(chat&&event!=null&&!isStandalone(club)){
+                    String context=club.optString("name")+" · 약속 대화";
+                    if(!context.contentEquals(roomContext.getText()))roomContext.setText(context);
+                }
                 if(roomNav.getChildCount()==0)showRoomTabs(roomNav,group,activity,chat?4:2);
-                if(chat)quickBar.setVisibility(View.VISIBLE);
+                if(chat)quickBar.setVisibility(roomNav.getVisibility());
                 else{
                     boardFilters.setVisibility(View.VISIBLE);
                     composeAction.setVisibility(canWriteBoard()?View.VISIBLE:View.GONE);
@@ -3316,6 +3323,10 @@ final class SharedRooms {
                 }
                 if (cursor.isEmpty()) showLatest=false;
             },ex->{
+                if(messagePopup!=null && ex instanceof NativeAccount.Failure){
+                    int status=((NativeAccount.Failure)ex).status;
+                    if(status==401||status==403){pendingDraw=false;messagePopup.dismiss();}
+                }
                 busy=false;error(ex);
                 if(ex instanceof NativeAccount.Failure && ((NativeAccount.Failure)ex).status==403){a.go("mine");return;}
                 progress.setVisibility(View.GONE);info.setVisibility(View.VISIBLE);
@@ -3323,6 +3334,18 @@ final class SharedRooms {
         }
         private void render(boolean end){
             if(list==null||!list.isAttachedToWindow())return;
+            // Feed snapshots and permissions are already current. Replacing the adapter
+            // would detach the pressed bubble and close its menu on every reconnect.
+            if(messagePopup!=null&&messagePopup.isShowing()){
+                if(menuValid!=null&&menuValid.getAsBoolean()){
+                    pendingDraw=true;
+                    pendingEnd=end;
+                    return;
+                }
+                pendingDraw=false;
+                messagePopup.dismiss();
+            }
+            pendingDraw=false;
             String query=filter.getText().toString().trim().toLowerCase(Locale.ROOT);
             ArrayList<JSONObject> visible=new ArrayList<>();
             Instant cutoff=Instant.now().minusSeconds(30L*24*60*60);
@@ -3408,8 +3431,31 @@ final class SharedRooms {
                 }
             });
         }
+        private boolean validMenuTarget(JSONObject original,String copyText,boolean editable){
+            if(!currentRoom()||club==null||!joined(club)||editable!=writable||editable!=roomWritable(club,event))return false;
+            String id=original.optString("id");
+            if(id.isEmpty()||original.optBoolean("deleted"))return false;
+            for(JSONObject item:MainActivity.rows(items)){
+                if(!id.equals(item.optString("id")))continue;
+                if(item.optBoolean("deleted")||!item.optString("authorId").equals(original.optString("authorId")))return false;
+                String title=tools.title(item.optJSONObject("entity"));
+                if(!copyText.equals(title.isEmpty()?item.optString("body"):title))return false;
+                if(editable)for(String emoji:MESSAGE_REACTIONS)if(reacted(item,emoji)!=reacted(original,emoji))return false;
+                return true;
+            }
+            return false;
+        }
+        private void menuDismissed(PopupWindow dismissed){
+            if(messagePopup!=dismissed)return;
+            messagePopup=null;
+            menuValid=null;
+            // The selection callback still needs its attached anchor after dismiss().
+            if(pendingDraw)ui.post(()->{if(pendingDraw&&currentRoom())render(pendingEnd);});
+        }
         private void messageMenu(View anchor,JSONObject message,boolean mine,String copyText,Runnable replyAction,Runnable manage){
-            if(!currentRoom()||message.optBoolean("deleted"))return;
+            boolean editable=writable;
+            BooleanSupplier valid=()->validMenuTarget(message,copyText,editable);
+            if(!valid.getAsBoolean())return;
             ArrayList<String> labels=new ArrayList<>(),icons=new ArrayList<>();
             ArrayList<Runnable> actions=new ArrayList<>();
             if(writable){labels.add("답장");icons.add("reply");actions.add(replyAction);}
@@ -3425,9 +3471,10 @@ final class SharedRooms {
             labels.add(mine?"삭제":"신고");icons.add(mine?"trash2":"flag");actions.add(manage);
             boolean[] selected=new boolean[writable?MESSAGE_REACTIONS.length:0];
             for(int i=0;i<selected.length;i++)selected[i]=reacted(message,MESSAGE_REACTIONS[i]);
-            NativeMessageMenu.show(a,anchor,writable?MESSAGE_REACTIONS:new String[0],writable?REACTION_LABELS:new String[0],selected,
-                index->toggleReaction(message,index),labels.toArray(new String[0]),icons.toArray(new String[0]),true,
-                index->{if(currentRoom())actions.get(index).run();});
+            messagePopup=NativeMessageMenu.show(a,anchor,writable?MESSAGE_REACTIONS:new String[0],writable?REACTION_LABELS:new String[0],selected,
+                index->{if(valid.getAsBoolean())toggleReaction(message,index);},labels.toArray(new String[0]),icons.toArray(new String[0]),true,
+                index->{if(valid.getAsBoolean())actions.get(index).run();},this::menuDismissed);
+            if(messagePopup!=null)menuValid=valid;
         }
 
         private View bubble(JSONObject message){

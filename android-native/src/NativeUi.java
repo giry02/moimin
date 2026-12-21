@@ -30,6 +30,7 @@ abstract class NativeUi extends Activity {
         @Override protected int sizeOf(String key, Bitmap value){return value.getAllocationByteCount();}
     };
     private Toast currentToast;
+    private ReplyKeyboardRequest replyKeyboard;
     int dp(int unit){return Math.round(unit*getResources().getDisplayMetrics().density);}
     static ProgressBar spinner(Context context, int sizeDp) {
         ProgressBar progress = new ProgressBar(context, null, android.R.attr.progressBarStyleSmall);
@@ -63,8 +64,21 @@ abstract class NativeUi extends Activity {
     }
     void toast(String s){ if(currentToast!=null)currentToast.cancel();currentToast=Toast.makeText(this,s,Toast.LENGTH_SHORT);currentToast.show(); }
     void dismissKeys(){
+        cancelReplyKeyboard();
         View f=getCurrentFocus();
         if(f!=null){((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(f.getWindowToken(),0);f.clearFocus();}
+    }
+    @Override public boolean dispatchTouchEvent(MotionEvent event){
+        if(event.getActionMasked()==MotionEvent.ACTION_DOWN)cancelReplyKeyboard();
+        return super.dispatchTouchEvent(event);
+    }
+    @Override public boolean dispatchKeyEvent(KeyEvent event){
+        if(event.getAction()==KeyEvent.ACTION_DOWN)cancelReplyKeyboard();
+        return super.dispatchKeyEvent(event);
+    }
+    @Override protected void onPause(){
+        cancelReplyKeyboard();
+        super.onPause();
     }
     LinearLayout col(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.VERTICAL);return v;}
     LinearLayout row(){LinearLayout v=new LinearLayout(this);v.setGravity(Gravity.CENTER_VERTICAL);return v;}
@@ -143,16 +157,88 @@ abstract class NativeUi extends Activity {
         return snippet.isEmpty()?"메시지":snippet;
     }
     void focusChatReply(EditText field,BooleanSupplier stillSelected){
-        field.requestFocus();
-        Runnable show=()->{
-            if(!field.isAttachedToWindow()||!field.hasFocus()||!field.hasWindowFocus()||!stillSelected.getAsBoolean())return;
-            if(Build.VERSION.SDK_INT>=30&&field.getWindowInsetsController()!=null)
-                field.getWindowInsetsController().show(WindowInsets.Type.ime());
-            getSystemService(InputMethodManager.class).showSoftInput(field,InputMethodManager.SHOW_IMPLICIT);
-        };
-        field.post(show);
-        // A dismissed PopupWindow returns focus to the activity on a later UI frame.
-        field.postDelayed(show,180);
+        cancelReplyKeyboard();
+        if(!field.isAttachedToWindow()||!stillSelected.getAsBoolean())return;
+        replyKeyboard=new ReplyKeyboardRequest(field,stillSelected);
+        replyKeyboard.start();
+    }
+    private void cancelReplyKeyboard(){
+        if(replyKeyboard!=null)replyKeyboard.finish();
+    }
+    private final class ReplyKeyboardRequest implements Runnable,View.OnAttachStateChangeListener,
+            ViewTreeObserver.OnWindowFocusChangeListener,ViewTreeObserver.OnGlobalLayoutListener {
+        private final EditText field;
+        private final BooleanSupplier stillSelected;
+        private final ViewTreeObserver tree;
+        private final long deadline=SystemClock.uptimeMillis()+2000;
+
+        ReplyKeyboardRequest(EditText field,BooleanSupplier stillSelected){
+            this.field=field;
+            this.stillSelected=stillSelected;
+            this.tree=field.getViewTreeObserver();
+        }
+
+        void start(){
+            field.addOnAttachStateChangeListener(this);
+            tree.addOnWindowFocusChangeListener(this);
+            tree.addOnGlobalLayoutListener(this);
+            field.requestFocus();
+            field.post(this);
+        }
+
+        private boolean valid(){
+            return replyKeyboard==this&&field.isAttachedToWindow()&&field.isShown()
+                    &&stillSelected.getAsBoolean()&&SystemClock.uptimeMillis()<deadline;
+        }
+
+        private boolean imeReady(){
+            if(Build.VERSION.SDK_INT<30||!field.hasWindowFocus()||!field.hasFocus())return false;
+            InputMethodManager imm=getSystemService(InputMethodManager.class);
+            if(imm==null||!imm.isActive(field))return false;
+            WindowInsets insets=field.getRootWindowInsets();
+            return insets!=null&&insets.isVisible(WindowInsets.Type.ime());
+        }
+
+        @Override public void run(){
+            if(!valid()||imeReady()){finish();return;}
+            // The popup owns focus until dismissal and the editor needs its input connection.
+            // Try again on window focus and on subsequent frames, within the original user action.
+            if(field.hasWindowFocus()&&(field.hasFocus()||field.requestFocus())){
+                InputMethodManager imm=getSystemService(InputMethodManager.class);
+                if(Build.VERSION.SDK_INT>=30){
+                    WindowInsetsController controller=field.getWindowInsetsController();
+                    if(controller!=null)controller.show(WindowInsets.Type.ime());
+                }
+                if(imm!=null&&imm.isActive(field)){
+                    boolean accepted=imm.showSoftInput(field,InputMethodManager.SHOW_IMPLICIT);
+                    if(Build.VERSION.SDK_INT<30&&accepted){finish();return;}
+                }
+            }
+            if(valid())field.postDelayed(this,120);
+            else finish();
+        }
+
+        @Override public void onWindowFocusChanged(boolean focused){
+            if(focused&&valid()){
+                field.removeCallbacks(this);
+                field.post(this);
+            }
+        }
+        @Override public void onGlobalLayout(){
+            if(!valid()||imeReady())finish();
+        }
+        @Override public void onViewAttachedToWindow(View view){}
+        @Override public void onViewDetachedFromWindow(View view){finish();}
+
+        void finish(){
+            field.removeCallbacks(this);
+            field.removeOnAttachStateChangeListener(this);
+            if(tree.isAlive()){
+                tree.removeOnWindowFocusChangeListener(this);
+                tree.removeOnGlobalLayoutListener(this);
+            }
+            if(replyKeyboard==this)replyKeyboard=null;
+        }
     }
     View addChatQuote(LinearLayout bubble, String author, String original, boolean own) {
         // Keep the quotation readable even when the new reply is a single letter or emoji.
@@ -421,5 +507,5 @@ abstract class NativeUi extends Activity {
             runOnUiThread(()->{if(!isDestroyed())v.setImageBitmap(ready);});
         });return v;
     }
-    @Override protected void onDestroy(){pictures.shutdownNow();cache.evictAll();super.onDestroy();}
+    @Override protected void onDestroy(){cancelReplyKeyboard();pictures.shutdownNow();cache.evictAll();super.onDestroy();}
 }

@@ -11,6 +11,7 @@ import android.widget.PopupWindow;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.lang.ref.WeakReference;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
 import static kr.moimin.android.NativeUi.*;
@@ -24,7 +25,14 @@ final class NativeMessageMenu {
     static void show(MainActivity app, View anchor, String[] emojis, String[] accessibleEmojiLabels,
                      boolean[] selected, IntConsumer onReaction, String[] labels, String[] icons,
                      boolean destructiveLast, IntConsumer onAction) {
-        if (app.isFinishing() || app.isDestroyed() || !anchor.isAttachedToWindow()) return;
+        show(app, anchor, emojis, accessibleEmojiLabels, selected, onReaction, labels, icons,
+            destructiveLast, onAction, null);
+    }
+
+    static PopupWindow show(MainActivity app, View anchor, String[] emojis, String[] accessibleEmojiLabels,
+                            boolean[] selected, IntConsumer onReaction, String[] labels, String[] icons,
+                            boolean destructiveLast, IntConsumer onAction, Consumer<PopupWindow> onDismissed) {
+        if (app.isFinishing() || app.isDestroyed() || !anchor.isAttachedToWindow()) return null;
         PopupWindow previous = active.get();
         if (previous != null) previous.dismiss();
 
@@ -34,18 +42,18 @@ final class NativeMessageMenu {
         int[] decorLocation = new int[2];
         decor.getLocationOnScreen(decorLocation);
         if (!frame.intersect(decorLocation[0], decorLocation[1],
-                decorLocation[0] + decor.getWidth(), decorLocation[1] + decor.getHeight())) return;
+                decorLocation[0] + decor.getWidth(), decorLocation[1] + decor.getHeight())) return null;
 
         int[] location = new int[2];
         anchor.getLocationOnScreen(location);
         Rect bubble = new Rect(location[0], location[1], location[0] + anchor.getWidth(),
                 location[1] + anchor.getHeight());
-        if (!bubble.intersect(frame)) return;
+        if (!bubble.intersect(frame)) return null;
 
         int margin = app.dp(12), gutter = app.dp(8);
         int width = Math.min(app.dp(300), frame.width() - 2 * margin);
         int maxHeight = frame.height() - 2 * margin;
-        if (width < app.dp(64) || maxHeight < app.dp(48)) return;
+        if (width < app.dp(64) || maxHeight < app.dp(48)) return null;
 
         LinearLayout panel = app.col();
         app.pad(panel, 8, 4);
@@ -111,7 +119,7 @@ final class NativeMessageMenu {
             }
         }
 
-        if (panel.getChildCount() == 0) return;
+        if (panel.getChildCount() == 0) return null;
         panel.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
         int height = Math.min(panel.getMeasuredHeight(), maxHeight);
@@ -146,7 +154,10 @@ final class NativeMessageMenu {
         };
         anchor.addOnAttachStateChangeListener(detach);
         if (decor != anchor) decor.addOnAttachStateChangeListener(detach);
-        popup.setOnDismissListener(cleanup::run);
+        popup.setOnDismissListener(() -> {
+            cleanup.run();
+            if (onDismissed != null) onDismissed.accept(popup);
+        });
         active = new WeakReference<>(popup);
 
         try {
@@ -156,9 +167,11 @@ final class NativeMessageMenu {
             } else {
                 popup.showAsDropDown(anchor, x - location[0], y - location[1] - anchor.getHeight(), Gravity.LEFT);
             }
+            return popup;
         } catch (WindowManager.BadTokenException | IllegalStateException error) {
             popup.dismiss();
             cleanup.run();
+            return null;
         }
     }
 
