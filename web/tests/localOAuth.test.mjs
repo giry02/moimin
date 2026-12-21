@@ -229,17 +229,18 @@ async function nativeEmail(f, member, password) {
   assert.deepEqual(result.body.user,member);
   return {android:true,token:result.body.token,actor:member.id};
 }
-async function memberLink(f, member, password) {
+async function memberLink(f, member, password, provider = 'kakao') {
   const auth = await nativeEmail(f,member,password);
-  const flow = await f.start('kakao',{...auth,body:linkBody(password)});
+  const flow = await f.start(provider,{...auth,body:linkBody(password)});
   return {auth,flow};
 }
 
-test('native Kakao can link an existing email account without opening unpublished signup, then sign in both ways',async t=>{
+for (const provider of ['kakao','naver','google']) test(`native ${provider} can link an existing email account without opening unpublished signup, then sign in both ways`,async t=>{
+  const name = provider.toUpperCase();
   const f = await fixture(t,{policies:draftPolicies});
   const original = await f.auth.provision({displayName:'Member',email:'existing@example.test',password:'existing password'});
   const other = await f.auth.provision({displayName:'Other',email:'other@example.test',password:'another password'});
-  const {auth,flow} = await memberLink(f,original,'existing password');
+  const {auth,flow} = await memberLink(f,original,'existing password',provider);
   const otherAuth = await nativeEmail(f,other,'another password');
   const sameMemberNewSession = await nativeEmail(f,original,'existing password');
   const status = request => f.request('/oauth/native-status',{...request,body:{challenge:flow.challenge}});
@@ -249,22 +250,25 @@ test('native Kakao can link an existing email account without opening unpublishe
   assert.equal((await status({android:true})).status,401);
   assert.equal((await status(otherAuth)).status,403);
   assert.equal((await status(sameMemberNewSession)).status,403);
-  const callback = await f.callback('kakao',flow);
+  const otherProvider = provider === 'google' ? 'naver' : 'google';
+  assert.equal((await f.callback(provider,flow,{callbackProvider:otherProvider})).status,400);
+  const callback = await f.callback(provider,flow);
   assert.equal(callback.status,200);
   assert.match(await callback.text(),/moimin-auth:\/\/return/);
-  assert.equal((await f.callback('kakao',flow)).status,400);
+  assert.equal((await f.callback(provider,flow)).status,400);
   assert.equal((await status(otherAuth)).status,403);
   const completed = await status(auth);
   assert.equal(completed.status,200);
-  assert.deepEqual(completed.body,{state:'LINKED',provider:'KAKAO'});
+  assert.deepEqual(completed.body,{state:'LINKED',provider:name});
   assert.equal((await status(auth)).body.state,'PENDING_AUTH');
-  assert.deepEqual((await f.request('/oauth/linked-methods',{...auth,body:{}})).body,{methods:['KAKAO']});
+  assert.deepEqual((await f.request('/oauth/linked-methods',{...auth,body:{}})).body,{methods:[name]});
   assert.deepEqual((await f.request('/social/session',auth)).body.user,original);
   assert.deepEqual((await f.request('/oauth/linked-methods',{...otherAuth,body:{}})).body,{methods:[]});
+  assert.equal((await f.request('/oauth/'+otherProvider+'/start',{...auth,body:linkBody('existing password')})).status,409);
   await nativeEmail(f,original,'existing password');
   assert.equal((await f.request('/sign-out',{...auth,body:{}})).status,200);
-  const returning = await f.start('kakao',{android:true});
-  await f.callback('kakao',returning,{code:'returning-kakao-code'});
+  const returning = await f.start(provider,{android:true});
+  await f.callback(provider,returning,{code:'returning-code'});
   const socialLogin = await f.request('/oauth/native-status',{android:true,body:{challenge:returning.challenge}});
   assert.equal(socialLogin.body.state,'SIGNED_IN');
   assert.deepEqual(socialLogin.body.user,original);
@@ -272,9 +276,29 @@ test('native Kakao can link an existing email account without opening unpublishe
   assert.deepEqual((await f.request('/social/session',socialAuth)).body.user,original);
   assert.equal((await f.request('/delete',{...socialAuth,body:{confirmed:true}})).status,403);
   assert.equal((await f.request('/delete',{...socialAuth,body:{confirmed:true,password:'existing password'}})).status,200);
-  const deleted = await f.start('kakao',{android:true});
-  await f.callback('kakao',deleted,{code:'deleted-kakao-code'});
+  const deleted = await f.start(provider,{android:true});
+  await f.callback(provider,deleted,{code:'deleted-code'});
   assert.deepEqual((await f.request('/oauth/native-status',{android:true,body:{challenge:deleted.challenge}})).body,
+    {state:'GUEST',authError:'OAUTH_SIGNUP_UNAVAILABLE'});
+});
+
+test('concurrent Google and Naver links cannot attach more than one social identity to an email account',async t=>{
+  const f = await fixture(t,{policies:draftPolicies});
+  const member = await f.auth.provision({displayName:'First',email:'first@example.test',password:'first password'});
+  const auth = await nativeEmail(f,member,'first password');
+  const google = await f.start('google',{...auth,body:linkBody('first password')});
+  const naver = await f.start('naver',{...auth,body:linkBody('first password')});
+  await f.callback('google',google);
+  await f.callback('naver',naver);
+  const status = flow => f.request('/oauth/native-status',{...auth,body:{challenge:flow.challenge}});
+  const results = await Promise.all([status(google),status(naver)]);
+  assert.deepEqual(results.map(result=>result.status).sort(),[200,409]);
+  const linked = results.find(result=>result.status===200).body.provider;
+  assert.deepEqual((await f.request('/oauth/linked-methods',{...auth,body:{}})).body,{methods:[linked]});
+  const unused = linked === 'GOOGLE' ? 'naver' : 'google';
+  const unrelated = await f.start(unused,{android:true});
+  await f.callback(unused,unrelated,{code:'unused-login'});
+  assert.deepEqual((await f.request('/oauth/native-status',{android:true,body:{challenge:unrelated.challenge}})).body,
     {state:'GUEST',authError:'OAUTH_SIGNUP_UNAVAILABLE'});
 });
 
@@ -287,7 +311,7 @@ test('link authorization rejects untrusted credentials, unsupported providers, c
   assert.equal((await start({android:true})).status,401);
   assert.equal((await start({android:true,token:auth.token})).status,401);
   assert.equal((await start({...auth,body:linkBody('incorrect password')})).status,403);
-  assert.equal((await f.request('/oauth/naver/start',{...auth,body:linkBody('first password')})).status,400);
+  assert.equal((await f.request('/oauth/apple/start',{...auth,body:linkBody('first password')})).status,400);
   assert.equal((await f.request('/oauth/linked-methods',{android:true,body:{}})).status,401);
   const firstFlow = await f.start('kakao',{...auth,body:linkBody('first password')});
   await f.callback('kakao',firstFlow);

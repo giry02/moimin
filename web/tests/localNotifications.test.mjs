@@ -36,7 +36,7 @@ const room = 'group:' + gid;
 const noticeRoom = 'activity:' + aid;
 const alertId = (uid, type, channel, id) => 'group-notification:v1:' + JSON.stringify([uid,type,channel,id]);
 
-async function setup(t, options = {}) {
+async function setup(t, options = {}, notificationDatabase = db => db) {
   const root = realpathSync(tmpdir());
   const directory = mkdtempSync(join(root,'moimin-notify-'));
   const db = new DatabaseSync(join(directory,'data.sqlite'));
@@ -44,7 +44,7 @@ async function setup(t, options = {}) {
   const auth = createAuth(db);
   const groups = createGroups(db,join(directory,'photos'));
   const errors = [];
-  const notifications = createLocalNotifications(db, { onError: error => errors.push(error.message), ...options });
+  const notifications = createLocalNotifications(notificationDatabase(db), { onError: error => errors.push(error.message), ...options });
   t.after(() => {
     notifications.close();
     db.close();
@@ -332,4 +332,69 @@ test('FCM sends per-install generic data, ACL checks the opaque exact-room targe
   assert.equal(db.prepare("SELECT count(*) n FROM moimin_push_devices WHERE provider='ANDROID'").get().n,1);
   notifications.request('moimin_android_push_remove',{p_installation_id:install},member.id);
   assert.equal(db.prepare("SELECT count(*) n FROM moimin_push_devices WHERE provider='ANDROID'").get().n,0);
+});
+
+test('cloud FCM recovers an unavailable target row and a failed target read without stranding the job lease', async t => {
+  const { privateKey } = generateKeyPairSync('rsa',{ modulusLength:2048 });
+  const project='moimin-notification-fixture';
+  const errors=[], sends=[];
+  let now=Date.now()+1000;
+  let targetReads=0;
+  const { db,notifications,owner,member,action }=await setup(t,{
+    cloud:true,now:()=>now,onError:error=>errors.push(error.code),
+    fcm:{ serviceAccount:{ type:'service_account',project_id:project,
+      client_email:'moimin-sender@moimin-notification-fixture.iam.gserviceaccount.com',private_key_id:'ab123456cd123456',
+      private_key:privateKey.export({format:'pem',type:'pkcs8'}) },
+    fetcher:async (url,request)=>{
+      if(url==='https://oauth2.googleapis.com/token')return Response.json({access_token:'fixture-fcm-credential',expires_in:3600});
+      sends.push(JSON.parse(request.body).message);
+      return Response.json({name:'projects/fixture/messages/1'});
+    } },
+  }, database=>({
+    exec:sql=>database.exec(sql),
+    prepare(sql) {
+      const stmt=database.prepare(sql);
+      if(sql.startsWith('INSERT INTO moimin_android_push_targets')) {
+        // A remote upsert can commit even if its RETURNING row is unavailable.
+        return { run:(...args)=>stmt.run(...args), get:(...args)=>{stmt.get(...args); return undefined;} };
+      }
+      if(sql.startsWith('SELECT id FROM moimin_android_push_targets WHERE device=? AND entry=?')) {
+        return { get:(...args)=>{
+          targetReads++;
+          if(targetReads===1)return undefined;
+          if(targetReads===2)throw new Error('Fixture target read failure');
+          return stmt.get(...args);
+        } };
+      }
+      return stmt;
+    },
+  }));
+  const installation=randomUUID();
+  notifications.request('moimin_android_push_register',{p_installation_id:installation,p_project:project,
+    p_token:'fcm-fake:android-notification-token'},member.id);
+  const entry=randomUUID();
+  now=Date.now()+1000;
+  action(owner,'send',{id:entry,activityId:aid,body:'재시도 검수'});
+
+  await notifications.kick();
+  const pointer=db.prepare('SELECT id FROM moimin_android_push_targets WHERE entry=?').get(entry).id;
+  assert.deepEqual({...db.prepare('SELECT attempts,ready FROM moimin_push_jobs').get()},{attempts:1,ready:now+15_000});
+  assert.equal(sends.length,0);
+  await notifications.kick();
+  assert.equal(targetReads,1,'a retry must wait for its backoff');
+
+  now+=15_000;
+  await notifications.kick();
+  assert.deepEqual({...db.prepare('SELECT attempts,ready FROM moimin_push_jobs').get()},{attempts:2,ready:now+30_000});
+  assert.deepEqual(errors,['PUSH_TARGET']);
+  assert.equal(sends.length,0);
+
+  now+=30_000;
+  await notifications.kick();
+  assert.equal(sends.length,1);
+  assert.equal(sends[0].data.target,pointer,'the existing delivery pointer must survive retries');
+  assert.equal(db.prepare('SELECT count(*) n FROM moimin_push_jobs').get().n,0);
+  assert.deepEqual(notifications.request('moimin_android_push_open',{p_installation_id:installation,p_target:pointer},member.id),{
+    groupId:gid,activityId:aid,entryId:entry,notice:false,
+  });
 });

@@ -191,8 +191,9 @@ export function createLocalNotifications(db, options = {}) {
   const expireDevice = db.prepare('DELETE FROM moimin_push_devices WHERE id=? AND endpoint=?');
   const rememberTarget = db.prepare([
     'INSERT INTO moimin_android_push_targets(id,device,entry,expires) VALUES(?,?,?,?)',
-    'ON CONFLICT(device,entry) DO UPDATE SET expires=excluded.expires RETURNING id',
+    'ON CONFLICT(device,entry) DO UPDATE SET expires=excluded.expires',
   ].join(' '));
+  const readTarget = db.prepare('SELECT id FROM moimin_android_push_targets WHERE device=? AND entry=?');
   const trimTargets = db.prepare([
     'DELETE FROM moimin_android_push_targets WHERE device=? AND id IN(',
     'SELECT id FROM moimin_android_push_targets WHERE device=? ORDER BY expires DESC,id LIMIT -1 OFFSET 300)',
@@ -323,28 +324,52 @@ export function createLocalNotifications(db, options = {}) {
     for (let offset=0; !closed && offset<jobs.length; offset+=8) {
       await Promise.all(jobs.slice(offset,offset+8).map(async job => {
         const key = [job.device,job.gid,job.aid,job.entry];
-        // Each delivery has a short, recoverable cross-instance lease. New entries replace the old job atomically.
-        if (claim) {
-          const claimedAt=clock();
-          if(claim.run(claimedAt+60_000,...key,claimedAt,claimedAt).changes!==1)return;
+        let stage='CLAIM', claimed=!claim;
+        try {
+          // Each delivery has a short, recoverable cross-instance lease. New entries replace the old job atomically.
+          if (claim) {
+            const claimedAt=clock();
+            if(claim.run(claimedAt+60_000,...key,claimedAt,claimedAt).changes!==1)return;
+            claimed=true;
+          }
+          stage='SCOPE';
+          const active = () => !closed && current.get(...key,clock());
+          const target = active();
+          if (!target) { if (!closed) discard.run(...key); return; }
+          let outcome = 'discard';
+          if (target.provider==='ANDROID' && target.public_key===android?.project) {
+            // Use a separate read after the upsert so remote SQLite RETURNING results
+            // cannot leave a committed target without a usable delivery pointer.
+            stage='TARGET';
+            rememberTarget.run(randomUUID(),job.device,job.entry,clock()+openWindow);
+            const pointer=readTarget.get(job.device,job.entry);
+            if (pointer) {
+              stage='TRIM';
+              trimTargets.run(job.device,job.device);
+              stage='FCM';
+              outcome=await android.send(target.endpoint,pointer.id,()=>active()?.endpoint===target.endpoint);
+            } else {
+              outcome='retry';
+            }
+          } else if (target.provider==='WEB' && target.public_key===settings?.publicKey) {
+            stage='WEB';
+            const send = (url,init) => active()?.endpoint === url.href
+              ? (options.fetcher ?? fetch)(url,init) : new Response(null,{ status: 400 });
+            outcome=await deliverPush(target.endpoint,signer,send);
+          }
+          if (closed) return;
+          stage='SETTLE';
+          if (outcome === 'expired') expireDevice.run(job.device,target.endpoint);
+          else if (outcome === 'retry') retry.run(clock(),...key);
+          else discard.run(...key);
+        } catch {
+          // Do not strand the batch behind one failed job or log device/user data.
+          options.onError?.(Object.assign(new Error('Moimin notification delivery failed.'),{code:'PUSH_'+stage}));
+          if (claimed && !closed) {
+            try { retry.run(clock(),...key); }
+            catch { options.onError?.(Object.assign(new Error('Moimin notification retry failed.'),{code:'PUSH_RETRY'})); }
+          }
         }
-        const active = () => !closed && current.get(...key,clock());
-        const target = active();
-        if (!target) { if (!closed) discard.run(...key); return; }
-        let outcome = 'discard';
-        if (target.provider==='ANDROID' && target.public_key===android?.project) {
-          const pointer=rememberTarget.get(randomUUID(),job.device,job.entry,clock()+openWindow);
-          trimTargets.run(job.device,job.device);
-          outcome=await android.send(target.endpoint,pointer.id,()=>active()?.endpoint===target.endpoint);
-        } else if (target.provider==='WEB' && target.public_key===settings?.publicKey) {
-          const send = (url,init) => active()?.endpoint === url.href
-            ? (options.fetcher ?? fetch)(url,init) : new Response(null,{ status: 400 });
-          outcome=await deliverPush(target.endpoint,signer,send);
-        }
-        if (closed) return;
-        if (outcome === 'expired') expireDevice.run(job.device,target.endpoint);
-        else if (outcome === 'retry') retry.run(clock(),...key);
-        else discard.run(...key);
       }));
     }
   }

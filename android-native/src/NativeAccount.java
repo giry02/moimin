@@ -13,6 +13,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
+import java.util.Locale;
 
 /** Native bearer credentials only leave memory as device-bound, authenticated ciphertext. */
 final class NativeAccount {
@@ -95,9 +96,10 @@ final class NativeAccount {
         JSONArray linkedOAuthMethods() throws Exception {
             return ((JSONObject) read("/api/account/oauth/linked-methods", new JSONObject())).getJSONArray("methods");
         }
-        JSONObject beginKakaoLink(String password) throws Exception {
+        JSONObject beginSocialLink(String provider, String password) throws Exception {
+            if (!provider.matches("KAKAO|NAVER|GOOGLE")) throw new IOException("Invalid link provider");
             JSONObject body = new JSONObject().put("returnTo", "/#profile").put("intent", "link").put("password", password);
-            return (JSONObject) request("/api/account/oauth/kakao/start", body);
+            return (JSONObject) request("/api/account/oauth/" + provider.toLowerCase(Locale.ROOT) + "/start", body);
         }
         JSONObject oauthLinkStatus(String challenge) throws Exception {
             return (JSONObject) request("/api/account/oauth/native-status", new JSONObject().put("challenge", challenge));

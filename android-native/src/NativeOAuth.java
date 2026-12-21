@@ -35,12 +35,20 @@ final class NativeOAuth {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private String challenge = "";
     private NativeAccount.Session linkSession;
+    private int linkProvider = -1;
     private boolean checking;
     private AlertDialog enrollment, pending, registration;
     private LinearLayout linkEntries;
-    private TextView resumeAction, linkStartAction, linkResumeAction, linkCancelAction;
+    private LinearLayout linkStartActions;
+    private TextView resumeAction, linkResumeAction, linkCancelAction;
 
-    private enum KakaoLinkState { LINKED, AVAILABLE, UNAVAILABLE, EMAIL_REQUIRED }
+    private static final class LinkStatus {
+        final JSONArray linked, available;
+        LinkStatus(JSONArray linked, JSONArray available) {
+            this.linked = linked;
+            this.available = available;
+        }
+    }
 
     NativeOAuth(MainActivity app, String origin, Executor io, Consumer<NativeAccount.Session> complete) {
         this.app = app;
@@ -204,44 +212,59 @@ final class NativeOAuth {
 
     private void loadLinkStatus(LinearLayout entries, NativeAccount.Session session) {
         entries.removeAllViews();
-        entries.addView(loadingRow(app, "카카오 연결 상태 확인 중…"), MATCH, WRAP);
+        entries.addView(loadingRow(app, "소셜 연결 상태 확인 중…"), MATCH, WRAP);
         request(() -> {
-            if (MainActivity.has(session.linkedOAuthMethods(), "KAKAO")) return KakaoLinkState.LINKED;
-            if (!"EMAIL".equals(session.provider)) return KakaoLinkState.EMAIL_REQUIRED;
-            return MainActivity.has(NativeAccount.oauthMethods(origin), "KAKAO")
-                    ? KakaoLinkState.AVAILABLE : KakaoLinkState.UNAVAILABLE;
+            JSONArray linked = session.linkedOAuthMethods();
+            JSONArray available = linked.length() == 0 && "EMAIL".equals(session.provider)
+                    ? NativeAccount.oauthMethods(origin) : new JSONArray();
+            return new LinkStatus(linked, available);
         }, status -> {
             if (!entries.isAttachedToWindow() || session != NativeAccount.current) return;
             entries.removeAllViews();
-            linkStartAction = null;
-            switch (status) {
-                case LINKED:
-                    if (linkSession == session) clear();
-                    linkNotice(entries, "카카오 계정 연결 완료");
-                    linkNotice(entries, "카카오로 로그인하면 지금 사용 중인 계정으로 들어갈 수 있어요.");
-                    break;
-                case AVAILABLE:
-                    linkNotice(entries, "현재 이메일 계정에 카카오 계정을 연결해 로그인할 수 있어요.");
-                    linkStartAction = app.btn("카카오 계정 연결", false, () -> promptKakaoLink(session));
-                    entries.addView(linkStartAction, MATCH, WRAP);
-                    break;
-                case UNAVAILABLE:
-                    linkNotice(entries, "카카오 로그인 연결을 준비 중이에요.");
+            linkStartActions = null;
+            if (!"EMAIL".equals(session.provider)) {
+                linkNotice(entries, "현재 " + providerLabel(session.provider) + " 계정으로 로그인되어 있어요.");
+            } else if (status.linked.length() > 0) {
+                if (linkSession == session) clear();
+                String label = providerLabel(status.linked.optString(0));
+                linkNotice(entries, label + " 계정 연결 완료");
+                linkNotice(entries, label + "로 로그인하면 지금 사용 중인 계정으로 들어갈 수 있어요.");
+            } else {
+                linkStartActions = app.col();
+                for (int i = 0; i < PROVIDERS.length; i++) {
+                    if ("APPLE".equals(PROVIDERS[i]) || !MainActivity.has(status.available, PROVIDERS[i])) continue;
+                    final int index = i;
+                    if (linkStartActions.getChildCount() > 0) app.gap(linkStartActions, 8);
+                    linkStartActions.addView(app.btn(LABELS[i] + " 계정 연결", false,
+                            () -> promptSocialLink(index, session)), MATCH, WRAP);
+                }
+                if (linkStartActions.getChildCount() > 0) {
+                    linkNotice(entries, "현재 이메일 계정에 소셜 계정 하나를 연결해 로그인할 수 있어요.");
+                    entries.addView(linkStartActions, MATCH, WRAP);
+                } else {
+                    linkStartActions = null;
+                    linkNotice(entries, "소셜 로그인 연결을 준비 중이에요.");
                     entries.addView(app.link("연결 상태 다시 확인", GRAY, () -> loadLinkStatus(entries, session)), MATCH, WRAP);
-                    break;
-                case EMAIL_REQUIRED:
-                    linkNotice(entries, "카카오 연결은 이메일 계정에서 시작할 수 있어요.");
-                    break;
+                }
             }
             addLinkActions(entries);
         }, error -> {
             if (!entries.isAttachedToWindow() || session != NativeAccount.current) return;
             entries.removeAllViews();
-            linkStartAction = null;
-            linkNotice(entries, "카카오 연결 상태를 불러오지 못했어요.");
+            linkStartActions = null;
+            linkNotice(entries, "소셜 연결 상태를 불러오지 못했어요.");
             entries.addView(app.link("연결 상태 다시 확인", GRAY, () -> loadLinkStatus(entries, session)), MATCH, WRAP);
             addLinkActions(entries);
         });
+    }
+
+    private static String providerLabel(String provider) {
+        for (int i = 0; i < PROVIDERS.length; i++) if (PROVIDERS[i].equals(provider)) return LABELS[i];
+        return "소셜";
+    }
+
+    private String pendingLinkLabel() {
+        return linkProvider >= 0 ? LABELS[linkProvider] : "소셜";
     }
 
     private void linkNotice(LinearLayout entries, String message) {
@@ -252,11 +275,12 @@ final class NativeOAuth {
     }
 
     private void addLinkActions(LinearLayout entries) {
-        linkResumeAction = app.link("카카오 연결 결과 확인", GRAY, () -> check(true));
-        linkCancelAction = app.link("카카오 연결 취소", GRAY, () -> {
+        linkResumeAction = app.link("소셜 연결 결과 확인", GRAY, () -> check(true));
+        linkCancelAction = app.link("소셜 연결 취소", GRAY, () -> {
             if (checking) return;
+            String label = pendingLinkLabel();
             clear();
-            app.toast("카카오 연결을 취소했어요.");
+            app.toast(label + " 연결을 취소했어요.");
         });
         entries.addView(linkResumeAction, MATCH, WRAP);
         entries.addView(linkCancelAction, MATCH, WRAP);
@@ -267,16 +291,22 @@ final class NativeOAuth {
         boolean loginPending = !challenge.isEmpty() && linkSession == null;
         boolean linkPending = !challenge.isEmpty() && linkSession != null;
         if (resumeAction != null) resumeAction.setVisibility(loginPending ? View.VISIBLE : View.GONE);
-        if (linkStartAction != null) linkStartAction.setVisibility(linkPending ? View.GONE : View.VISIBLE);
-        if (linkResumeAction != null) linkResumeAction.setVisibility(linkPending ? View.VISIBLE : View.GONE);
-        if (linkCancelAction != null) linkCancelAction.setVisibility(linkPending ? View.VISIBLE : View.GONE);
+        if (linkStartActions != null) linkStartActions.setVisibility(linkPending ? View.GONE : View.VISIBLE);
+        if (linkResumeAction != null) {
+            linkResumeAction.setText(pendingLinkLabel() + " 연결 결과 확인");
+            linkResumeAction.setVisibility(linkPending ? View.VISIBLE : View.GONE);
+        }
+        if (linkCancelAction != null) {
+            linkCancelAction.setText(pendingLinkLabel() + " 연결 취소");
+            linkCancelAction.setVisibility(linkPending ? View.VISIBLE : View.GONE);
+        }
     }
 
-    private void promptKakaoLink(NativeAccount.Session session) {
+    private void promptSocialLink(int provider, NativeAccount.Session session) {
         if (checking || session != NativeAccount.current || !challenge.isEmpty()) return;
         LinearLayout form = app.col();
         app.pad(form, 22, 12);
-        form.addView(app.txt("현재 계정의 비밀번호를 확인한 뒤 카카오 계정에 로그인해 주세요. 연결 후에는 두 로그인 방법으로 같은 계정을 이용할 수 있어요.", 14, GRAY, false), MATCH, WRAP);
+        form.addView(app.txt("현재 계정의 비밀번호를 확인한 뒤 " + LABELS[provider] + " 계정에 로그인해 주세요. 연결 후에는 두 로그인 방법으로 같은 계정을 이용할 수 있어요.", 14, GRAY, false), MATCH, WRAP);
         app.gap(form, 12);
         EditText password = app.input("현재 비밀번호", "", 256);
         password.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
@@ -284,8 +314,8 @@ final class NativeOAuth {
         password.setSaveEnabled(false);
         password.setAutofillHints(View.AUTOFILL_HINT_PASSWORD);
         form.addView(password, MATCH, WRAP);
-        AlertDialog dialog = NativeDialogs.builder(app).setTitle("카카오 계정 연결").setView(form)
-                .setNegativeButton("취소", null).setPositiveButton("카카오 인증 시작", null).create();
+        AlertDialog dialog = NativeDialogs.builder(app).setTitle(LABELS[provider] + " 계정 연결").setView(form)
+                .setNegativeButton("취소", null).setPositiveButton(LABELS[provider] + " 인증 시작", null).create();
         dialog.setOnDismissListener(ignored -> password.setText(""));
         dialog.show();
         dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(view -> {
@@ -296,7 +326,7 @@ final class NativeOAuth {
             String supplied = password.getText().toString();
             password.setText("");
             dialog.dismiss();
-            begin(0, session, supplied);
+            begin(provider, session, supplied);
         });
     }
 
@@ -320,8 +350,8 @@ final class NativeOAuth {
         if (checking || NativeAccount.current != linking) return;
         clear();
         checking = true;
-        showPending(linking == null ? "소셜 인증을 여는 중…" : "카카오 인증을 여는 중…");
-        request(() -> linking == null ? NativeAccount.beginOAuth(origin, PROVIDERS[provider],signup) : linking.beginKakaoLink(password), reply -> {
+        showPending(linking == null ? "소셜 인증을 여는 중…" : LABELS[provider] + " 인증을 여는 중…");
+        request(() -> linking == null ? NativeAccount.beginOAuth(origin, PROVIDERS[provider],signup) : linking.beginSocialLink(PROVIDERS[provider], password), reply -> {
             checking = false;
             hidePending();
             if (NativeAccount.current != linking) return;
@@ -334,6 +364,7 @@ final class NativeOAuth {
                     throw new IllegalArgumentException("Invalid OAuth redirect");
                 challenge = key;
                 linkSession = linking;
+                linkProvider = linking == null ? -1 : provider;
                 updateFlowActions();
                 app.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url.toExternalForm())));
             } catch (Exception error) {
@@ -350,11 +381,11 @@ final class NativeOAuth {
             }
             int status = error instanceof NativeAccount.Failure ? ((NativeAccount.Failure) error).status : 0;
             if (status == 403) app.toast("현재 계정의 비밀번호를 다시 확인해 주세요.");
-            else if (status == 401) app.toast("다시 로그인한 뒤 카카오 계정을 연결해 주세요.");
+            else if (status == 401) app.toast("다시 로그인한 뒤 " + LABELS[provider] + " 계정을 연결해 주세요.");
             else if (status == 409) {
-                app.toast("이미 연결된 카카오 계정이 있어요.");
+                app.toast("이미 연결된 소셜 계정이 있어요.");
                 refreshLinkStatus(linking);
-            } else app.toast("카카오 연결을 시작하지 못했어요. 잠시 후 다시 시도해 주세요.");
+            } else app.toast(LABELS[provider] + " 연결을 시작하지 못했어요. 잠시 후 다시 시도해 주세요.");
         });
     }
 
@@ -368,7 +399,9 @@ final class NativeOAuth {
             return;
         }
         checking = true;
-        showPending(linking == null ? "소셜 로그인 결과 확인 중…" : "카카오 연결 결과 확인 중…");
+        String label = pendingLinkLabel();
+        int provider = linkProvider;
+        showPending(linking == null ? "소셜 로그인 결과 확인 중…" : label + " 연결 결과 확인 중…");
         String key = challenge;
         request(() -> linking == null ? NativeAccount.oauthStatus(origin, key) : linking.oauthLinkStatus(key), result -> {
             checking = false;
@@ -379,16 +412,16 @@ final class NativeOAuth {
                 switch (result.optString("state")) {
                     case "LINKED":
                         clear();
-                        if ("KAKAO".equals(result.optString("provider"))) app.toast("카카오 계정을 연결했어요.");
+                        if (provider >= 0 && PROVIDERS[provider].equals(result.optString("provider"))) app.toast(label + " 계정을 연결했어요.");
                         else app.toast("연결 정보를 확인하지 못했어요.");
                         refreshLinkStatus(linking);
                         break;
                     case "GUEST":
                         clear();
-                        app.toast("카카오 인증을 완료하지 못했어요. 다시 연결해 주세요.");
+                        app.toast(label + " 인증을 완료하지 못했어요. 다시 연결해 주세요.");
                         break;
                     case "PENDING_AUTH":
-                        if (manual) app.toast("카카오 인증을 마친 뒤 다시 확인하거나 연결을 취소해 주세요.");
+                        if (manual) app.toast(label + " 인증을 마친 뒤 다시 확인하거나 연결을 취소해 주세요.");
                         refreshLinkStatus(linking);
                         break;
                     default:
@@ -423,10 +456,10 @@ final class NativeOAuth {
                 int status = error instanceof NativeAccount.Failure ? ((NativeAccount.Failure) error).status : 0;
                 if (status == 401 || status == 403 || status == 409) {
                     clear();
-                    app.toast(status == 409 ? "다른 계정에 연결됐거나 이미 연결된 카카오 계정이에요."
-                            : "카카오 연결 확인이 만료됐어요. 다시 로그인해 주세요.");
+                    app.toast(status == 409 ? "다른 계정에 연결됐거나 이미 연결된 소셜 계정이에요."
+                            : label + " 연결 확인이 만료됐어요. 다시 로그인해 주세요.");
                     refreshLinkStatus(linking);
-                } else app.toast("카카오 연결 결과를 확인하지 못했어요. 다시 시도해 주세요.");
+                } else app.toast(label + " 연결 결과를 확인하지 못했어요. 다시 시도해 주세요.");
                 return;
             }
             if (manual) app.toast("서버에서 로그인 결과를 확인하지 못했어요.");
@@ -556,6 +589,7 @@ final class NativeOAuth {
     private void clear() {
         challenge = "";
         linkSession = null;
+        linkProvider = -1;
         updateFlowActions();
     }
     private void finish(NativeAccount.Session session) {

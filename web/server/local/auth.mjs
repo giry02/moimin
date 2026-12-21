@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { draftPolicies, signupConsentPayload } from '../../src/accountPolicies.ts';
 import { validatePolicies, validEmail, validSignupPassword } from '../../src/socialAccountService.ts';
-import { createOAuthFlows } from './oauth-flows.mjs';
+import { canLinkProvider, createOAuthFlows } from './oauth-flows.mjs';
 import { createAuthState } from './auth-state.mjs';
 import { createMailDelivery } from './mail-delivery.mjs';
 
@@ -157,7 +157,7 @@ export function createAuth(db, options = {}) {
       db.exec('BEGIN IMMEDIATE');
       try {
         const current = linkActor(req);
-        if (!isDeepStrictEqual(current, target) || profile?.provider !== 'KAKAO') throw failure(403, 'oauth-link-binding');
+        if (!isDeepStrictEqual(current, target) || !canLinkProvider(profile?.provider)) throw failure(403, 'oauth-link-binding');
         if (identityByUser.get(target.userId) || identity.get(profile.provider, profile.subject))
           throw failure(409, 'oauth-link-conflict');
         // Retain the member's original profile and email credentials. The verified subject is sufficient for linking.
@@ -293,7 +293,7 @@ export function createAuth(db, options = {}) {
     if (provider) {
       consume('oauth-start:' + address, 8, 600000);
       if (body.intent === 'link') {
-        if (provider !== 'KAKAO' || !native(req)) throw failure(400, 'oauth-link-provider');
+        if (!canLinkProvider(provider) || !native(req)) throw failure(400, 'oauth-link-provider');
         const row = nativeAccount(req);
         const target = linkActor(req);
         consume('oauth-link:' + row.id, 5, 60000);

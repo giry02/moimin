@@ -12,6 +12,7 @@ const digest = value => createHash('sha256').update(value).digest('hex');
 const failure = (status, code) => Object.assign(new Error(code), { status, code });
 const callbackPath = /^\/api\/account\/oauth\/(kakao|naver|google|apple)\/callback$/;
 const startPath = /^\/api\/account\/oauth\/(kakao|naver|google|apple)\/start$/;
+export const canLinkProvider = name => ['KAKAO','NAVER','GOOGLE'].includes(name);
 const browserCookie = (req, name) => (req.headers.cookie ?? '').split(';').map(item => item.trim())
   .find(item => item.startsWith(name + '='))?.slice(name.length + 1);
 const lookupKey = value => typeof value === 'string' && opaque.test(value) ? digest(value) : undefined;
@@ -47,7 +48,7 @@ export function createOAuthFlows({ origin, now, settings, state, setCookie, sign
   function start(req, res, name, body, linkTarget) {
     if (!methods.includes(name)) throw failure(503, 'oauth-provider-disabled');
     if (body.intent === 'link') {
-      if (name !== 'KAKAO' || !nativeRequest(req) || !linkTarget) throw failure(400, 'oauth-link-provider');
+      if (!canLinkProvider(name) || !nativeRequest(req) || !linkTarget) throw failure(400, 'oauth-link-provider');
     } else if (body.intent !== 'login' && body.intent !== 'signup') throw failure(400, 'oauth-intent-invalid');
     if (flows.count() >= 1000) throw failure(429, 'busy');
     let returnTo;
@@ -138,6 +139,7 @@ export function createOAuthFlows({ origin, now, settings, state, setCookie, sign
     }
     if (flow.linkTarget) {
       try {
+        if (flow.profile?.provider !== flow.provider) throw failure(403, 'oauth-link-binding');
         linkIdentity(req, flow.profile, flow.linkTarget, () => {
           if (!clear(req, res, flow)) throw failure(400, 'oauth-state-expired');
         });
