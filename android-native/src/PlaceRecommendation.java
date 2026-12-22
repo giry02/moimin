@@ -17,13 +17,14 @@ final class PlaceRecommendation {
     private static final Pattern LEGAL_PART=Pattern.compile("[가-힣0-9·.]{1,30}(?:시|군|구|읍|면|동|리|가|동\\d+가)");
     private static final Pattern LEGAL_DONG=Pattern.compile("^([가-힣]+동)\\d+가$");
     private static final Pattern RADIUS=Pattern.compile("(?:반경\\s*)?(\\d+(?:[.]\\d+)?)\\s*(km|킬로미터|킬로|m|미터)(?=$|[^a-z가-힣]|이내|이하|거리|안|반경|내|정도|미만)");
-    private static final Pattern NEAR=Pattern.compile("근처|주변|가까운|가까이|가장\\s*가까|현재\\s*위치|내\\s*위치|거리순|반경|도보\\s*\\d+분");
+    private static final Pattern NEAR=Pattern.compile("근처|주변|인근|가까운|가까이|가장\\s*가까|현재\\s*위치|내\\s*위치|거리순|반경|도보\\s*\\d+분");
+    private static final Pattern ANCHOR_SUFFIX=Pattern.compile("(?:근처|주변|인근)(?:에서|에|의|까지|로)?$");
     private static final Pattern MEAL_INTENT=Pattern.compile("맛집|식당|식사|밥집|레스토랑|회식|restaurant");
     private static final Pattern SNACK_REQUEST=Pattern.compile("디저트|베이커리|빵집|제과|간식|케이크|아이스크림|dessert|bakery");
     private static final Pattern SNACK_CATEGORY=Pattern.compile("간식|베이커리|제과|빵집|디저트|카페|커피전문점|찻집|떡,한과|아이스크림");
     private static final Pattern AMENITIES=Pattern.compile("주차|예약|단체|아이|유아|어린이|반려|애견|가족|예산|가격|가성비|저렴|조용|분위기|영업|휴무|인기|평점|후기|맛있|붐비|한적|도보\\s*\\d+분|좌석|룸|휠체어|접근성");
-    private static final Set<String> ORDINARY=new HashSet<>(Arrays.asList("운동","활동","이동","공동","소통","추천","추천해","추천해줘","추천해주세요","추천받기","추천해줄","찾기","찾아","찾아줘","찾아주세요","검색","알려줘","알려주세요","골라줘","골라주세요","보여줘","보여주세요","가능","가능한","좋은","좋아","좋을","좋을까","괜찮은","갈","갈만한","갈만한곳","가볼만한","보이는","보는","바라보는","바라볼","가고","싶은","싶어","가자","하고","하고싶어","있는","가까운","가까이","근처","주변","쪽","에서","으로","까지","이내","이하","이상","미만","안","내","반경","거리","거리순","현재","내위치","현재위치","위치","도보","차량","자동차","기준","뭐","곳","곳이","어디","장소","모임","약속","데이트","소개팅","나들이","회식","회식할","회식하기","친구","친구랑","가족","여행","오늘","내일","오전","오후","저녁","아침","점심","시간","인원","일","시","분","원","원대","대","명","개","곳","군데","정도","제외","말고","빼고","아닌","없이","이랑","같이","함께","가까운곳","만나는","만나서","만나기","만날","만나고","만나","모이는","모여서","모일","보내는","보낼","보내고","일정","일정짜기","테스트"));
-    private static final String PARTICLES="(근처에서|주변에서|에서만|에서부터|까지|근처|주변|에서|으로|쪽|이랑|하고|에게|처럼|보다|은|는|를|을|의|와|과|랑|로|에|만|도)$";
+    private static final Set<String> ORDINARY=new HashSet<>(Arrays.asList("운동","활동","이동","공동","소통","추천","추천해","추천해줘","추천해주세요","추천받기","추천해줄","찾기","찾아","찾아줘","찾아주세요","검색","알려줘","알려주세요","골라줘","골라주세요","보여줘","보여주세요","가능","가능한","좋은","좋아","좋을","좋을까","괜찮은","갈","갈만한","갈만한곳","가볼만한","보이는","보는","바라보는","바라볼","가고","싶은","싶어","가자","하고","하고싶어","있는","가까운","가까이","근처","주변","인근","쪽","에서","으로","까지","이내","이하","이상","미만","안","내","반경","거리","거리순","현재","내위치","현재위치","위치","도보","차량","자동차","기준","뭐","곳","곳이","어디","장소","모임","약속","데이트","소개팅","나들이","회식","회식할","회식하기","친구","친구랑","가족","여행","오늘","내일","오전","오후","저녁","아침","점심","시간","인원","일","시","분","원","원대","대","명","개","곳","군데","정도","제외","말고","빼고","아닌","없이","이랑","같이","함께","가까운곳","만나는","만나서","만나기","만날","만나고","만나","모이는","모여서","모일","보내는","보낼","보내고","일정","일정짜기","테스트"));
+    private static final String PARTICLES="(근처에서|주변에서|인근에서|에서만|에서부터|까지|근처|주변|인근|에서|으로|쪽|이랑|하고|에게|처럼|보다|은|는|를|을|의|와|과|랑|로|에|만|도)$";
     private static final String[] REGION_ROWS={
         "서울 서울특별시 서울시 seoul", "부산 부산광역시 부산시 busan", "대구 대구광역시 대구시 daegu", "인천 인천광역시 인천시 incheon", "광주 광주광역시 gwangju", "대전 대전광역시 대전시 daejeon", "울산 울산광역시 울산시 ulsan", "세종 세종특별자치시 세종시 sejong",
         "경기 경기도 gyeonggi", "강원 강원도 강원특별자치도 gangwon", "충북 충청북도", "충남 충청남도", "전북 전라북도 전북특별자치도", "전남 전라남도", "경북 경상북도", "경남 경상남도", "제주 제주도 제주특별자치도 jeju"
@@ -146,6 +147,28 @@ final class PlaceRecommendation {
         Criteria withOrigin(double lat,double lng,double radiusKm){
             return new Criteria(prompt,region,localities,kinds,excluded,terms,radiusKm>0?(this.radiusKm>0?Math.min(this.radiusKm,radiusKm):radiusKm):this.radiusKm,distanceRequested,lat,lng,issue,originHint,unverified);
         }
+        /** An explicit named origin is usable only when the registered match is unambiguous. */
+        JSONObject resolveRegisteredOrigin(List<JSONObject> catalog){
+            if(originHint.isEmpty()||!issue.isEmpty())return null;
+            JSONObject match=null;
+            for(JSONObject place:catalog){
+                if(!compact(place.optString("name")).equals(compact(originHint)))continue;
+                if(match!=null)return null;
+                match=place;
+            }
+            if(match==null||!match.optBoolean("locationVerified",true))return null;
+            if(!region.isEmpty()&&!region.equals(placeRegion(match)))return null;
+            double lat=match.optDouble("lat",Double.NaN),lng=match.optDouble("lng",Double.NaN);
+            return lat>=32&&lat<=40&&lng>=123&&lng<=133?match:null;
+        }
+        boolean canLookupNamedOrigin(List<JSONObject> catalog){
+            if(originHint.isEmpty()||region.isEmpty()||!issue.isEmpty())return false;
+            int matches=0;
+            for(JSONObject place:catalog){
+                if(compact(place.optString("name")).equals(compact(originHint))&&++matches>1)return false;
+            }
+            return true;
+        }
         boolean hasOrigin(){return validCoordinates(originLat,originLng);}
         boolean needsOrigin(){return (distanceRequested||radiusKm>0)&&!hasOrigin();}
         String singleKind(){return kinds.size()==1?kinds.iterator().next():"";}
@@ -219,11 +242,15 @@ final class PlaceRecommendation {
         for(String town:Arrays.asList("성수동","잠실동","이태원동","역삼동","삼성동","연남동","신촌동","청담동","압구정동","신사동","논현동"))addOwner(owners,town,"서울");
         for(String town:Arrays.asList("구월동","논현동","송도동","청라동","계산동","부평동","신포동","주안동"))addOwner(owners,town,"인천");
         for(JSONObject place:catalog){String placeRegion=placeRegion(place);for(String local:localityLabels(place))addOwner(owners,local,placeRegion);}
-        List<String> localities=new ArrayList<>();Set<String> inferredRegions=new LinkedHashSet<>();boolean ambiguousLocality=false;String hint="";
+        AnchorSelection anchors=near?nearbyAnchors(raw,words,used,catalog,owners):new AnchorSelection();
+        List<String> localities=new ArrayList<>();Set<String> inferredRegions=new LinkedHashSet<>(anchors.regions);
+        boolean ambiguousLocality=false;String hint=anchors.hint();
+        if(!region.isEmpty()&&!anchors.regions.isEmpty()&&!anchors.regions.contains(region))
+            issue="지역과 기준 장소가 서로 달라요. 지역을 확인해 주세요.";
         for(int i=0;i<words.size();i++){
             if(used[i])continue;String word=words.get(i);if(word.isEmpty()||ORDINARY.contains(word))continue;
             String key=localityKey(word);Set<String> known=owners.get(key);
-            if(near&&word.matches("[가-힣]{2,}역")){hint=word;used[i]=true;continue;}
+            if(near&&word.matches("[가-힣]{2,}역")){if(anchors.names.isEmpty())hint=word;used[i]=true;continue;}
             // Only locality tokens from the known district/address vocabulary or explicit administrative suffixes.
             if(known==null&&!(LEGAL_PART.matcher(word).matches()&&!word.matches(".*(활동|운동|이동|공동|식사|모임)")&&!isKindOrTerm(word)))continue;
             if(!region.isEmpty()&&known!=null&&!known.contains(region)){issue="지역과 동네가 서로 달라요. 지역을 확인해 주세요.";used[i]=true;continue;}
@@ -277,6 +304,56 @@ final class PlaceRecommendation {
             Term keyword=new Term(word,"",false,branchName);if(!terms.stream().anyMatch(term->term.aliases.contains(key)))terms.add(keyword);
         }
         return new Criteria(text,region,localities,kinds,excluded,terms,radius,near,Double.NaN,Double.NaN,issue,hint,AMENITIES.matcher(text).find());
+    }
+
+    private static final class AnchorSelection {
+        final Map<String,String> names=new LinkedHashMap<>();
+        final Set<String> regions=new LinkedHashSet<>();
+        String hint(){return names.size()==1?names.values().iterator().next():"";}
+        void add(String name){names.putIfAbsent(compact(name),name);}
+        void add(JSONObject place){add(place.optString("name"));String region=placeRegion(place);if(!region.isEmpty())regions.add(region);}
+    }
+
+    /** Find an exact place just before a proximity marker. The anchor is not a target name/category. */
+    private static AnchorSelection nearbyAnchors(List<String> raw,List<String> words,boolean[] used,
+            List<JSONObject> catalog,Map<String,Set<String>> owners){
+        AnchorSelection result=new AnchorSelection();
+        Map<String,List<JSONObject>> registered=new LinkedHashMap<>();
+        int longest=0;
+        for(JSONObject place:catalog){
+            String name=normalized(place.optString("name")),key=compact(name);
+            if(key.length()<2||REGIONS.containsKey(name)||ORDINARY.contains(name)||isKindOrTerm(key))continue;
+            registered.computeIfAbsent(key,x->new ArrayList<>()).add(place);
+            longest=Math.max(longest,key.length());
+        }
+        for(int i=0;i<raw.size();i++){
+            Matcher marker=ANCHOR_SUFFIX.matcher(raw.get(i));
+            if(!marker.find())continue;
+            String prefix=raw.get(i).substring(0,marker.start());
+            String key=compact(prefix);
+            List<JSONObject> matches=registered.get(key);
+            int start=i;
+            for(int j=i-1;j>=0&&key.length()<=longest;j--){
+                key=compact(raw.get(j))+key;
+                if(key.length()>longest)break;
+                List<JSONObject> longer=registered.get(key);
+                if(longer!=null){matches=longer;start=j;}
+            }
+            if(matches!=null){
+                for(int j=start;j<=i;j++)used[j]=true;
+                for(JSONObject place:matches)result.add(place);
+                continue;
+            }
+            // A named but unregistered origin still needs explicit selection.
+            // A city, district, or generic category remains a search condition.
+            int anchorIndex=prefix.isEmpty()?i-1:i;
+            if(anchorIndex<0||used[anchorIndex])continue;
+            String candidate=prefix.isEmpty()?words.get(anchorIndex):stripParticle(prefix);
+            if(candidate.length()<2||REGIONS.containsKey(candidate)||ORDINARY.contains(candidate)||
+                    owners.containsKey(localityKey(candidate))||LEGAL_PART.matcher(candidate).matches()||isKindOrTerm(candidate))continue;
+            result.add(candidate);used[anchorIndex]=true;used[i]=true;
+        }
+        return result;
     }
 
     static String kindOfProvider(String code,String category){

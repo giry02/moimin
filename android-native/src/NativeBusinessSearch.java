@@ -39,6 +39,7 @@ final class NativeBusinessSearch {
     private String selectLabel="약속에 사용하기";
     private Consumer<JSONObject> selected;
     private boolean registering;
+    private boolean originOnly;
 
     NativeBusinessSearch(MainActivity app, NativeAccount.Session session, Executor io) {
         this.app = app;
@@ -52,10 +53,19 @@ final class NativeBusinessSearch {
     }
 
     void pick(String initialQuery, String group, String label, Consumer<JSONObject> callback) {
-        groupId=group; selected=callback; selectLabel=label;
+        openPicker(initialQuery,group,label,callback,false);
+    }
+
+    /** A live provider coordinate lookup for distance filtering. No place is registered or bookmarked. */
+    void pickOrigin(String initialQuery, Consumer<JSONObject> callback) {
+        openPicker(initialQuery,null,"기준 장소로 선택",callback,true);
+    }
+
+    private void openPicker(String initialQuery, String group, String label, Consumer<JSONObject> callback, boolean origin) {
+        groupId=group; selected=callback; selectLabel=label; originOnly=origin;
         LinearLayout content=app.col(); app.pad(content,16,12);
         ScrollView scroll=new ScrollView(app); scroll.addView(content,MATCH,WRAP);
-        picker=NativeDialogs.builder(app).setTitle("카카오 업체 검색").setView(scroll).setNegativeButton("닫기",null).show();
+        picker=NativeDialogs.builder(app).setTitle(origin?"카카오 기준 장소 검색":"카카오 업체 검색").setView(scroll).setNegativeButton("닫기",null).show();
         build(content,initialQuery,"");
     }
 
@@ -224,7 +234,7 @@ final class NativeBusinessSearch {
         app.gap(body, 12);
         AlertDialog[] detail={null};
         TextView use=app.btn(selectLabel,true,()->{});
-        use.setOnClickListener(v->register(place,use,false,()->{if(detail[0]!=null)detail[0].dismiss();}));
+        use.setOnClickListener(v->choosePlace(place,use,()->{if(detail[0]!=null)detail[0].dismiss();}));
         body.addView(use,MATCH,WRAP);
         app.gap(body,8);
         body.addView(app.btn("앱에서 길찾기", false, () -> openDirections(place)), MATCH, WRAP);
@@ -245,13 +255,32 @@ final class NativeBusinessSearch {
         LinearLayout actions=app.row(); app.gap(actions,4);
         TextView use=app.btn(selectLabel,true,()->{});
         use.setTextSize(13);
-        use.setOnClickListener(v->register(place,use,false,()->{}));
-        if(selected==null){
+        use.setOnClickListener(v->choosePlace(place,use,()->{}));
+        if(selected==null && !originOnly){
             TextView save=app.btn("저장",false,()->{});save.setTextSize(13);
             save.setOnClickListener(v->register(place,save,true,()->{}));
             actions.addView(save,app.fill()); app.gap(actions,8);
         }
         actions.addView(use,app.fill()); target.addView(actions,MATCH,WRAP); app.gap(target,10);
+    }
+
+    private void choosePlace(JSONObject result, TextView button, Runnable beforeSelection) {
+        if (!originOnly) {
+            register(result,button,false,beforeSelection);
+            return;
+        }
+        if (session != NativeAccount.current || app.isDestroyed() || !button.isAttachedToWindow()
+                || selected == null || picker == null || !picker.isShowing()) return;
+        double lat = result.optDouble("lat", Double.NaN), lng = result.optDouble("lng", Double.NaN);
+        if (result.optString("providerId").isEmpty() || result.optString("selectionToken").isEmpty()
+                || !Double.isFinite(lat) || !Double.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180
+                || (lat == 0 && lng == 0)) {
+            app.toast("검색 결과의 위치를 다시 확인해 주세요.");
+            return;
+        }
+        beforeSelection.run();
+        picker.dismiss();
+        selected.accept(result);
     }
 
     private void register(JSONObject result,TextView button,boolean save,Runnable beforeSelection) {

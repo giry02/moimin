@@ -12,6 +12,7 @@ final class NativePlanningIntent {
     private static final String KOREAN_DAY_WORDS = "하루|이틀|사흘|나흘|닷새|엿새|이레|일주일|한\\s*주|여드레|아흐레|열흘|보름";
     private static final Pattern KOREAN_DAYS = Pattern.compile("(?<![가-힣])("+KOREAN_DAY_WORDS+")(?=$|[\\s,.!?]|동안|간|짜리|정도|로|쯤|만|후|뒤|전|여행|나들이|코스|일정)");
     private static final Pattern KOREAN_QUERY_DURATION = Pattern.compile("(?<![가-힣])(?:"+KOREAN_DAY_WORDS+"|당일)\\s*(?:동안|간|짜리|정도|로|쯤|만|후에?|뒤에?|전에?)?(?=$|[\\s,.!?]|여행|나들이|코스|일정)");
+    private static final Pattern PLANNING_DIRECTIVE = Pattern.compile("(?<![가-힣])(?:만들어\\s*(?:줘요?|주세요|주실래요|주겠어요)|만들고\\s*싶(?:어요|습니다|어)|짜\\s*(?:줘요?|주세요)|정해\\s*(?:줘요?|주세요)|계획해\\s*(?:줘요?|주세요))[\\s,.!?]*$");
     private static final Pattern RELATIVE_DAY = Pattern.compile("^\\s*(?:후|뒤|전|있다가|있으면|지나)");
     private static final Pattern TRIP = Pattern.compile("여행|숙박|휴가");
     private static final Pattern OUTING = Pattern.compile("나들이|피크닉|소풍");
@@ -42,6 +43,7 @@ final class NativePlanningIntent {
         String text=NEGATED_TRIP.matcher(Normalizer.normalize(sentence,Normalizer.Form.NFKC)).replaceAll(" ");
         text=NIGHTS.matcher(text).replaceAll(" ");
         text=DAYS.matcher(text).replaceAll(" ");
+        text=PLANNING_DIRECTIVE.matcher(text).replaceAll(" ");
         return KOREAN_QUERY_DURATION.matcher(text).replaceAll(" ")
                 .replaceAll("(?<![가-힣])주세요(?=$|[\\s,.!?])"," ").replaceAll("\\s+"," ").trim();
     }

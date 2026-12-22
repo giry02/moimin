@@ -3491,8 +3491,22 @@ final class SharedRooms {
         prompt.setText(initialPrompt);
         EditText region=labeledField(form,"지역 (문장에서 확인되면 자동 입력)","예: 부산 해운대구",80);
         region.setText(initialRegion);
-        LinearLayout feedback=a.col();form.addView(feedback,MATCH,WRAP);
-        watch(prompt,feedback::removeAllViews);watch(region,feedback::removeAllViews);
+        LinearLayout distanceFields=a.col();
+        LinearLayout feedback=a.col();
+        NativePlaceDistance distance=group?null:new NativePlaceDistance(a);
+        if(distance!=null){
+            form.addView(distanceFields,MATCH,WRAP);
+            distance.addControls(distanceFields,feedback::removeAllViews);
+            distanceFields.setVisibility(View.GONE);
+        }
+        form.addView(feedback,MATCH,WRAP);
+        boolean[] providerOriginTried={false};
+        Runnable inputChanged=()->{
+            feedback.removeAllViews();
+            providerOriginTried[0]=false;
+            if(distance!=null){distance.resetForPrompt();distanceFields.setVisibility(View.GONE);}
+        };
+        watch(prompt,inputChanged);watch(region,inputChanged);
         ScrollView scroll=new ScrollView(a);scroll.addView(form,MATCH,WRAP);
         AlertDialog dialog=NativeDialogs.builder(a).setTitle(group?"AI 모임 초안":"AI 약속 초안")
             .setView(scroll).setNegativeButton("취소",null).setPositiveButton("초안 만들기",null).show();
@@ -3517,16 +3531,57 @@ final class SharedRooms {
             if(group)put(body,"topics",topics);
             final LinkedHashMap<String,JSONObject> candidates=new LinkedHashMap<>();
             final List<JSONObject> ranked=new ArrayList<>();
-            final PlaceRecommendation.Criteria scoped=group?null:a.placeCriteria(selectedRegion+" "+candidatePrompt,"");
+            // A named nearby anchor uses a small, editable radius unless the sentence provides one.
+            final PlaceRecommendation.Criteria scoped=group?null:distance.apply(a.placeCriteria(selectedRegion+" "+candidatePrompt,""),3);
+            final boolean showDistance=!group&&(scoped.needsOrigin()||scoped.hasOrigin());
             if(!group){
-                if(!scoped.issue.isEmpty()||scoped.needsOrigin()){
-                    feedback.removeAllViews();note(feedback,scoped.issue.isEmpty()?"거리 조건은 장소 추천에서 설정할 수 있어요.":scoped.issue);return;
+                distanceFields.setVisibility(showDistance?View.VISIBLE:View.GONE);
+                if(!scoped.issue.isEmpty()){
+                    feedback.removeAllViews();note(feedback,scoped.issue);return;
+                }
+                if(scoped.needsOrigin()){
+                    feedback.removeAllViews();
+                    String query=(scoped.regionLabel+" "+scoped.originHint).trim();
+                    if(!providerOriginTried[0]&&a.canSearchBusinesses()&&distance.canLookupOrigin(scoped)&&query.length()<=120){
+                        providerOriginTried[0]=true;
+                        a.dismissKeys();submit.setEnabled(false);prompt.setEnabled(false);region.setEnabled(false);
+                        distanceFields.setVisibility(View.GONE);
+                        feedback.addView(NativeUi.loadingRow(a,"카카오에서 "+scoped.originHint+" 위치를 확인하고 있어요…"),MATCH,WRAP);
+                        knowledgeRequests.execute(()->{
+                            JSONObject match=null;
+                            Exception failure=null;
+                            try{
+                                JSONObject response=(JSONObject)user.request("/api/business/search",object("query",query,"category","","page",1));
+                                if("KAKAO".equals(response.optString("source")))
+                                    match=scoped.resolveRegisteredOrigin(MainActivity.rows(response.optJSONArray("results")));
+                            }catch(Exception ex){failure=ex;}
+                            final JSONObject verified=match;
+                            final Exception error=failure;
+                            ui.post(()->{
+                                if(!dialog.isShowing()||!parent.isShowing()||user!=NativeAccount.current)return;
+                                submit.setEnabled(true);prompt.setEnabled(true);region.setEnabled(true);
+                                feedback.removeAllViews();distanceFields.setVisibility(View.VISIBLE);
+                                if(error instanceof NativeAccount.Failure&&((NativeAccount.Failure)error).status==401){expire();return;}
+                                if(verified!=null){distance.useVerifiedOrigin(scoped,verified,3);submit.performClick();return;}
+                                note(feedback,"기준 장소를 자동으로 확인하지 못했어요. 거리 기준을 선택해 주세요.");
+                            });
+                        });
+                        return;
+                    }
+                    note(feedback,scoped.originHint.isEmpty()?"거리 기준을 선택하고 초안을 만들어 주세요.":"요청한 위치 "+scoped.originHint+"의 거리 기준을 선택해 주세요.");
+                    return;
                 }
                 put(body,"conditions",object("purpose",intent.purpose,"topics",topics));
             }
             a.dismissKeys();submit.setEnabled(false);prompt.setEnabled(false);region.setEnabled(false);
-            feedback.removeAllViews();feedback.addView(NativeUi.loadingRow(a,"AI 초안을 만드는 중…"),MATCH,WRAP);
-            final Runnable restore=()->{submit.setEnabled(true);prompt.setEnabled(true);region.setEnabled(true);feedback.removeAllViews();};
+            distanceFields.setVisibility(View.GONE);
+            feedback.removeAllViews();
+            if(showDistance)note(feedback,(scoped.originHint.isEmpty()?"":scoped.originHint+" 기준 · ")+scoped.summary());
+            feedback.addView(NativeUi.loadingRow(a,"AI 초안을 만드는 중…"),MATCH,WRAP);
+            final Runnable restore=()->{
+                submit.setEnabled(true);prompt.setEnabled(true);region.setEnabled(true);feedback.removeAllViews();
+                distanceFields.setVisibility(showDistance?View.VISIBLE:View.GONE);
+            };
             knowledgeRequests.execute(()->{
                 try{
                     if(!group){

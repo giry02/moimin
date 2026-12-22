@@ -48,7 +48,12 @@ public final class NativePlanningIntentTest {
         query("서울 이틀 후 하루 여행","서울 여행");
         query("하루카페를 가고 싶어요","하루카페를 가고 싶어요");
         expect("하루카페를 가고 싶어요","TRIP",3,"TRIP",3);
-        System.out.println("NativePlanningIntentTest passed (46 cases)");
+        query("서울숲 근처 저녁 식사하고 카페에 갈 약속을 만들어줘","서울숲 근처 저녁 식사하고 카페에 갈 약속을");
+        query("서울 성동구에서 저녁 식사하고 카페에 갈 약속을 만들어주세요.","서울 성동구에서 저녁 식사하고 카페에 갈 약속을");
+        query("서울에서 카페 갈 약속을 짜 줘","서울에서 카페 갈 약속을");
+        query("서울숲 근처에서 약속을 만들고 싶어요","서울숲 근처에서 약속을");
+        query("서울숲 근처에서 이디야커피랩을 가고 싶어요","서울숲 근처에서 이디야커피랩을 가고 싶어요");
+        System.out.println("NativePlanningIntentTest passed (51 cases)");
     }
 
     private static void expect(String prompt,String selectedPurpose,int selectedDays,String purpose,int days) {

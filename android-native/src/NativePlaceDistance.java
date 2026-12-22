@@ -33,7 +33,7 @@ final class NativePlaceDistance {
     private final MainActivity app;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private double lat = Double.NaN, lng = Double.NaN, radiusKm, promptRadiusKm;
-    private String originName = "", automaticHint="", suppressedHint="";
+    private String originName = "", automaticHint="", suppressedHint="", requestedHint="";
     private TextView originButton, radiusButton, status;
     private View controls;
     private Runnable changed;
@@ -64,19 +64,32 @@ final class NativePlaceDistance {
     }
 
     PlaceRecommendation.Criteria apply(PlaceRecommendation.Criteria criteria) {
+        return apply(criteria, 0);
+    }
+
+    PlaceRecommendation.Criteria apply(PlaceRecommendation.Criteria criteria, double automaticRadiusKm) {
         if(!automaticHint.isEmpty()&&!automaticHint.equals(criteria.originHint)){
             originName=automaticHint="";lat=lng=Double.NaN;radiusKm=0;updateControls();
         }
         if(!hasOrigin() && !criteria.originHint.isEmpty()&&!criteria.originHint.equals(suppressedHint)) {
-            JSONObject exact=null;
-            for(JSONObject place:app.rows("places"))if(criteria.originHint.equals(place.optString("name")) &&
-                usable(place.optDouble("lat"),place.optDouble("lng")) && (!place.has("locationVerified") || place.optBoolean("locationVerified"))){
-                if(exact!=null){exact=null;break;}exact=place;
-            }
-            if(exact!=null){originName=automaticHint=criteria.originHint;lat=exact.optDouble("lat");lng=exact.optDouble("lng");updateControls();}
+            JSONObject exact=criteria.resolveRegisteredOrigin(app.rows("places"));
+            if(exact!=null)useVerifiedOrigin(criteria,exact,automaticRadiusKm);
         }
+        requestedHint=criteria.originHint;
         promptRadiusKm=criteria.radiusKm;updateControls();
         return hasOrigin() ? criteria.withOrigin(lat, lng, radiusKm) : criteria;
+    }
+
+    boolean canLookupOrigin(PlaceRecommendation.Criteria criteria) {
+        return !criteria.originHint.equals(suppressedHint)&&criteria.canLookupNamedOrigin(app.rows("places"));
+    }
+
+    void useVerifiedOrigin(PlaceRecommendation.Criteria criteria,JSONObject place,double automaticRadiusKm) {
+        double y=place.optDouble("lat"),x=place.optDouble("lng");
+        if(!usable(y,x)||!place.optBoolean("locationVerified",true))return;
+        originName=automaticHint=criteria.originHint;
+        lat=y;lng=x;radiusKm=criteria.radiusKm>0?0:automaticRadiusKm;
+        updateControls();
     }
 
     void addControls(LinearLayout parent, Runnable onChange) {
@@ -118,12 +131,20 @@ final class NativePlaceDistance {
 
     private void chooseOrigin() {
         if (waiting) return;
-        String[] choices = hasOrigin() ? new String[]{"현재 위치 사용", "기준 장소 고르기", "거리 기준 해제"}
-            : new String[]{"현재 위치 사용", "기준 장소 고르기"};
-        NativeDialogs.builder(app).setTitle("어디를 기준으로 찾을까요?").setItems(choices, (dialog, choice) -> {
-            if (choice == 0) app.requestRecommendationLocation(this);
-            else if (choice == 1) choosePlace();
-            else clear();
+        List<String> choices=new ArrayList<>();
+        choices.add("현재 위치 사용");choices.add("기준 장소 고르기");
+        if(app.canSearchBusinesses())choices.add("카카오 기준 장소 검색");
+        if(hasOrigin())choices.add("거리 기준 해제");
+        NativeDialogs.builder(app).setTitle("어디를 기준으로 찾을까요?").setItems(choices.toArray(new String[0]), (dialog, choice) -> {
+            switch(choices.get(choice)){
+            case "현재 위치 사용":app.requestRecommendationLocation(this);break;
+            case "기준 장소 고르기":choosePlace();break;
+            case "카카오 기준 장소 검색":
+                app.businessSearch().pickOrigin(requestedHint,place->{
+                    if(active())setOrigin(place.optString("name"),place.optDouble("lat"),place.optDouble("lng"));
+                });break;
+            default:clear();
+            }
         }).setNegativeButton("닫기", null).show();
     }
 
@@ -178,6 +199,11 @@ final class NativePlaceDistance {
 
     void clear() {
         cancelLookup(); suppressedHint=automaticHint; automaticHint=""; lat = lng = Double.NaN; originName = ""; radiusKm = 0; notifyChanged();
+    }
+
+    void resetForPrompt() {
+        clear();
+        suppressedHint=requestedHint="";
     }
 
     private void notifyChanged() {
