@@ -3470,6 +3470,19 @@ final class SharedRooms {
     private void planningEditor(AlertDialog parent,String initialRegion,String feature,String topic,Consumer<JSONObject> apply){
         planningEditor(parent,initialRegion,feature,topic,"MEETUP",1,"",apply);
     }
+    private void offerInputGroupDraft(AlertDialog parent,AlertDialog dialog,LinearLayout feedback,String region,String topic,String sentence,Consumer<JSONObject> apply){
+        note(feedback,"입력한 문장과 관심사로 기본 초안을 만들 수 있어요.");
+        feedback.addView(a.btn("입력 내용으로 자동 초안 만들기",false,()->{
+            if(!parent.isShowing()||!dialog.isShowing()||user!=NativeAccount.current)return;
+            JSONObject interest=a.find("topics",topic);
+            String label=interest==null?"모임":interest.optString("label");
+            String name=region+" "+label+" 모임";
+            if(name.length()>100)name=name.substring(0,100);
+            JSONObject draft=object("name",name,"introduction",sentence,
+                "firstActivityIdea","가능한 날짜와 장소를 함께 정해요.");
+            dialog.dismiss();apply.accept(object("region",region,"result",draft,"source","INPUT_DRAFT"));
+        }),MATCH,WRAP);
+    }
     private void planningEditor(AlertDialog parent,String initialRegion,String feature,String topic,String purpose,int dayCount,String initialPrompt,Consumer<JSONObject> apply){
         LinearLayout form=form();
         boolean group="GROUP_DRAFT".equals(feature);
@@ -3550,7 +3563,12 @@ final class SharedRooms {
                         put(proposal,"purpose",intent.purpose);put(proposal,"dayCount",intent.dayCount);
                     }
                     ui.post(()->{if(!dialog.isShowing()||!parent.isShowing()||user!=NativeAccount.current)return;restore.run();
-                        if(result==null){note(feedback,"조건에 맞는 AI 초안이 없어요.");if(!group)offerAutomaticPlan(parent,dialog,feedback,selectedRegion,scoped,ranked,intent,apply);return;}
+                        if(result==null){
+                            note(feedback,"조건에 맞는 AI 초안이 없어요.");
+                            if(group)offerInputGroupDraft(parent,dialog,feedback,selectedRegion,topic,sentence,apply);
+                            else offerAutomaticPlan(parent,dialog,feedback,selectedRegion,scoped,ranked,intent,apply);
+                            return;
+                        }
                         dialog.dismiss();apply.accept(proposal);
                     });
                 }catch(Exception ex){ui.post(()->{if(!dialog.isShowing()||user!=NativeAccount.current)return;restore.run();
@@ -3561,24 +3579,13 @@ final class SharedRooms {
                         note(feedback,quotaMessage==null?"AI 초안을 받지 못했어요. 다시 시도하거나 아래에서 장소를 선택해 주세요.":quotaMessage);
                         offerAutomaticPlan(parent,dialog,feedback,selectedRegion,scoped,ranked,intent,apply);return;
                     }
-                    if(quotaMessage!=null){note(feedback,quotaMessage+" 직접 입력을 이용해 주세요.");return;}
-                    if(ex instanceof NativeAccount.Failure&&((NativeAccount.Failure)ex).status==503){
-                        note(feedback,"현재 AI 초안 서버를 사용할 수 없어요. 직접 입력을 이용해 주세요.");
-                        if(group){
-                            feedback.addView(a.btn("입력 내용으로 자동 초안 만들기",false,()->{
-                                JSONObject interest=a.find("topics",topic);
-                                String label=interest==null?"모임":interest.optString("label");
-                                String name=selectedRegion+" "+label+" 모임";
-                                if(name.length()>100)name=name.substring(0,100);
-                                JSONObject draft=object("name",name,"introduction",sentence,
-                                    "firstActivityIdea","가능한 날짜와 장소를 함께 정해요.");
-                                dialog.dismiss();apply.accept(object("region",selectedRegion,"result",draft,"source","INPUT_DRAFT"));
-                            }),MATCH,WRAP);
-                            note(feedback,"입력한 문장과 관심사로 초안을 만들어요. AI가 추천한 내용은 제공되지 않아요.");
-                        }
-                        return;
-                    }
-                    note(feedback,"AI 초안을 받지 못했어요. 다시 시도하거나 직접 입력해 주세요.");});}
+                    int status=ex instanceof NativeAccount.Failure?((NativeAccount.Failure)ex).status:0;
+                    if(status==403){note(feedback,"AI 초안 요청 권한을 확인해 주세요.");return;}
+                    String message=quotaMessage!=null?quotaMessage:status==503?
+                        "현재 AI 초안 서버를 사용할 수 없어요.":"AI 초안을 받지 못했어요. 입력한 내용은 그대로예요.";
+                    note(feedback,message);
+                    offerInputGroupDraft(parent,dialog,feedback,selectedRegion,topic,sentence,apply);
+                });}
             });
         });
     }

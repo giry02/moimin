@@ -7,7 +7,7 @@ import GroupLocalityFields from './GroupLocalityFields';
 import { groupAvailabilityOptions } from './groupJoining';
 import { applyGroupIntroductionDraft, buildGroupIntroductionDraft, groupCreationResumePhase, groupCreationSubtopicLimit, normalizeGroupCreationDraft, validateGroupCreationBasics, validateGroupCreationDraft, type GroupCreationDraft, type GroupCreationInitial, type GroupCreationPhase, type GroupIntroductionAnswers } from './groupCreation';
 import { configuredPlanningAiEndpoint, requestGroupDraftAi, type GroupAiCopy } from '../planningAiService';
-import { interpretCreationPrompt } from './creationPlanner';
+import { buildCreationGroupDraft, interpretCreationPrompt } from './creationPlanner';
 import { groupRegionNeedsDistrict, parseGroupLocality } from './groupRegions';
 import './group-creation.css';
 import './group-creation-details.css';
@@ -106,6 +106,19 @@ function QuickGroupCreationForm({ initial, onSubmit, onDraftChange, resumePhase 
     } catch(cause){if(active())setAiError(cause instanceof Error?cause.message:'AI 제안을 받지 못했어요. 입력은 그대로예요.');}
     finally{if(active()){aiRequest.current=null;setAiPending(false);}}
   };
+  const applyInputGroupDraft = () => {
+    if (lock.current || aiRequest.current || !aiPrompt.trim()) return;
+    const inferred = interpretCreationPrompt(aiPrompt.trim(), { purpose: 'GROUP' });
+    const brief = interpretCreationPrompt(aiPrompt.trim(), { purpose: 'GROUP', region: inferred.region || aiRegion, topics: [...draft.topics] });
+    if (!brief.region.trim()) { setAiError('문장에 지역을 적거나 활동 지역을 먼저 정해 주세요.'); return; }
+    const basic = buildCreationGroupDraft(brief);
+    const area = parseGroupLocality(brief.region);
+    update({ name: draft.name.trim() || basic.name, introduction: draft.introduction.trim() || aiPrompt.trim(),
+      region: area.region, district: area.district, neighborhood: area.neighborhood ?? '' });
+    setAiPromptOpen(false);
+    setReady(true);
+    setAiApplied(false);
+  };
   const applyGroupProposal = () => {
     if(!aiGroupProposal)return;
     const idea=aiGroupProposal.firstActivityIdea?.trim();
@@ -158,7 +171,8 @@ function QuickGroupCreationForm({ initial, onSubmit, onDraftChange, resumePhase 
         <button type="button" className="group-quick-create__assist" disabled={aiPending||busy} onClick={()=>void proposeGroup()}><Sparkles size={16}/>{aiPending?'AI 초안 준비 중…':'AI 초안 제안받기'}</button>
         <small>이름·소개와 첫 활동 아이디어를 제안해요. 제안을 적용해도 모임은 아직 저장되지 않아요.</small>
         {aiPending&&<button type="button" onClick={cancelAi}>요청 취소</button>}
-        {aiError&&<p role="alert" className="group-form-error">{aiError}</p>}
+        {aiError&&<><p role="alert" className="group-form-error">{aiError}</p>
+          <button type="button" className="group-quick-create__assist" disabled={aiPending||busy||!aiPrompt.trim()} onClick={applyInputGroupDraft}>입력 내용으로 기본 초안 만들기</button></>}
         {aiGroupProposal&&<section className="group-quick-create__ai-preview" aria-label="적용 전 AI 모임 초안"><strong>{aiGroupProposal.name}</strong><small>{aiGroupProposal.region}</small><p>{aiGroupProposal.introduction}</p>{aiGroupProposal.firstActivityIdea&&<p><small>첫 활동 아이디어 · 일정 미정</small><br/>{aiGroupProposal.firstActivityIdea}</p>}<div><button type="button" onClick={applyGroupProposal}>이 초안으로 계속</button><button type="button" onClick={()=>setAiGroupProposal(null)}>지금 입력 유지</button></div></section>}
       </section>}
       {ready && <>

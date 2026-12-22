@@ -325,7 +325,7 @@ test('tagged member questions retrieve only their authorized room records using 
 
 
 test('venue generation consumes scoped ranked evidence, never changes the result facts, rejects invented citations or prices', async t => {
-  let reply={answer:'첫 번째 후보의 모임 후기와 예약 조건을 확인하세요.',refs:[1]};
+  let reply={answer:': 첫 번째 후보의 모임 후기와 예약 조건을 확인하세요.',refs:[1]};
   const {account,command,call,db}=await fixture(t, {modelUrl:'https://trusted-model.example.test/v1/chat/completions',enableRoom:true,
     fetchImpl:async (url,init)=>{
       const request=JSON.parse(init.body),data=JSON.parse(request.messages[1].content);
@@ -342,6 +342,7 @@ test('venue generation consumes scoped ranked evidence, never changes the result
   assert.equal((await call('rag/places/recommend',{...input,mode:'answer'},outsider)).status,403);
   const response=await request();assert.equal(response.status,200);const result=await response.json();
   assert.equal(result.ai.mode,'generated');assert.equal(result.ai.references[0].placeId,'bbq-seoul');
+  assert.equal(result.ai.answer,'첫 번째 후보의 모임 후기와 예약 조건을 확인하세요.');
   const {ai,...same}=result;assert.deepEqual(same,ranked);
   reply={answer:'근거 없는 장소입니다.',refs:[99]};
   assert.equal((await (await request()).json()).ai.reason,'INVALID_MODEL_RESULT');

@@ -122,6 +122,54 @@ test('group model can propose copy but cannot control member access, publishing,
   });
 });
 
+test('one group-draft correction recovers a truncated Workers AI response with unchanged input and bounded Korean copy', async t => {
+  const exact = { ...groupRequest, region: '서울', prompt: '서울에서 친구들과 조용한 카페 탐방 모임을 만들고 싶어요', topics: ['SOCIAL'] };
+  let turn = 0, firstSignal;
+  const app = await serve(t, (body, signal) => {
+    assert.deepEqual(JSON.parse(body.messages[1].content), { prompt: exact.prompt, region: exact.region, topics: exact.topics });
+    assert.equal(body.max_tokens, 1000);
+    const schema = body.response_format.json_schema;
+    assert.deepEqual(schema.required, ['name', 'introduction', 'welcome', 'joinGuide', 'firstActivityIdea']);
+    assert.equal(schema.additionalProperties, false);
+    assert.equal(schema.properties.introduction.maxLength, 220);
+    if (++turn === 1) {
+      firstSignal = signal;
+      return Response.json({ success: true, result: { response: '{"name":"서울 카페', finish_reason: 'length' } });
+    }
+    assert.equal(signal, firstSignal);
+    assert.match(body.messages[0].content, /이전 응답의 JSON 형식 또는 값이 유효하지 않았습니다/u);
+    assert.match(body.messages[0].content, /빈 문자열/u);
+    return Response.json({ success: true, result: { finish_reason: 'stop', response: {
+      name: '서울 카페 탐방', introduction: '친구들과 조용한 카페를 찾아 이야기해요.', welcome: '',
+      joinGuide: '가입 승인이 필요해요.', firstActivityIdea: '가 보고 싶은 카페를 함께 이야기해요.',
+      joinMode: 'DIRECT', visibility: 'PUBLIC', memberIds: ['other'],
+    } } });
+  }, { provider: 'cloudflare-workers-ai', model: cloudflareWorkersAiModel, modelUrl: cloudflareWorkersAiEndpoint('a'.repeat(32)) });
+  const result = await app.post(exact);
+  assert.equal(result.status, 200);
+  assert.deepEqual(await result.json(), {
+    schemaVersion: 1, requestId: exact.requestId, feature: 'GROUP_DRAFT', source: 'LLM', status: 'READY',
+    result: { name: '서울 카페 탐방', introduction: '친구들과 조용한 카페를 찾아 이야기해요.', firstActivityIdea: '가 보고 싶은 카페를 함께 이야기해요.' },
+  });
+  assert.equal(app.calls.length, 2);
+});
+
+test('group-draft fails closed after exactly one invalid-result correction and does not retry upstream failure', async t => {
+  let failUpstream = false;
+  const app = await serve(t, () => failUpstream
+    ? new Response(null, { status: 503 })
+    : response({ name: '서울 카페', introduction: { text: '잘못된 형식' } }));
+  const invalid = await app.post(groupRequest);
+  assert.equal(invalid.status, 502);
+  assert.deepEqual(await invalid.json(), { error: 'INVALID_MODEL_RESULT' });
+  assert.equal(app.calls.length, 2);
+  failUpstream = true;
+  const unavailable = await app.post(groupRequest);
+  assert.equal(unavailable.status, 502);
+  assert.deepEqual(await unavailable.json(), { error: 'MODEL_UNAVAILABLE' });
+  assert.equal(app.calls.length, 3);
+});
+
 test('trip returns exact numbered days with current place IDs and preserves model visit order', async t => {
   const app = await serve(t, ({ messages }) => {
     const data = JSON.parse(messages[1].content);

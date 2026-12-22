@@ -43,10 +43,10 @@ $assetName=switch($mode) {
 $assets=Join-Path $base $assetName
 if(!$Output) {
   $file=switch($mode) {
-    'local-account' {'moimin-native-local-account-1.1.35.apk'}
-    'account' {'moimin-native-account-1.1.35.apk'}
+    'local-account' {'moimin-native-local-account-1.1.36.apk'}
+    'account' {'moimin-native-account-1.1.36.apk'}
     'local-qa' {'moimin-native-local-qa.apk'}
-    default {if($nativeApp){'스팟인모임-네이티브-1.1.35.apk'}elseif($QaPackage){'moimin-qa.apk'}else{'스팟인모임-1.0.5.apk'}}
+    default {if($nativeApp){'스팟인모임-네이티브-1.1.36.apk'}elseif($QaPackage){'moimin-qa.apk'}else{'스팟인모임-1.0.5.apk'}}
   }
   $Output=Join-Path $base $file
 }
