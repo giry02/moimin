@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Search, Sparkles } from 'lucide-react';
 import { askRoomKnowledge, roomKnowledgeError, ROOM_KNOWLEDGE_QUESTION_LIMIT, type RoomKnowledgeEvidence, type RoomKnowledgeMode, type RoomKnowledgeResult, type RoomKnowledgeScope } from './roomKnowledge';
 import { useAiRuntimeStatus } from '../aiRuntimeStatus';
+import { DAILY_AI_LIMIT_MESSAGE } from '../serviceRequest';
 import './room-knowledge.css';
 
 interface Props {
@@ -71,7 +72,7 @@ export default function RoomKnowledgePanel({ scope, onOpenEvidence }: Props) {
         {result.mode === 'generated' && <small>아래 근거 확인</small>}</div>
       {result.answer && <p className="room-knowledge-answer-text">{result.answer}</p>}
       {result.reason === 'MODEL_NOT_CONFIGURED' && <p className="room-knowledge-note">이 방의 AI 답변이 아직 연결되지 않았어요. 찾은 기록을 확인할 수 있어요.</p>}
-      {['MODEL_UNAVAILABLE','MODEL_BUSY','INVALID_MODEL_RESULT','INSUFFICIENT_MODEL_EVIDENCE','DAILY_AI_LIMIT'].includes(result.reason || '') && <p className="room-knowledge-note">{result.reason === 'DAILY_AI_LIMIT' ? '오늘 AI 답변 이용 한도에 도달했어요. 관련 기록을 확인해 주세요.' : 'AI 답변을 확정하지 못했어요. 관련 기록을 먼저 보여드려요.'}</p>}
+      {['MODEL_UNAVAILABLE','MODEL_BUSY','INVALID_MODEL_RESULT','INSUFFICIENT_MODEL_EVIDENCE','DAILY_AI_LIMIT'].includes(result.reason || '') && <p className="room-knowledge-note">{result.reason === 'DAILY_AI_LIMIT' ? DAILY_AI_LIMIT_MESSAGE + ' 관련 기록을 확인해 주세요.' : 'AI 답변을 확정하지 못했어요. 관련 기록을 먼저 보여드려요.'}</p>}
       {result.reason === 'SOURCE_CHANGED' && <p className="room-knowledge-note">기록이 변경되어 질문을 다시 보내 주세요.</p>}
       {result.evidence.length ? <><h4>찾은 근거 {result.evidence.length}개</h4><ol className="room-knowledge-evidence">
         {result.evidence.map(evidence => <li key={evidence.kind + ':' + evidence.id}><small>{kindLabels[evidence.kind]}{timeLabel(evidence.createdAt) ? ' · ' + timeLabel(evidence.createdAt) : ''}</small><strong>{evidence.label}</strong>

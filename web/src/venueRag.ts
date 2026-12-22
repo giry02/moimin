@@ -1,4 +1,4 @@
-import { isRecord, requestJson, ServiceError } from './serviceRequest.ts';
+import { DAILY_AI_LIMIT_MESSAGE, isRecord, requestJson, ServiceError } from './serviceRequest.ts';
 import type { BusinessPurpose, PlaceAssessmentScope, PlaceExperienceTag, PlaceFeedbackInput, PlaceMenuInput } from './together/businessAssessmentTypes';
 import type { PlaceSearchPosition } from './placeRecommendationCriteria';
 
@@ -101,7 +101,8 @@ export function venueAnswerStatus(ai?: VenueAnswer) {
   if (!ai || ai.mode !== 'retrieval') return '';
   if (ai.reason === 'INSUFFICIENT_EVIDENCE') return '';
   if (!ai.modelAvailable || ai.reason === 'MODEL_NOT_CONFIGURED') return 'AI 모델 연결 전이에요. 확인된 기록과 예상 비용을 보여드려요.';
-  if (ai.reason === 'MODEL_BUSY' || ai.reason === 'DAILY_AI_LIMIT') return '지금은 AI 설명을 만들기 어려워요. 확인된 기록과 예상 비용을 먼저 보여드려요.';
+  if (ai.reason === 'DAILY_AI_LIMIT') return DAILY_AI_LIMIT_MESSAGE + ' 확인된 기록과 예상 비용을 먼저 보여드려요.';
+  if (ai.reason === 'MODEL_BUSY') return '지금은 AI 설명을 만들기 어려워요. 확인된 기록과 예상 비용을 먼저 보여드려요.';
   if (ai.reason === 'SOURCE_CHANGED') return '추천 근거가 바뀌었어요. 최신 기록을 보여드려요.';
   if (ai.reason === 'INSUFFICIENT_MODEL_EVIDENCE') return 'AI 설명에 사용할 근거가 부족해요. 아래 기록을 확인해 주세요.';
   return 'AI 설명을 만들지 못했어요. 확인된 기록을 보여드려요.';

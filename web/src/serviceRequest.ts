@@ -2,6 +2,14 @@ export class ServiceError extends Error {
   status:number;
   constructor(status:number,message:string){super(message);this.name='ServiceError';this.status=status;}
 }
+export const DAILY_AI_LIMIT_MESSAGE = '오늘 AI 생성 이용 한도에 도달했어요. 한국 시간 기준 자정 이후 다시 이용할 수 있어요.';
+export async function isDailyAiLimitResponse(response: Response): Promise<boolean> {
+  if (response.status !== 429 || Number(response.headers.get('Content-Length')) > 4096) return false;
+  try {
+    const body: unknown = await response.json();
+    return isRecord(body) && body.code === 'DAILY_AI_LIMIT';
+  } catch { return false; }
+}
 export const ACCOUNT_EXPIRED_EVENT = 'spotlog:account-expired';
 /** Relative, same-origin service paths only; provider credentials stay on the server. */
 export function servicePath(path:string):string {

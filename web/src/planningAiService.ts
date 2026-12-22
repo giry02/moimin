@@ -1,4 +1,5 @@
 import { withRequestDeadline } from './requestDeadline.ts';
+import { DAILY_AI_LIMIT_MESSAGE, isDailyAiLimitResponse } from './serviceRequest.ts';
 import type { CreationBrief, CreationGroupDraft } from './together/creationPlanner';
 
 type Feature = 'PLACE_SEARCH' | 'GROUP_DRAFT' | 'TRIP_DRAFT' | 'GROUP_SEARCH';
@@ -53,7 +54,7 @@ async function ask(endpoint: string, feature: Feature, fields: Record<string, un
       if (requestSignal.aborted) throw error;
       throw new Error('AI 서버에 연결하지 못했어요. 입력을 유지했어요.');
     });
-    if (response.status === 429) throw new Error('AI가 다른 요청을 처리 중이에요. 잠시 뒤 다시 시도해 주세요.');
+    if (response.status === 429) throw new Error(await isDailyAiLimitResponse(response) ? DAILY_AI_LIMIT_MESSAGE : 'AI가 다른 요청을 처리 중이에요. 잠시 뒤 다시 시도해 주세요.');
     if (response.status === 504) throw new Error('AI 응답이 늦어지고 있어요. 입력을 유지했어요.');
     if (!response.ok) throw new Error('AI 결과를 받지 못했어요. 입력을 유지했어요.');
     if (!/^application\/json(?:\s*;|$)/i.test(response.headers.get('Content-Type') || '') || Number(response.headers.get('Content-Length')) > 48_000) throw new Error('AI 응답 형식을 확인할 수 없어요.');

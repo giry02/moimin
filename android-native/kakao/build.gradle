@@ -16,6 +16,10 @@ android {
         targetSdk 36
         versionCode providers.gradleProperty('moiminVersionCode').get().toInteger()
         versionName providers.gradleProperty('moiminVersionName').get()
+        // All native dependencies must target an ABI supported by Kakao Maps.
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a'
+        }
     }
 
     compileOptions {

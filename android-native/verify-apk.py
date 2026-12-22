@@ -9,13 +9,13 @@ from urllib.parse import urlsplit
 import zipfile
 
 variants = {
-    'default': ('kr.moimin.android.nativeapp', 35, '1.1.34'),
-    'local-qa': ('kr.moimin.android.localqa', 35, '1.1.34'),
-    'local-account': ('kr.moimin.android.localaccount', 35, '1.1.34'),
-    'account': ('kr.moimin.android.account', 35, '1.1.34'),
+    'default': ('kr.moimin.android.nativeapp', 36, '1.1.35'),
+    'local-qa': ('kr.moimin.android.localqa', 36, '1.1.35'),
+    'local-account': ('kr.moimin.android.localaccount', 36, '1.1.35'),
+    'account': ('kr.moimin.android.account', 36, '1.1.35'),
 }
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('apk', type=Path, nargs='?', default=Path(__file__).parent / 'build' / '스팟인모임-네이티브-1.1.34.apk')
+parser.add_argument('apk', type=Path, nargs='?', default=Path(__file__).parent / 'build' / '스팟인모임-네이티브-1.1.35.apk')
 parser.add_argument('--variant', choices=variants, default='default')
 parser.add_argument('--aapt2', type=Path, help='also check the Android manifest using build-tools/aapt2')
 parser.add_argument('--require-kakao', action='store_true', help='require the native Kakao SDK and registered client-key resource')
@@ -116,8 +116,13 @@ with zipfile.ZipFile(args.apk) as package:
     if args.require_kakao:
         for klass in (b'Lkr/moimin/android/KakaoNativeMap;', b'Lcom/kakao/vectormap/MapView;'):
             assert any(klass in dex for dex in dexes)
-        for abi in ('arm64-v8a', 'armeabi-v7a'):
-            assert f'lib/{abi}/libK3fAndroid.so' in names
+        # Android chooses the process ABI from all bundled native libraries. An
+        # x86 OCR/Firebase library used to select x86 even though Kakao is ARM-only.
+        supported_abis = {'arm64-v8a', 'armeabi-v7a'}
+        packaged_abis = {name.split('/')[1] for name in names if re.fullmatch(r'lib/[^/]+/[^/]+\.so', name)}
+        assert packaged_abis == supported_abis, f'Kakao APK offers incompatible native ABIs: {sorted(packaged_abis)}'
+        for abi in supported_abis:
+            assert f'lib/{abi}/libK3fAndroid.so' in names, f'Missing Kakao library for {abi}'
     if args.require_fcm or args.require_runtime_fcm:
         for klass in (b'Lkr/moimin/android/FirebasePushProvider;', b'Lkr/moimin/android/MoiminFirebaseMessagingService;', b'Lcom/google/firebase/messaging/FirebaseMessaging;'):
             assert any(klass in dex for dex in dexes)

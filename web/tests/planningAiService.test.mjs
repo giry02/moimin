@@ -118,3 +118,11 @@ test('group search caps UTF-8 candidate payload without claiming there were resu
   assert.deepEqual(await requestGroupSearchAi(endpoint, { prompt: '부산 야외 모임', candidates: [] }), { groupIds: [] });
   assert.equal(mock.mock.callCount(), 1);
 });
+
+test('daily AI quota explains the KST midnight reset while other 429 errors retain the retry hint', async t => {
+  let code = 'DAILY_AI_LIMIT';
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ code }, { status: 429 }));
+  await assert.rejects(requestPlaceAi(endpoint, place), /오늘 AI 생성 이용 한도.*자정 이후/u);
+  code = 'RATE_LIMITED';
+  await assert.rejects(requestPlaceAi(endpoint, place), /잠시 뒤 다시 시도/u);
+});

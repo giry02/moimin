@@ -312,7 +312,8 @@ final class NativeRoomKnowledge {
     private void summaryError(Exception error) {
         int status=error instanceof NativeAccount.Failure?((NativeAccount.Failure)error).status:0;
         if(status==401||status==403){showError(error);return;}
-        String reason=status==503?"생성형 AI 요약 모델이 아직 연결되지 않았어요."
+        String reason=error instanceof NativeAccount.Failure&&((NativeAccount.Failure)error).isDailyAiLimit()?NativeAccount.DAILY_AI_LIMIT_MESSAGE
+            :status==503?"생성형 AI 요약 모델이 아직 연결되지 않았어요."
             :status==429?"AI 요약 요청이 많아요. 잠시 후 다시 시도해 주세요."
             :status==409?"대화 원문이 변경됐어요. 다시 요약해 주세요."
             :status==413?"요약할 대화가 너무 많아요. 대화 범위를 확인해 주세요."
@@ -461,6 +462,7 @@ final class NativeRoomKnowledge {
         }else if("answer".equals(requestedMode)) {
             String reason=response.optString("reason");
             String status="SOURCE_CHANGED".equals(reason)?"기록이 변경되어 현재 검색된 근거를 보여줘요."
+                :"DAILY_AI_LIMIT".equals(reason)?NativeAccount.DAILY_AI_LIMIT_MESSAGE+" 관련 기록을 확인해 주세요."
                 :"MODEL_BUSY".equals(reason)?"AI 답변 요청이 많아요. 관련 기록을 먼저 확인해 주세요."
                 :"INSUFFICIENT_MODEL_EVIDENCE".equals(reason)?"기록만으로 답을 확정하기 어려워요. 관련 기록을 확인해 주세요."
                 :!response.optBoolean("modelAvailable")||"MODEL_NOT_CONFIGURED".equals(reason)?"AI 답변 모델 연결 전이에요. 관련 기록을 확인해 주세요."

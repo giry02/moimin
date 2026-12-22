@@ -163,9 +163,23 @@ final class NativeAccount {
             if (!result.getBoolean("ok")) throw new IOException("Account update not acknowledged");
         }
     }
+    static final String DAILY_AI_LIMIT_MESSAGE = "오늘 AI 생성 이용 한도에 도달했어요. 한국 시간 기준 자정 이후 다시 이용할 수 있어요.";
     static final class Failure extends IOException {
         final int status;
-        Failure(int status) { this.status = status; }
+        final String code;
+        Failure(int status) { this(status, null); }
+        Failure(int status, InputStream error) {
+            this.status = status;
+            String parsed = "";
+            if (status == 429 && error != null) {
+                try {
+                    String candidate = new JSONObject(readText(error, 4096)).optString("code");
+                    if (candidate.matches("[A-Z0-9_]{1,64}")) parsed = candidate;
+                } catch (IOException | JSONException ignored) { }
+            }
+            this.code = parsed;
+        }
+        boolean isDailyAiLimit() { return status == 429 && "DAILY_AI_LIMIT".equals(code); }
     }
 
     static volatile Session current;
@@ -371,8 +385,11 @@ final class NativeAccount {
     }
     private static String responseText(HttpURLConnection http, int max) throws IOException {
         int status = http.getResponseCode();
-        if (status != 200) throw new Failure(status);
-        try (InputStream in = http.getInputStream(); ByteArrayOutputStream raw = new ByteArrayOutputStream()) {
+        if (status != 200) throw new Failure(status, status == 429 ? http.getErrorStream() : null);
+        return readText(http.getInputStream(), max);
+    }
+    private static String readText(InputStream stream, int max) throws IOException {
+        try (InputStream in = stream; ByteArrayOutputStream raw = new ByteArrayOutputStream()) {
             byte[] chunk = new byte[2048];
             int size;
             while ((size = in.read(chunk)) != -1) {

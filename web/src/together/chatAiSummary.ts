@@ -1,4 +1,5 @@
 import { withRequestDeadline } from '../requestDeadline.ts';
+import { DAILY_AI_LIMIT_MESSAGE, isDailyAiLimitResponse } from '../serviceRequest.ts';
 import { MAX_CHAT_AI_CHARACTERS, MAX_CHAT_AI_MESSAGES } from './chatAiLimits.ts';
 export { MAX_CHAT_AI_CHARACTERS, MAX_CHAT_AI_MESSAGES } from './chatAiLimits.ts';
 import { chatDigestSelectionKey, createChatDigest, projectChatDigest,
@@ -63,7 +64,7 @@ export async function postScopedAiJson<T>(endpoint: string, request: ScopedAiReq
     }
     if (!response.ok) {
       if (response.status === 401 || response.status === 403) throw new Error('AI 서버에서 대화 접근 권한을 확인하지 못했어요.');
-      if (response.status === 429) throw new Error('AI 요청이 많아요. 잠시 후 다시 시도해 주세요.');
+      if (response.status === 429) throw new Error(await isDailyAiLimitResponse(response) ? DAILY_AI_LIMIT_MESSAGE : 'AI 요청이 많아요. 잠시 후 다시 시도해 주세요.');
       if (response.status === 413) throw new Error('선택한 대화가 많아요. 기간이나 참여자를 좁혀 주세요.');
       throw new Error('AI 요약을 받지 못했어요. 잠시 후 다시 시도해 주세요.');
     }

@@ -156,7 +156,8 @@ final class NativeVenueKnowledge {
     private static String venueAnswerStatus(String reason,boolean modelAvailable){
         if("INSUFFICIENT_EVIDENCE".equals(reason))return "";
         if(!modelAvailable||"MODEL_NOT_CONFIGURED".equals(reason))return "AI 모델 연결 전이에요. 확인된 기록과 예상 비용을 보여드려요.";
-        if("MODEL_BUSY".equals(reason)||"DAILY_AI_LIMIT".equals(reason))return "지금은 AI 설명을 만들기 어려워요. 확인된 기록과 예상 비용을 먼저 보여드려요.";
+        if("DAILY_AI_LIMIT".equals(reason))return NativeAccount.DAILY_AI_LIMIT_MESSAGE+" 확인된 기록과 예상 비용을 먼저 보여드려요.";
+        if("MODEL_BUSY".equals(reason))return "지금은 AI 설명을 만들기 어려워요. 확인된 기록과 예상 비용을 먼저 보여드려요.";
         if("SOURCE_CHANGED".equals(reason))return "추천 근거가 바뀌었어요. 최신 기록을 보여드려요.";
         if("INSUFFICIENT_MODEL_EVIDENCE".equals(reason))return "AI 설명에 사용할 근거가 부족해요. 아래 기록을 확인해 주세요.";
         return "AI 설명을 만들지 못했어요. 확인된 기록을 보여드려요.";

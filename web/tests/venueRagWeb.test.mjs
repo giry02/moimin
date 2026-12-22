@@ -96,3 +96,9 @@ test('only requested AI answers report old-server or unavailable-model fallback'
   assert.match(venueAnswerStatus(offline.ai),/AI 설명을 만들지 못했어요/u);
   assert.deepEqual(modes,[undefined,'answer','answer']);
 });
+
+test('daily AI quota preserves retrieved venue records and explains the midnight reset', () => {
+  const result = parseVenueRecommendation({ candidates: [], ai: { mode: 'retrieval', modelAvailable: true, reason: 'DAILY_AI_LIMIT' } }, []);
+  assert.equal(result.ai.reason, 'DAILY_AI_LIMIT');
+  assert.match(venueAnswerStatus(result.ai), /자정 이후.*확인된 기록/u);
+});

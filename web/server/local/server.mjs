@@ -573,7 +573,7 @@ export function createLocalApi(options={}) {
     }catch(err){
       if(res.headersSent) { res.end(); return; }
       const status=Number.isInteger(err.status)?err.status:500;
-      if(status===429) res.setHeader('Retry-After', ['DAILY_ROUTE_LIMIT','DAILY_BUSINESS_LIMIT'].includes(err.code)
+      if(status===429) res.setHeader('Retry-After', ['DAILY_ROUTE_LIMIT','DAILY_BUSINESS_LIMIT','DAILY_AI_LIMIT'].includes(err.code)
         ? String(Math.ceil((86400000-(Date.now()+9*3600000)%86400000)/1000)) : '60');
       if(status===500 && options.onError) options.onError(err);
       res.statusCode=status;

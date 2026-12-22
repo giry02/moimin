@@ -105,9 +105,16 @@ test('Workers AI requires an authenticated account and shares the durable AI req
   assert.equal(requests, 1);
   assert.equal(db.prepare('SELECT requests FROM room_ai_daily WHERE uid=?').get(user.id).requests, 1);
   db.prepare('UPDATE room_ai_daily SET requests=30 WHERE uid=?').run(user.id);
+  const resetSeconds = now => Math.ceil((86400000 - (now + 9 * 3600000) % 86400000) / 1000);
+  const before = resetSeconds(Date.now());
   const capped = await call('planning-ai', placeSearch, user.cookie);
+  const after = resetSeconds(Date.now());
   assert.equal(capped.status, 429);
   assert.equal((await capped.json()).code, 'DAILY_AI_LIMIT');
+  const retryAfter = Number(capped.headers.get('Retry-After'));
+  assert.ok(Number.isInteger(retryAfter) && retryAfter > 0 &&
+    (before >= after ? retryAfter <= before && retryAfter >= after : retryAfter <= before || retryAfter >= after),
+    `Expected Retry-After to reach KST midnight, got ${retryAfter}`);
   assert.equal(requests, 1);
 });
 

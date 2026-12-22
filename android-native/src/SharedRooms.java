@@ -3555,10 +3555,13 @@ final class SharedRooms {
                     });
                 }catch(Exception ex){ui.post(()->{if(!dialog.isShowing()||user!=NativeAccount.current)return;restore.run();
                     if(ex instanceof NativeAccount.Failure&&((NativeAccount.Failure)ex).status==401){expire();return;}
+                    String quotaMessage=ex instanceof NativeAccount.Failure&&((NativeAccount.Failure)ex).isDailyAiLimit()
+                        ?NativeAccount.DAILY_AI_LIMIT_MESSAGE:null;
                     if(!group){
-                        note(feedback,"AI 초안을 받지 못했어요. 다시 시도하거나 아래에서 장소를 선택해 주세요.");
+                        note(feedback,quotaMessage==null?"AI 초안을 받지 못했어요. 다시 시도하거나 아래에서 장소를 선택해 주세요.":quotaMessage);
                         offerAutomaticPlan(parent,dialog,feedback,selectedRegion,scoped,ranked,intent,apply);return;
                     }
+                    if(quotaMessage!=null){note(feedback,quotaMessage+" 직접 입력을 이용해 주세요.");return;}
                     if(ex instanceof NativeAccount.Failure&&((NativeAccount.Failure)ex).status==503){
                         note(feedback,"현재 AI 초안 서버를 사용할 수 없어요. 직접 입력을 이용해 주세요.");
                         if(group){
@@ -5133,7 +5136,7 @@ final class SharedRooms {
                 String suggestedTitle=result.optString("title").trim(),suggestedBody=result.optString("body").trim();
                 if(suggestedTitle.isEmpty()||suggestedTitle.length()>120||suggestedBody.isEmpty()||suggestedBody.length()>12000)throw new IOException("Invalid review draft output");
                 return result;
-            },result->{if(!owner.isShowing())return;if(!originalTitle.contentEquals(title.getText())||!originalBody.contentEquals(body.getText())){a.toast("작성 중인 내용이 바뀌어 적용하지 않았어요.");return;}title.setText(result.optString("title"));body.setText(result.optString("body"));a.toast("초안을 만들었어요. 내용을 확인하고 직접 게시해 주세요.");},failure->{if(owner.isShowing())a.toast("AI 후기 초안을 받지 못했어요. 직접 작성하거나 다시 시도해 주세요.");if(failure instanceof NativeAccount.Failure&&((NativeAccount.Failure)failure).status==401)expire();}));
+            },result->{if(!owner.isShowing())return;if(!originalTitle.contentEquals(title.getText())||!originalBody.contentEquals(body.getText())){a.toast("작성 중인 내용이 바뀌어 적용하지 않았어요.");return;}title.setText(result.optString("title"));body.setText(result.optString("body"));a.toast("초안을 만들었어요. 내용을 확인하고 직접 게시해 주세요.");},failure->{if(owner.isShowing())a.toast(failure instanceof NativeAccount.Failure&&((NativeAccount.Failure)failure).isDailyAiLimit()?NativeAccount.DAILY_AI_LIMIT_MESSAGE+" 직접 작성해 주세요.":"AI 후기 초안을 받지 못했어요. 직접 작성하거나 다시 시도해 주세요.");if(failure instanceof NativeAccount.Failure&&((NativeAccount.Failure)failure).status==401)expire();}));
         }
         private void compose(){compose("");}
         private void compose(String initialPlaceId){compose(initialPlaceId,"");}
