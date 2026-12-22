@@ -156,7 +156,8 @@ test('invalid or unpublished browser requests never call the model', async t => 
 test('invalid model references, content truncation and wrong DAY counts fail closed', async t => {
   const outputs = [
     response({ refs: [3] }), response({ refs: [1] }, 'length'),
-    response({ title: '장소 범위 오류', days: [[3], [1]] }), response({ title: '하루 누락', days: [[1]] }),
+    response({ title: '장소 범위 오류', days: [[3], [1]] }), response({ title: '장소 범위 오류', days: [[3], [1]] }),
+    response({ title: '하루 누락', days: [[1]] }), response({ title: '하루 누락', days: [[1]] }),
   ];
   const app = await serve(t, () => outputs.shift());
   for (const request of [placeRequest, placeRequest, tripRequest, tripRequest]) {
@@ -164,6 +165,24 @@ test('invalid model references, content truncation and wrong DAY counts fail clo
     assert.equal(result.status, 502);
     assert.deepEqual(await result.json(), { error: 'INVALID_MODEL_RESULT' });
   }
+});
+
+test('a single correction retries malformed trip output with the same requested days and eligible refs', async t => {
+  let turn = 0;
+  const app = await serve(t, body => {
+    assert.deepEqual(JSON.parse(body.messages[1].content).places.map(place => place.ref), [1, 2]);
+    if (++turn === 1) return response({ title: '여행', days: [{ day: 1, placeIds: [1] }] });
+    assert.match(body.messages[0].content, /정확히 2개의 배열/u);
+    assert.match(body.messages[0].content, /후보 ref 1~2 범위의 정수/u);
+    assert.match(body.messages[0].content, /ref를 중복 사용하지 마세요/u);
+    return response({ title: '부산 바다 여행', days: [[1], [2]] });
+  });
+  const result = await app.post(tripRequest);
+  assert.equal(result.status, 200);
+  assert.deepEqual((await result.json()).result, {
+    title: '부산 바다 여행', days: [{ day: 1, placeIds: ['busan-coffee'] }, { day: 2, placeIds: ['busan-park'] }],
+  });
+  assert.equal(app.calls.length, 2);
 });
 
 test('a repeated travel place is retained once and an empty day asks the model again with only unused public places', async t => {

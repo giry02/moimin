@@ -3435,8 +3435,9 @@ final class SharedRooms {
         return dialog;
     }
     private void offerAutomaticPlan(AlertDialog parent,AlertDialog dialog,LinearLayout feedback,String area,
-            PlaceRecommendation.Criteria criteria,List<JSONObject> ranked,int dayCount,Consumer<JSONObject> apply){
+            PlaceRecommendation.Criteria criteria,List<JSONObject> ranked,NativePlanningIntent intent,Consumer<JSONObject> apply){
         if(!parent.isShowing()||!dialog.isShowing()||user!=NativeAccount.current)return;
+        int dayCount=intent.dayCount;
         LinkedHashMap<String,JSONObject> stops=new LinkedHashMap<>();
         for(String kind:criteria.kinds)for(JSONObject place:ranked){
             if(stops.size()>=3*dayCount)break;
@@ -3452,7 +3453,7 @@ final class SharedRooms {
             dialog.dismiss();
             JSONArray days=new JSONArray();for(int i=0;i<dayCount;i++)days.put(new JSONArray());
             int at=0;for(JSONObject place:places)days.optJSONArray(Math.min(dayCount-1,at++/3)).put(place);
-            apply.accept(object("region",area,"result",object("title",title),"places",new JSONArray(places),"days",days,"source","AUTO"));
+            apply.accept(object("region",area,"result",object("title",title),"places",new JSONArray(places),"days",days,"source","AUTO","purpose",intent.purpose,"dayCount",dayCount));
         };
         if(!stops.isEmpty()){
             ArrayList<String> names=new ArrayList<>();for(JSONObject place:stops.values())names.add(place.optString("name"));
@@ -3486,6 +3487,9 @@ final class SharedRooms {
         submit.setOnClickListener(v->{
             String sentence=prompt.getText().toString().trim();
             if(sentence.isEmpty()){prompt.setError("원하는 활동을 입력해 주세요.");return;}
+            final NativePlanningIntent intent;
+            try{intent=group?null:NativePlanningIntent.resolve(sentence,purpose,dayCount);}
+            catch(IllegalArgumentException error){prompt.setError(error.getMessage());return;}
             PlaceRecommendation.Criteria criteria=a.placeCriteria(sentence,"");
             String area=region.getText().toString().trim();
             if(area.isEmpty())area=criteria.regionLabel;
@@ -3504,7 +3508,7 @@ final class SharedRooms {
                 if(!scoped.issue.isEmpty()||scoped.needsOrigin()){
                     feedback.removeAllViews();note(feedback,scoped.issue.isEmpty()?"거리 조건은 장소 추천에서 설정할 수 있어요.":scoped.issue);return;
                 }
-                put(body,"conditions",object("purpose",purpose,"topics",topics));
+                put(body,"conditions",object("purpose",intent.purpose,"topics",topics));
             }
             a.dismissKeys();submit.setEnabled(false);prompt.setEnabled(false);region.setEnabled(false);
             feedback.removeAllViews();feedback.addView(NativeUi.loadingRow(a,"AI 초안을 만드는 중…"),MATCH,WRAP);
@@ -3520,18 +3524,18 @@ final class SharedRooms {
                             candidates.put(id,place);if(candidates.size()>=60)break;
                         }
                         if(candidates.isEmpty()){
-                            ui.post(()->{if(dialog.isShowing()&&user==NativeAccount.current){restore.run();offerAutomaticPlan(parent,dialog,feedback,selectedRegion,scoped,ranked,dayCount,apply);}});return;
+                            ui.post(()->{if(dialog.isShowing()&&user==NativeAccount.current){restore.run();offerAutomaticPlan(parent,dialog,feedback,selectedRegion,scoped,ranked,intent,apply);}});return;
                         }
-                        put(body,"eligiblePlaceIds",new JSONArray(candidates.keySet()));put(body,"dayCount",dayCount);
+                        put(body,"eligiblePlaceIds",new JSONArray(candidates.keySet()));put(body,"dayCount",intent.dayCount);
                     }
                     JSONObject result=user.planningDraft(body);
                     JSONObject proposal=object("region",selectedRegion,"result",result);
                     if(result!=null&&!group){
                         JSONArray days=result.optJSONArray("days"),stops=new JSONArray(),plannedDays=new JSONArray();Set<String> seen=new HashSet<>();
-                        if(days==null||days.length()!=dayCount)throw new IOException("Invalid appointment draft");
+                        if(days==null||days.length()!=intent.dayCount)throw new IOException("Invalid appointment draft");
                         for(int d=0;d<days.length();d++){
                             JSONArray ids=days.getJSONObject(d).optJSONArray("placeIds"),daily=new JSONArray();
-                            if(ids==null||ids.length()>("TRIP".equals(purpose)?5:3))throw new IOException("Invalid appointment day");
+                            if(ids==null||ids.length()>("TRIP".equals(intent.purpose)?5:3))throw new IOException("Invalid appointment day");
                             for(int i=0;i<ids.length();i++){
                                 String id=ids.getString(i);JSONObject place=candidates.get(id);
                                 if(place==null||!seen.add(id))throw new IOException("Unknown plan place");
@@ -3542,16 +3546,17 @@ final class SharedRooms {
                         if(stops.length()==0)throw new IOException("Empty appointment draft");
                         put(proposal,"places",stops);
                         put(proposal,"days",plannedDays);
+                        put(proposal,"purpose",intent.purpose);put(proposal,"dayCount",intent.dayCount);
                     }
                     ui.post(()->{if(!dialog.isShowing()||!parent.isShowing()||user!=NativeAccount.current)return;restore.run();
-                        if(result==null){note(feedback,"조건에 맞는 AI 초안이 없어요.");if(!group)offerAutomaticPlan(parent,dialog,feedback,selectedRegion,scoped,ranked,dayCount,apply);return;}
+                        if(result==null){note(feedback,"조건에 맞는 AI 초안이 없어요.");if(!group)offerAutomaticPlan(parent,dialog,feedback,selectedRegion,scoped,ranked,intent,apply);return;}
                         dialog.dismiss();apply.accept(proposal);
                     });
                 }catch(Exception ex){ui.post(()->{if(!dialog.isShowing()||user!=NativeAccount.current)return;restore.run();
                     if(ex instanceof NativeAccount.Failure&&((NativeAccount.Failure)ex).status==401){expire();return;}
                     if(!group){
                         note(feedback,"AI 초안을 받지 못했어요. 다시 시도하거나 아래에서 장소를 선택해 주세요.");
-                        offerAutomaticPlan(parent,dialog,feedback,selectedRegion,scoped,ranked,dayCount,apply);return;
+                        offerAutomaticPlan(parent,dialog,feedback,selectedRegion,scoped,ranked,intent,apply);return;
                     }
                     if(ex instanceof NativeAccount.Failure&&((NativeAccount.Failure)ex).status==503){
                         note(feedback,"현재 AI 초안 서버를 사용할 수 없어요. 직접 입력을 이용해 주세요.");
@@ -3905,6 +3910,11 @@ final class SharedRooms {
             JSONObject result=proposal.optJSONObject("result");JSONArray stops=proposal.optJSONArray("places");
             if(result==null||stops==null||stops.length()==0)return;
             JSONObject first=stops.optJSONObject(0);if(first==null)return;
+            String purpose=proposal.optString("purpose");
+            if("TRIP".equals(purpose)){
+                kind.setSelection(2);daysCount.setSelection(proposal.optInt("dayCount",1)-1);
+            }else if("OUTING".equals(purpose))kind.setSelection(1);
+            else if("MEETUP".equals(purpose))kind.setSelection(0);
             title.setText(result.optString("title"));where.setText(first.optString("name"));venue[0]=first;
             address.setText(first.optString("address"));address.setVisibility(View.VISIBLE);planned[0]=stops;plannedDays[0]=proposal.optJSONArray("days");plannedRegion[0]=proposal.optString("region");
             ArrayList<String> names=new ArrayList<>();

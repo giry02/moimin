@@ -20,7 +20,7 @@ test('account members share attachment, visit guide, participation and decisions
   const owner=await session('owner'),member=await session('member'),outsider=await session('outside');
   const gid='extras-group',aid='extras-appointment',date=new Date(Date.now()+86400000*2).toISOString().slice(0,10);
   const place={id:'place-one',name:'해운대 해수욕장',kind:'LANDMARK',area:'부산 해운대구',address:'해운대해변로 264',lat:35.159,lng:129.162,image:'',description:'',duration:'30분',note:''};
-  const second={...place,id:'place-two',name:'바다 카페',kind:'CAFE',lat:35.16};
+  const second={...place,id:'place-two',name:'바다 카페',kind:'CAFE',address:'달맞이길 10',lat:35.16,lng:129.17};
   api.db.prepare('INSERT INTO sample_catalog VALUES (?,?)').run('places',JSON.stringify([place,second]));
   const command=(cookie,action,data,status=200)=>post('rpc/moimin_group_command',{p_group_id:gid,p_action:action,p_data:data},cookie,status);
   const extra=(cookie,status=200)=>post('rpc/moimin_activity_extras',{p_group_id:gid,p_activity_id:aid},cookie,status).then(x=>x.body);
@@ -50,6 +50,22 @@ test('account members share attachment, visit guide, participation and decisions
   assert.equal(applied.personal.activity.startTime,'11:00');
   assert.equal((await extra(owner)).personal.activity.startTime,'11:00');
   assert.equal((await fetch(origin+'/api/visit-guide?token='+publication.token)).status,404);
+  const assertVenueCoordinates=async(cookie,expectedDate)=>{
+    const {body}=await post('rpc/moimin_workspace_feed',{p_group_id:gid,p_activity_id:aid},cookie);
+    const appointment=body.activities.find(row=>row.id===aid);
+    assert.deepEqual([appointment.venuePlaceId,appointment.lat,appointment.lng,appointment.address,appointment.date,appointment.startTime],
+      [second.id,second.lat,second.lng,second.address,expectedDate,'11:00']);
+  };
+  await assertVenueCoordinates(owner,date);
+  await assertVenueCoordinates(member,date);
+  const newDate=new Date(Date.parse(date+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+  await command(owner,'decision-create',{activityId:aid,input:{...decisionInput,dateOptions:[{id:'date-choice',date:newDate}],expectedActivityRevision:applied.personal.activity.revision}});
+  decision=(await extra(member)).decision.decision;
+  await respond(member);await respond(owner);
+  const dateComparison=(await extra(owner)).decision.comparison;
+  await command(owner,'decision-apply',{activityId:aid,id:decision.id,input:{selection:{placeId:second.id,dateOptionId:'date-choice',acknowledgeMissing:false},key:dateComparison.key}});
+  await assertVenueCoordinates(owner,newDate);
+  await assertVenueCoordinates(member,newDate);
   const journal={id:'my-journal',title:'하루의 기록',purpose:'JOURNAL',region:'부산',dateRange:date,duration:'1일',status:'PUBLISHED',visibility:'PRIVATE',cover:'',summary:'좋은 여행',story:'바다를 걸었어요.',tags:[],saves:0,author:'member',isMine:true,days:[{dayId:'first-day',day:1,date,title:'DAY 1',story:'',places:[{...place,visitId:'visit-one'}],blocks:[{id:'first-block',type:'PLACE',placeId:place.id,visitId:'visit-one'}]}]};
   await command(member,'journal-share',{activityId:aid,input:{journey:journal}});
   const shared=(await extra(owner)).sharedJournals[0];assert.equal(shared.journey.story,journal.story);

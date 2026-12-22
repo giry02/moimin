@@ -135,7 +135,7 @@ export function createGroups(db, objects, options = {}) {
   const all = (sql,...args) => db.prepare(sql).all(...args);
   const run = (sql,...args) => db.prepare(sql).run(...args);
   const workspaceTools = createWorkspaceTools(db, {check,allowed,current,id,uuid,text,encode,validate,active,member:(gid,uid)=>member(gid,uid),setVenueCoordinates,catalogPlaces,shareBusinessPlace,photo});
-  const activityExtras = createSharedActivityExtras(db,{check,allowed,current,encode,validate,member:(gid,uid)=>member(gid,uid),catalogPlaces,shareBusinessPlace,participationState,photo});
+  const activityExtras = createSharedActivityExtras(db,{check,allowed,current,encode,validate,member:(gid,uid)=>member(gid,uid),setVenueCoordinates,catalogPlaces,shareBusinessPlace,participationState,photo});
   function garbage() {
     // An ambiguous remote commit must never delete an object with committed metadata.
     return all('SELECT id FROM garbage WHERE NOT EXISTS (SELECT 1 FROM media WHERE media.id=garbage.id) LIMIT 200');

@@ -137,7 +137,7 @@ function modelInput(input, candidates, correction = false) {
   };
 
   return {
-    instruction: tripInstruction,
+    instruction: correction ? `${tripInstruction} 이전 응답의 JSON 형식 또는 값이 유효하지 않았습니다. title은 문자열이고 days는 객체가 아닌 배열의 배열입니다. days에 정확히 ${input.dayCount}개의 배열을 만들고 각 배열에는 후보 ref 1~${candidates.length} 범위의 정수만 ${input.conditions.purpose === 'TRIP' ? 5 : 3}개 이하로 넣으세요. 장소명이나 placeIds, day 필드를 쓰지 말고 전체 days에서 ref를 중복 사용하지 마세요.` : tripInstruction,
     schema: schemaObject({ title: { type: 'string', maxLength: 80 }, days: {
       type: 'array', items: { type: 'array', items: refs, minItems: candidates.length >= input.dayCount ? 1 : 0, maxItems: 5 },
       minItems: input.dayCount, maxItems: input.dayCount,
@@ -478,8 +478,8 @@ export function createPlanningAiHandler({
       let result;
       try { result = await generate(input, candidates, signal); }
       catch (error) {
-        if (input.feature !== 'CHAT_SUMMARY' || error?.code !== 'INVALID_MODEL_RESULT' || signal.aborted) throw error;
-        if (verifyScopedInput) verifyScopedInput(input, request);
+        if (!['CHAT_SUMMARY', 'TRIP_DRAFT'].includes(input.feature) || error?.code !== 'INVALID_MODEL_RESULT' || signal.aborted) throw error;
+        if (input.feature === 'CHAT_SUMMARY' && verifyScopedInput) verifyScopedInput(input, request);
         result = await generate(input, candidates, signal, true);
       }
       if (input.feature === 'TRIP_DRAFT' && result) {

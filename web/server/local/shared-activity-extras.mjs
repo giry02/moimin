@@ -2,11 +2,12 @@ import { createMeetingDecision, submitDecisionResponse, applyMeetingDecision, pr
 import { acknowledgePersonalRoute, previewPersonalRouteAcknowledgement, removePersonalRoute, savePersonalRoute, selectPersonalRoutes } from '../../src/together/personalRoutes.ts';
 import { publishVisitGuide, previewVisitGuide, readVisitGuide, revokeVisitGuide, saveVisitGuide, selectVisitGuide } from '../../src/together/visitGuides.ts';
 import { shareMemberJournal } from '../../src/together/memberRecords.ts';
+import { activityPlaceById } from '../../src/together/activityPlaces.ts';
 
 const fields=['decisions','personalRoutes','visitGuides','sharedJournals'];
 export const activityExtraActions = new Set(['decision-create','decision-respond','decision-apply','personal-route-save','personal-route-remove','personal-route-acknowledge','visit-guide-save','visit-guide-publish','visit-guide-revoke','journal-share','journal-withdraw']);
 
-export function createSharedActivityExtras(db,{check,allowed,current,encode,validate,member,catalogPlaces,shareBusinessPlace,participationState,photo}) {
+export function createSharedActivityExtras(db,{check,allowed,current,encode,validate,member,setVenueCoordinates,catalogPlaces,shareBusinessPlace,participationState,photo}) {
   db.exec(`CREATE TABLE IF NOT EXISTS activity_extras(gid TEXT NOT NULL REFERENCES clubs(id) ON DELETE CASCADE, aid TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(gid,aid)) STRICT;
     CREATE TABLE IF NOT EXISTS visit_guide_tokens(token TEXT PRIMARY KEY, gid TEXT NOT NULL, aid TEXT NOT NULL, creator TEXT NOT NULL, FOREIGN KEY(gid,aid) REFERENCES activity_extras(gid,aid) ON DELETE CASCADE) STRICT;
     CREATE INDEX IF NOT EXISTS visit_guide_token_scope ON visit_guide_tokens(gid,aid);`);
@@ -54,7 +55,9 @@ export function createSharedActivityExtras(db,{check,allowed,current,encode,vali
           const preview=previewMeetingDecisionApplication(state,uid,scope,d.id,input.selection??input,placeList);
           if(input.key!==undefined && preview.key!==input.key)throw new Error('비교 결과가 변경됐어요.');
           applyMeetingDecision(state,uid,preview,placeList);
-          const next=state.activities[0];validate('activities',next);
+          const next=state.activities[0];
+          setVenueCoordinates(next,activityPlaceById(next,placeList,next.venuePlaceId));
+          validate('activities',next);
           db.prepare('UPDATE appointments SET payload=? WHERE gid=? AND id=?').run(encode(next),g.id,aid);
           db.prepare('UPDATE clubs SET profile=?,revision=revision+1 WHERE id=?').run(encode(Object.assign(JSON.parse(g.profile),{publicActivities:(state.groups[0].publicActivities??[]).filter(a=>a.id!==aid)}),65000),g.id);
           break;
