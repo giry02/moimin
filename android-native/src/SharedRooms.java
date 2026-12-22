@@ -1345,13 +1345,25 @@ final class SharedRooms {
         for(JSONObject question:questions)answers.add(labeledField(fields,question.optString("label")+" (선택)","답변",500));
         note(fields,"함께하기 편한 시간 (선택)");String usual=availabilityText(settings.optJSONArray("availableTimes"));if(!usual.isEmpty())note(fields,"모임 활동 시간 · "+usual);
         List<CheckBox> times=availability(fields,null);
-        CheckBox rules=new CheckBox(a);rules.setText("모임 소개와 가입 안내를 확인했어요.");fields.addView(rules,MATCH,WRAP);
-        editor(label,label,fields,dialog->{
+        LinearLayout confirmation=a.col();a.pad(confirmation,20,8);
+        confirmation.addView(a.txt("필수 확인",13,INK,true),MATCH,WRAP);
+        CheckBox rules=new CheckBox(a);rules.setText("모임 소개와 가입 안내를 확인했어요.");
+        rules.setTextSize(15);rules.setTextColor(INK);rules.setMinHeight(a.dp(48));
+        rules.setSingleLine(false);rules.setEllipsize(null);confirmation.addView(rules,MATCH,WRAP);
+        AlertDialog joinDialog=editor(label,label,fields,confirmation,dialog->{
             if(!rules.isChecked()){a.toast("모임 소개와 가입 안내를 확인해 주세요.");return;}
             JSONArray values=new JSONArray();for(int i=0;i<questions.size();i++)values.put(object("questionId",questions.get(i).optString("id"),"answer",answers.get(i).getText().toString().trim()));
             JSONObject profile=object("nickname",nickname.getText().toString().trim(),"introduction",introduction.getText().toString().trim(),"answers",values,"availableTimes",availabilityValues(times),"rulesAccepted",true);
-            command(group.optString("id"),"join",object("revision",group.optInt("revision"),"joinMode",discovery.optString("joinMode"),"joinProfile",profile),()->{dialog.dismiss();onDone.run();});
+            JSONObject data=object("revision",group.optInt("revision"),"joinMode",discovery.optString("joinMode"),"joinProfile",profile);
+            rules.setEnabled(false);
+            write(RPC+"group_command",object("p_group_id",group.optString("id"),"p_action","join","p_data",data),
+                ()->{dialog.dismiss();onDone.run();},()->{
+                    rules.setEnabled(true);
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(rules.isChecked());
+                });
         });
+        Button submit=joinDialog.getButton(AlertDialog.BUTTON_POSITIVE);submit.setEnabled(false);
+        rules.setOnCheckedChangeListener((button,checked)->submit.setEnabled(checked));
     }
     private void showDiscoveryGroups(LinearLayout page,List<JSONObject> groups,Map<String,PublicEvent> nextByClub,int limit,Runnable more,boolean highlight){
         if(groups.isEmpty()){note(page,"이 조건에 맞는 공개 모임이 없어요.");return;}
@@ -3405,8 +3417,16 @@ final class SharedRooms {
         form.addView(input,MATCH,WRAP);a.gap(form,12);return input;
     }
     private AlertDialog editor(String title,String submit,LinearLayout fields,Consumer<AlertDialog> save){
+        return editor(title,submit,fields,null,save);
+    }
+    private AlertDialog editor(String title,String submit,LinearLayout fields,View footer,Consumer<AlertDialog> save){
         ScrollView scroll=new ScrollView(a);scroll.addView(fields,MATCH,WRAP);
-        AlertDialog dialog=NativeDialogs.builder(a).setTitle(title).setView(scroll).setNegativeButton("취소",null).setPositiveButton(submit,null).show();
+        View content=scroll;
+        if(footer!=null){
+            LinearLayout panel=a.col();panel.addView(scroll,a.rest());a.line(panel);panel.addView(footer,MATCH,WRAP);
+            panel.setFocusableInTouchMode(true);panel.requestFocus();content=panel;
+        }
+        AlertDialog dialog=NativeDialogs.builder(a).setTitle(title).setView(content).setNegativeButton("취소",null).setPositiveButton(submit,null).show();
         activeEditor=dialog;editorFields=fields;
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->save.accept(dialog));
         return dialog;
