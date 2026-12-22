@@ -170,6 +170,48 @@ test('group-draft fails closed after exactly one invalid-result correction and d
   assert.equal(app.calls.length, 3);
 });
 
+test('Korean draft corrects unexpected English titles and Japanese phrases without changing the request', async t => {
+  const exact = { ...groupRequest, region: '서울', prompt: '서울에서 친구들과 조용한 카페 탐방 모임을 만들고 싶어요', topics: ['SOCIAL'] };
+  let turn = 0;
+  const result = { name: '서울의 조용한 카페 탐방', introduction: '친구들과 새로운 카페를 찾아 함께 이야기해요.', firstActivityIdea: '서울의 조용한 카페를 찾아볼까요?' };
+  const app = await serve(t, body => {
+    assert.deepEqual(JSON.parse(body.messages[1].content), { prompt: exact.prompt, region: exact.region, topics: exact.topics });
+    assert.match(body.messages[0].content, /한국어 요청이면 새 이름과 모든 설명은 한국어로/u);
+    if (++turn === 1) return response({ name: 'Cafe Explorer', introduction: '서울에서 함께 조용한 카페를 탐방해요.', firstActivityIdea: '서울의隠れた 카페를 찾아가는 것입니다.' });
+    return response(result);
+  });
+  const actual = await app.post(exact);
+  assert.equal(actual.status, 200);
+  assert.deepEqual((await actual.json()).result, result);
+  assert.equal(app.calls.length, 2);
+});
+
+test('Korean draft preserves a requested foreign title or original proper name but rejects an invented Japanese clause', async t => {
+  const result = { name: 'Cafe Explorer', introduction: '조용한 카페를 찾아 함께 이야기해요.', firstActivityIdea: '함께 방문할 카페 후보를 정해요.' };
+  let mode = 'named';
+  const app = await serve(t, () => response(mode === 'mixed' ? { ...result, firstActivityIdea: '서울의隠れた 카페를 찾아요.' } : result));
+  const named = await app.post({ ...groupRequest, prompt: 'Cafe Explorer 모임을 만들어줘' });
+  assert.equal(named.status, 200);
+  assert.deepEqual((await named.json()).result, result);
+  const englishTitle = await app.post({ ...groupRequest, prompt: '카페 모임 이름은 영어로 만들어줘' });
+  assert.equal(englishTitle.status, 200);
+  assert.deepEqual((await englishTitle.json()).result, result);
+  mode = 'mixed';
+  const mixed = await app.post({ ...groupRequest, prompt: 'Cafe Explorer 모임을 만들어줘' });
+  assert.equal(mixed.status, 502);
+  assert.deepEqual(await mixed.json(), { error: 'INVALID_MODEL_RESULT' });
+  assert.equal(app.calls.length, 4);
+});
+
+test('Korean appointment and trip title is corrected while the selected real places are preserved', async t => {
+  let turn = 0;
+  const app = await serve(t, () => response({ title: ++turn === 1 ? 'When in Busan' : '부산 바다 여행', days: [[1], [2]] }));
+  const actual = await app.post(tripRequest);
+  assert.equal(actual.status, 200);
+  assert.deepEqual((await actual.json()).result, { title: '부산 바다 여행', days: [{ day: 1, placeIds: ['busan-coffee'] }, { day: 2, placeIds: ['busan-park'] }] });
+  assert.equal(app.calls.length, 2);
+});
+
 test('trip returns exact numbered days with current place IDs and preserves model visit order', async t => {
   const app = await serve(t, ({ messages }) => {
     const data = JSON.parse(messages[1].content);

@@ -106,6 +106,9 @@ public final class PlaceRecommendationTest {
         PlaceRecommendation.Criteria anchor=PlaceRecommendation.parse(appointment,"",seongsuArea);
         check("서울숲".equals(anchor.originHint)&&"서울".equals(anchor.regionLabel)&&anchor.keyword.isEmpty()&&anchor.needsOrigin()
                 &&anchor.kinds.size()==2&&anchor.kinds.contains("FOOD")&&anchor.kinds.contains("CAFE"),"registered landmark is the origin, not a candidate category or keyword");
+        check("음식점".equals(anchor.missingKindLabels(rows(coffee))),"a nearby cafe-only plan identifies the missing restaurant");
+        check("카페".equals(anchor.missingKindLabels(rows(seongsuMeal))),"a meal-only plan identifies the missing cafe");
+        check(anchor.missingKindLabels(rows(seongsuMeal,coffee)).isEmpty(),"a complete nearby plan needs no partial-plan warning");
         check(anchor.resolveRegisteredOrigin(seongsuArea)==forest,"resolve unique verified registered place");
         check(anchor.canLookupNamedOrigin(seongsuArea),"unique named origin permits provider verification");
         expect("unconfirmed origin requires resolution",anchor,seongsuArea);

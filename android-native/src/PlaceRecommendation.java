@@ -172,6 +172,13 @@ final class PlaceRecommendation {
         boolean hasOrigin(){return validCoordinates(originLat,originLng);}
         boolean needsOrigin(){return (distanceRequested||radiusKm>0)&&!hasOrigin();}
         String singleKind(){return kinds.size()==1?kinds.iterator().next():"";}
+        String missingKindLabels(Collection<JSONObject> places){
+            Set<String> missing=new LinkedHashSet<>(kinds);
+            for(JSONObject place:places)missing.remove(recommendationKind(place));
+            List<String> labels=new ArrayList<>();
+            for(String kind:missing)labels.add(KIND_LABELS.getOrDefault(kind,kind));
+            return String.join("·",labels);
+        }
         String searchQuery(){
             String query=searchQuery(singleKind());
             if(query.isEmpty()&&!kinds.isEmpty()){List<String> labels=new ArrayList<>();for(String kind:kinds)labels.add(KIND_LABELS.get(kind));query=String.join(" ",labels);}

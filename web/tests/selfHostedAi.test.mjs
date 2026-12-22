@@ -42,6 +42,54 @@ test('chat summary retains recorded amounts, drops fabricated amounts and amount
   assert.match(chatSummaryModelInput(input, true).instruction, /새로운 금액을 계산하지 마세요/u);
 });
 
+const summaryItem = (text, refs) => ({ text, refs, speaker: '', volunteered: false });
+const originalSummarySections = [
+  { kind: 'TIME_PLACE', items: [summaryItem('12월 24일 오전 10시, 서울숲 입구에서 만나요.', [1])] },
+  { kind: 'PREPARATION', items: [summaryItem('물과 우산을 준비하세요.', [2])] },
+  { kind: 'CHANGED', items: [summaryItem('아직 변경 사항이 없습니다.', [1, 2, 3])] },
+  { kind: 'OPEN_QUESTIONS', items: [summaryItem('회비는 2만원으로 확정되었지만, 누구의 부담인지 미정입니다.', [3])] },
+  { kind: 'OTHER', items: [summaryItem('모임 목적은 명시되지 않았습니다.', [1, 2, 3])] },
+];
+const summaryOriginals = ['12월 24일 오전 10시에 서울숲 입구에서 만나요.', '준비물은 물과 우산입니다.', '회비는 2만원입니다.'];
+const correctionSummarySections = [
+  ...originalSummarySections.slice(0, 2),
+  { kind: 'OTHER', items: [summaryItem('회비는 2만원입니다.', [3])] },
+];
+
+test('chat summary rejects inferred absences, unsupported open questions, and facts misplaced as unresolved rather than dropping a recorded fee', () => {
+  const input = { purpose: 'KEY_POINTS', sources: summaryOriginals.map((body, i) => ({ id: 'm'+i, authorId: 'author'+i, body })) };
+  const output = sections => ({ title: '모임 핵심 요약', sections });
+  assert.throws(() => validateChatSummaryResult(input, output(originalSummarySections)), /INVALID_MODEL_RESULT/u);
+  for (const unsupported of originalSummarySections.slice(2)) {
+    assert.throws(() => validateChatSummaryResult(input, output([...correctionSummarySections.slice(0, 2), unsupported])), /INVALID_MODEL_RESULT/u);
+  }
+  assert.throws(() => validateChatSummaryResult(input, output([{ kind: 'OPEN_QUESTIONS', items: [summaryItem('회비는 2만원입니다.', [3])] }])), /INVALID_MODEL_RESULT/u);
+  assert.throws(() => validateChatSummaryResult(input, output([{ kind: 'OTHER', items: [summaryItem('누구의 회비 부담인지 미정입니다.', [3])] }])), /INVALID_MODEL_RESULT/u);
+  const corrected = validateChatSummaryResult(input, output(correctionSummarySections));
+  assert.deepEqual(corrected.sections.map(s=>s.kind), ['TIME_PLACE', 'PREPARATION', 'OTHER']);
+  assert.deepEqual(corrected.sections[2].items, [{ text: '회비는 2만원입니다.', sourceIds: ['m2'] }]);
+});
+
+test('chat summary keeps explicit new questions, schedule changes and genuine absence reports', () => {
+  const originals = ['오전 10시에 서울숲 입구에서 만나요.', '오전 11시로 변경했어요.', '예약 인원은 아직 미정이에요.', '누가 우산 가져올까요?', '안내 자료가 없어요.'];
+  const input = { purpose: 'KEY_POINTS', sources: originals.map((body, i) => ({ id: 'm'+i, authorId: 'member', body })) };
+  const sections = [
+    { kind: 'CHANGED', items: [summaryItem('집결 시간이 오전 10시에서 오전 11시로 변경됨.', [1, 2])] },
+    { kind: 'OPEN_QUESTIONS', items: [summaryItem('예약 인원 미정.', [3]), summaryItem('우산을 누가 가져올지 확인.', [4])] },
+    { kind: 'OTHER', items: [summaryItem('안내 자료가 없습니다.', [5])] },
+  ];
+  const result = validateChatSummaryResult(input, { title: '모임 요약', sections });
+  assert.deepEqual(result.sections.map(s=>s.kind), ['CHANGED','OPEN_QUESTIONS','OTHER']);
+  assert.deepEqual(result.sections[0].items[0].sourceIds, ['m0','m1']);
+  assert.equal(result.sections[1].items.length, 2);
+  assert.ok(chatSummaryModelInput(input, true).schema.properties.sections.items.properties.kind.enum.includes('CHANGED'));
+  for(const correction of ['아냐, 10시로 만나자.', '9시에서 10시로.', '10시로 미뤄.']) {
+    const sources=[{id:'old',authorId:'member',body:'9시에 만나요.'},{id:'new',authorId:'member',body:correction}];
+    const changed=validateChatSummaryResult({...input,sources},{title:'변경',sections:[{kind:'CHANGED',items:[summaryItem('9시에서 10시로 변경됨.',[1,2])]}]});
+    assert.deepEqual(changed.sections[0].items[0].sourceIds,['old','new']);
+  }
+});
+
 async function fixture(t, ai) {
   const directory = mkdtempSync(join(tmpdir(), 'moimin-ai-'));
   const publicCatalogFile = join(directory, 'seed.json');
@@ -212,4 +260,30 @@ test('chat summary retries an invalid attribution once without weakening source 
   assert.equal(failed.status, 502);
   assert.equal((await failed.json()).error, 'INVALID_MODEL_RESULT');
   assert.equal(calls.length, 4);
+});
+
+test('chat summary retries a mixed invented uncertainty and returns the recorded fee in the corrected section', async t => {
+  const calls=[];
+  const {account,call,command}=await fixture(t, {modelUrl:runtimeUrl,enableChat:true,fetchImpl:async (_url,init)=>{
+    const request=JSON.parse(init.body);calls.push(request.messages);
+    const output={title:'모임 핵심 요약',sections:calls.length===1?originalSummarySections:correctionSummarySections};
+    return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(output)}}]});
+  }});
+  const owner=await account('summary-state-owner');
+  await command(owner,'publish',{revision:0,name:'서울 산책 모임',kind:'HOBBY',region:'서울',introduction:'산책',publicActivities:[],cover:'',
+    discovery:{topics:['WALK'],district:'',style:'NEIGHBORHOOD',recruitment:'OPEN',welcome:'',joinGuide:'',joinMode:'APPROVAL'}});
+  for(const body of summaryOriginals) await command(owner,'send',{id:randomUUID(),body});
+  const [group]=await (await call('rpc/moimin_group_feed',{p_group_id:groupId},owner.cookie)).json();
+  const sources=group.messages.map(({id,authorId,body,createdAt,roomId})=>({id,authorId,body,createdAt,roomId}));
+  const draft={schemaVersion:1,requestId:'correct-state-summary',feature:'CHAT_SUMMARY',scope:{userId:owner.id,groupId,roomId:sources[0].roomId},
+    payload:{purpose:'KEY_POINTS',filters:{scope:'latest'},cutoff:new Date().toISOString(),sources}};
+  const response=await call('chat-ai',draft,owner.cookie);
+  assert.equal(response.status,200,await response.clone().text());
+  const result=await response.json();
+  assert.equal(calls.length,2);
+  assert.equal(calls[0][1].content,calls[1][1].content);
+  assert.match(calls[1][0].content,/회비 등 금액 사실을 생략하지 말고/u);
+  assert.deepEqual(result.output.sections.map(section=>section.kind),['TIME_PLACE','PREPARATION','OTHER']);
+  assert.deepEqual(result.output.sections[2].items,[{text:'회비는 2만원입니다.',sourceIds:[sources[2].id]}]);
+  assert.doesNotMatch(JSON.stringify(result.output),/누구의 부담|변경 사항이 없습니다|명시되지 않았습니다/u);
 });

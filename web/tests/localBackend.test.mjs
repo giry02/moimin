@@ -5,6 +5,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
 import { reviewReports } from '../server/local/moderate.mjs';
 import { createLocalApi } from '../server/local/server.mjs';
 
@@ -469,6 +470,133 @@ test('inbox unread follows actual per-room messages and a private monotonic acco
   assert.doesNotMatch(event,/mark-read/);
   await reader.cancel();
   assert.equal((await groups(otherDevice)).unread,1);
+});
+
+test('group and appointment list feeds batch reads and retain room-level projections and privacy',async t=>{
+  const database=new DatabaseSync(':memory:');
+  const prepare=database.prepare.bind(database);
+  let reads=0;
+  database.prepare=sql=>{
+    const statement=prepare(sql);
+    for(const method of ['get','all']) {
+      const execute=statement[method].bind(statement);
+      statement[method]=(...args)=>{reads++;return execute(...args);};
+    }
+    return statement;
+  };
+  const {command,make,groups,db}=await fixture(t,{db:database});
+  const owner=await make('batch-owner'),member=await make('batch-member'),manager=await make('batch-manager'),pending=await make('batch-pending'),blocked=await make('batch-blocked');
+  await command(owner,'publish',club);
+  for(const applicant of [member,manager,pending,blocked]) await command(applicant,'join',{revision:1,joinMode:'APPROVAL'});
+  for(const applicant of [member,manager,blocked]) await command(owner,'approve',{userId:applicant.id});
+  await command(owner,'set-role',{userId:manager.id,role:'MANAGER'});
+  await command(owner,'block',{userId:blocked.id});
+  await command(member,'avatar',{nickname:'산책 친구',url:pic});
+  await command(owner,'create-appointment',{id:aid,title:'동시 조회 약속',kind:'MEETUP'});
+  const root=randomUUID(),reply=randomUUID(),eventRoot=randomUUID(),eventReply=randomUUID();
+  await command(member,'send',{id:root,body:'모임의 원문'});
+  await command(owner,'send',{id:reply,body:'모임의 답글',replyTo:root});
+  await command(member,'message-reaction',{id:reply,emoji:'👍',selected:true});
+  await command(member,'send',{id:eventRoot,body:'약속의 원문',activityId:aid});
+  await command(owner,'send',{id:eventReply,body:'약속의 답글',replyTo:eventRoot,activityId:aid});
+  await command(member,'message-reaction',{id:eventReply,activityId:aid,emoji:'👍',selected:true});
+  const publicGroup='batch-public',privateGroup='batch-private';
+  await command(owner,'publish',club,200,publicGroup);
+  await command(owner,'publish',club,200,privateGroup);
+  await command(owner,'unpublish',{},200,privateGroup);
+
+  const read=(name,args,account)=>groups.read('moimin_'+name,args,account?.id || '');
+  const measured=fn=>{reads=0;const value=fn();return {value,reads};};
+  const profile=JSON.parse(db.prepare('SELECT profile FROM clubs WHERE id=?').get(gid).profile);
+  const appointment=JSON.parse(db.prepare('SELECT payload FROM appointments WHERE id=?').get(aid).payload);
+  const created='2026-01-01T00:00:00.000Z';
+  const insertClub=db.prepare('INSERT INTO clubs VALUES(?,?,0,1,?,?)');
+  const insertPerson=db.prepare("INSERT INTO people VALUES(?,?,'APPROVED',?,'','DIRECT',?)");
+  const insertActivity=db.prepare('INSERT INTO appointments VALUES(?,?,?)');
+  const insertMessage=db.prepare("INSERT INTO entries(id,gid,aid,kind,author,payload) VALUES(?,?,?,'messages',?,?)");
+  function seedGroup(index){
+    const groupId='batch-'+index,activityId='batch-activity-'+index;
+    insertClub.run(groupId,owner.id,created,JSON.stringify({...profile,name:'모임 '+index,managerIds:[]}));
+    insertPerson.run(groupId,owner.id,'',created);insertPerson.run(groupId,member.id,'',created);
+    insertActivity.run(activityId,groupId,JSON.stringify({...appointment,id:activityId,groupId}));
+    for(const roomId of ['',activityId]){
+      const id=randomUUID();insertMessage.run(id,groupId,roomId,owner.id,JSON.stringify({id,roomId:roomId?'activity:'+roomId:'group:'+groupId,body:'최신 메시지',deleted:false,createdAt:created}));
+    }
+  }
+  seedGroup(0);
+  const smallGroups=measured(()=>read('group_feed',{},member));
+  const smallWorkspace=measured(()=>read('workspace_feed',{},member));
+  for(let index=1;index<60;index++) seedGroup(index);
+  const largeGroups=measured(()=>read('group_feed',{},member));
+  const largeWorkspace=measured(()=>read('workspace_feed',{},member));
+  assert.equal(largeGroups.value.length-smallGroups.value.length,59);
+  assert.equal(largeWorkspace.value.activities.length-smallWorkspace.value.activities.length,59);
+  assert.equal(largeGroups.reads,smallGroups.reads,JSON.stringify({small:smallGroups.reads,large:largeGroups.reads}));
+  assert.equal(largeWorkspace.reads,smallWorkspace.reads,JSON.stringify({small:smallWorkspace.reads,large:largeWorkspace.reads}));
+  assert.ok(largeGroups.reads<=10 && largeWorkspace.reads<=7);
+  t.diagnostic('group list '+largeGroups.value.length+' rows: '+largeGroups.reads+' SQL reads; workspace '+largeWorkspace.value.activities.length+' activities: '+largeWorkspace.reads+' SQL reads');
+
+  const select=(rows,id)=>rows.find(row=>row.id===id);
+  for(const viewer of [owner,manager,member]) {
+    const list=select(read('group_feed',{},viewer),gid);
+    const [detail]=read('group_feed',{p_group_id:gid},viewer);
+    assert.deepEqual(list,{...detail,messages:detail.messages.slice(-1)});
+    assert.deepEqual(list.messages[0].replyPreview,{authorId:member.id,text:'모임의 원문',deleted:false});
+    assert.deepEqual(list.messages[0].reactions,{'👍':[member.id]});
+    assert.equal(list.members.find(person=>person.id===member.id).name,'산책 친구');
+    assert.match(list.members.find(person=>person.id===member.id).avatar,/^\/api\/media\//);
+    assert.deepEqual(list.managerIds,[manager.id]);
+    if(viewer===member){assert.deepEqual(list.applications.map(row=>row.userId),[member.id]);assert.equal(list.blockedMembers,undefined);}
+    else {assert.ok(list.applications.some(row=>row.userId===pending.id&&row.status==='PENDING'));assert.deepEqual(list.blockedMemberIds,[blocked.id]);assert.equal(list.blockedMembers[0].id,blocked.id);}
+  }
+  const anonymous=read('group_feed',{},null);
+  assert.deepEqual(new Set(anonymous.map(row=>row.id)),new Set([gid,publicGroup]));
+  const publicRow=select(anonymous,gid);
+  assert.deepEqual(publicRow.members,[]);assert.deepEqual(publicRow.applications,[]);assert.deepEqual(publicRow.messages,[]);
+  assert.equal(publicRow.unread,undefined);assert.equal(publicRow.blockedMembers,undefined);
+  assert.equal(select(read('group_feed',{},blocked),gid),undefined);
+  assert.equal(select(read('group_feed',{},pending),gid).applications[0].userId,pending.id);
+  assert.equal(select(largeGroups.value,privateGroup),undefined);
+  const insertApplicant=db.prepare('INSERT INTO users(id,display_name,email,password_hash,salt,created_at) VALUES(?,?,?,?,?,0)');
+  const insertPending=db.prepare("INSERT INTO people VALUES(?,?,'PENDING',?,'','APPROVAL',?)");
+  const insertPost=db.prepare("INSERT INTO entries(id,gid,aid,kind,author,payload) VALUES(?,?,'','posts',?,?)");
+  const insertReview=db.prepare('INSERT INTO public_review_previews VALUES(?,?,?,?,?,?)');
+  for(let index=0;index<302;index++) {
+    const id='batch-applicant-'+String(index).padStart(3,'0');
+    insertApplicant.run(id,id,id+'@example.test',Buffer.alloc(1),Buffer.alloc(1));
+    for(const groupId of [gid,publicGroup]) insertPending.run(groupId,id,id,created);
+  }
+  for(const groupId of [gid,publicGroup]) for(let index=0;index<8;index++) {
+    const id=randomUUID(),title='공개 후기 '+index;
+    insertPost.run(id,groupId,owner.id,JSON.stringify({id,title}));
+    insertReview.run(id,groupId,owner.id,title,'후기 내용','2026-01-0'+(index+1));
+  }
+  const ownerList=read('group_feed',{},owner);
+  for(const groupId of [gid,publicGroup]) {
+    const row=select(ownerList,groupId);
+    const expectedApplications=db.prepare(`SELECT uid AS userId,nickname AS name,status,intro AS message,mode AS joinMode,created AS createdAt
+      FROM people WHERE gid=? AND mode='APPROVAL' AND status IN ('PENDING','APPROVED','DECLINED')
+      ORDER BY (status='PENDING') DESC,created DESC,uid LIMIT 300`).all(groupId)
+      .map(a=>({...a,id:groupId+':'+a.userId,groupId}));
+    const expectedReviews=db.prepare('SELECT title,excerpt,published_at AS publishedAt FROM public_review_previews WHERE gid=? ORDER BY published_at DESC LIMIT 6').all(groupId).map(row=>({...row}));
+    assert.equal(row.applications.length,300);assert.deepEqual(row.applications,expectedApplications);
+    assert.equal(row.publicReviews.length,6);assert.deepEqual(row.publicReviews,expectedReviews);
+  }
+  const listActivity=select(largeWorkspace.value.activities,aid),activityPreview=select(largeWorkspace.value.previews,eventReply);
+  const scoped=read('workspace_feed',{p_group_id:gid,p_activity_id:aid},member);
+  const {journey,...lightweight}=select(scoped.activities,aid);
+  assert.deepEqual(listActivity,lightweight);
+  assert.deepEqual(activityPreview,scoped.messages.at(-1));
+  assert.deepEqual(activityPreview.replyPreview,{authorId:member.id,text:'약속의 원문',deleted:false});
+  assert.deepEqual(activityPreview.reactions,{'👍':[member.id]});
+  await command(member,'delete-message',{id:eventRoot,activityId:aid});
+  assert.deepEqual(select(read('workspace_feed',{},member).previews,eventReply).replyPreview,{deleted:true});
+  db.prepare("UPDATE entries SET payload=json_set(payload,'$.replyToMessageId',?) WHERE id=?").run(root,eventReply);
+  assert.equal(select(read('workspace_feed',{},member).previews,eventReply).replyPreview,undefined);
+  for(let index=0;index<102;index++){
+    const id=randomUUID();insertMessage.run(id,gid,aid,owner.id,JSON.stringify({id,roomId:'activity:'+aid,body:'읽지 않은 대화',deleted:false,createdAt:created}));
+  }
+  assert.equal(select(read('workspace_feed',{},member).activities,aid).unread,100);
 });
 
 test('withdrawal masks repeated tagged names, rebases remaining UTF-16 spans and keeps long messages valid',async t=>{

@@ -3263,14 +3263,27 @@ final class SharedRooms {
 
     private void openLedger(String group, String activity) {
         LinearLayout page = a.scroll(a.screen("비용 정산",true));
+        ScrollView scrolling = (ScrollView) page.getParent();
         loading(page,"비용 정산을 불러오는 중…");
         final boolean[] loaded={false};
+        final String[] renderedSnapshot={null};
+        final SharedMeetingLedger[] visibleLedger={null};
         SharedMeetingLedger.HistoryState historyState = new SharedMeetingLedger.HistoryState();
         refresh = () -> {
-            if (busy) { changed(); return; }
+            if (busy || writing) { changed(); return; }
             busy = true;
             run(() -> (JSONObject)user.read(RPC+"settlement_ledger",object("p_group_id",group,"p_activity_id",activity)), data -> {
-                busy = false;loaded[0]=true;
+                busy = false;
+                if (writing) { changed(); return; }
+                String snapshot = data.toString();
+                if (loaded[0] && snapshot.equals(renderedSnapshot[0])) {
+                    // Other appointments can change the group's monthly history independently.
+                    if (activity.isEmpty() && visibleLedger[0] != null) visibleLedger[0].refreshHistory();
+                    return;
+                }
+                int scrollY = scrolling.getScrollY();
+                loaded[0]=true;
+                renderedSnapshot[0]=snapshot;
                 page.removeAllViews();
                 SharedMeetingLedger ledger = new SharedMeetingLedger(a, data,
                     (action,saved) -> command(group,"settlement",object("activityId",activity,"revision",data.optInt("revision"),"change",action),
@@ -3284,7 +3297,17 @@ final class SharedRooms {
                             if(ex instanceof NativeAccount.Failure && ((NativeAccount.Failure)ex).status==401)expire();
                         }),
                     activity, event -> a.go("shared-settlement:"+group+":"+event));
+                visibleLedger[0]=ledger;
                 ledger.show(page);
+                if (scrollY > 0) {
+                    ViewTreeObserver observer = page.getViewTreeObserver();
+                    observer.addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
+                        @Override public void onGlobalLayout() {
+                            if (page.getViewTreeObserver().isAlive()) page.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                            if (page.isAttachedToWindow()) scrolling.scrollTo(0,scrollY);
+                        }
+                    });
+                }
             }, ex -> { busy = false; retry(page,ex,loaded); });
         };
         refresh.run();
@@ -3441,7 +3464,7 @@ final class SharedRooms {
         LinkedHashMap<String,JSONObject> stops=new LinkedHashMap<>();
         for(String kind:criteria.kinds)for(JSONObject place:ranked){
             if(stops.size()>=3*dayCount)break;
-            if(kind.equals(place.optString("kind"))){stops.put(place.optString("id"),place);break;}
+            if(kind.equals(PlaceRecommendation.recommendationKind(place))){stops.put(place.optString("id"),place);break;}
         }
         for(JSONObject place:ranked){
             if(stops.size()>=3*dayCount)break;
@@ -3458,9 +3481,11 @@ final class SharedRooms {
         if(!stops.isEmpty()){
             ArrayList<String> names=new ArrayList<>();for(JSONObject place:stops.values())names.add(place.optString("name"));
             note(feedback,"등록 장소를 조건에 맞춰 정리한 자동 초안이에요. AI 응답은 포함되지 않아요.");
+            String missing=criteria.missingKindLabels(stops.values());
+            if(!missing.isEmpty())note(feedback,"요청한 "+missing+" 장소가 빠졌어요. 조건을 바꾸거나 부분 초안을 선택할 수 있어요.");
             feedback.addView(a.txt(String.join(" → ",names),14,INK,true),MATCH,WRAP);
             a.gap(feedback,8);
-            feedback.addView(a.btn("자동 초안 적용",true,()->use.accept(stops.values())),MATCH,WRAP);
+            feedback.addView(a.btn(missing.isEmpty()?"자동 초안 적용":"부분 자동 초안 적용",true,()->use.accept(stops.values())),MATCH,WRAP);
         }else note(feedback,"조건에 맞는 등록 장소가 없어요. 카카오에서 장소를 고르거나 약속 화면에서 직접 입력할 수 있어요.");
         a.gap(feedback,8);
         feedback.addView(a.btn("카카오 업체 검색",false,()->a.businessSearch().pick(criteria.searchQuery(),"","이 장소로 시작",
@@ -3623,6 +3648,21 @@ final class SharedRooms {
                             if(group)offerInputGroupDraft(parent,dialog,feedback,selectedRegion,topic,sentence,apply);
                             else offerAutomaticPlan(parent,dialog,feedback,selectedRegion,scoped,ranked,intent,apply);
                             return;
+                        }
+                        if(!group){
+                            List<JSONObject> selected=MainActivity.rows(proposal.optJSONArray("places"));
+                            String missing=scoped.missingKindLabels(selected);
+                            if(!missing.isEmpty()){
+                                note(feedback,"요청한 "+missing+" 장소가 AI 초안에 빠졌어요.");
+                                String unavailable=scoped.missingKindLabels(candidates.values());
+                                if(!unavailable.isEmpty())note(feedback,"현재 조건에 맞는 "+unavailable+" 등록 장소를 찾지 못했어요.");
+                                note(feedback,showDistance?"거리 범위를 넓히거나 조건을 수정해 다시 만들 수 있어요.":"조건을 수정해 다시 만들 수 있어요.");
+                                feedback.addView(a.btn("부분 초안 적용 · "+selected.size()+"곳",false,()->{
+                                    if(!dialog.isShowing()||!parent.isShowing()||user!=NativeAccount.current)return;
+                                    dialog.dismiss();apply.accept(proposal);
+                                }),MATCH,WRAP);
+                                return;
+                            }
                         }
                         dialog.dismiss();apply.accept(proposal);
                     });

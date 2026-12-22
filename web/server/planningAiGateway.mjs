@@ -112,6 +112,19 @@ const groupLimits = { name: 80, introduction: 2000, welcome: 500, joinGuide: 100
 const groupModelLimits = { name: 40, introduction: 220, welcome: 70, joinGuide: 90, firstActivityIdea: 90 };
 const groupSchema = schemaObject(Object.fromEntries(Object.entries(groupModelLimits).map(([key, maxLength]) => [key, { type: 'string', maxLength }])));
 const groupInstruction = '사용자가 설명한 모임을 자연스러운 한국어로 소개하세요. JSON 최상위에 name(40자 이내 이름), introduction(220자 이내 소개), welcome(70자 이내 인사말), joinGuide(90자 이내 가입 후 소개나 관심사를 나누자는 안내), firstActivityIdea(90자 이내 첫 활동 아이디어) 다섯 필드를 모두 문자열로 작성하세요. name과 introduction은 비워 두지 말고, 나머지 필드를 작성하기 어려우면 빈 문자열을 사용하세요. 이름은 콜론이나 필드명 없이 시작하고 고유명사는 원문을 유지하세요. 예약, 신청, 선발, 승인, 회비, 가입 자격을 만들지 마세요. 첫 활동의 날짜와 장소는 미정인 제안입니다.';
+const draftLanguageInstruction = '한국어 요청이면 새 이름과 모든 설명은 한국어로 작성하세요. 사용자가 직접 지정한 고유명사와 외국어 제목 요청은 존중하되, 요청에 없는 일본어 문장이나 영문 제목을 만들지 마세요.';
+const languageName = '(?:영어|영문|일본어|중국어|프랑스어|스페인어|독일어|외국어)';
+const foreignCopyRequest = new RegExp(`${languageName}\\s*(?:로|으로)\\s*(?:작성|소개|써|설명|번역|답변)`, 'u');
+const foreignTitleRequest = new RegExp(`${languageName}\\s*(?:로|으로)?\\s*(?:이름|제목|모임명|약속명|여행명)|(?:이름|제목|모임명|약속명|여행명)\\s*(?:은|는|을|를)?\\s*${languageName}\\s*(?:로|으로)`, 'u');
+
+function validDraftLanguage(text, input, title, candidates = []) {
+  if (!/[가-힣]/u.test(input.prompt) || foreignCopyRequest.test(input.prompt)) return true;
+  const source = [input.prompt, input.region, input.conditions?.notes, ...candidates.map(place => place.name)].filter(Boolean).join(' ');
+  if (title && (foreignTitleRequest.test(input.prompt) || source.toLowerCase().includes(text.toLowerCase()))) return true;
+  if (!/[가-힣]/u.test(text)) return false;
+  const kana = text.match(/[\p{Script=Hiragana}\p{Script=Katakana}]+/gu) ?? [];
+  return kana.every(fragment => source.includes(fragment));
+}
 const unconfirmedJoinRequirements = /예약|신청|승인|조건|선발|정원|자격|면접|등록|필수|의무|회비|비용|참가비|반드시/;
 const placeInstruction = '요청과 관련 있는 장소 후보의 ref 정수만 적합한 순서대로 최대 12개 골라 refs에 넣으세요. 관련 있는 장소가 없으면 refs는 빈 배열입니다. 후보에 없는 장소와 확인하지 않은 영업시간, 요금, 예약, 접근성은 판단하지 마세요.';
 const tripInstruction = 'days에는 요청한 dayCount와 정확히 같은 수의 배열을 첫 날부터 순서대로 넣으세요. 여행은 하루 2~5곳 정도를 골라 방문 순서대로 ref 정수만 넣으세요. conditions.purpose가 MEETUP 또는 OUTING인 약속·나들이는 요청한 활동마다 한 곳씩, 하루 1~3곳의 간단한 일정으로 만드세요. 식사와 카페만 요청하면 음식점 한 곳과 카페 한 곳으로 충분하며 다른 관광 활동을 덧붙이지 마세요. 가까운 후보를 같은 날에 두고 요청한 관심사와 식사·휴식을 반영하세요. 전체 일정에서 같은 ref는 한 번만 넣으세요. 맞는 장소가 없는 날은 그 날 배열만 비우세요. title은 콜론이나 필드명 없이 자연스러운 한국어 제목으로 짧게 작성하고 고유명사는 원문을 유지하세요. 경로, 소요시간, 가격, 영업시간, 예약은 확정하지 마세요.';
@@ -124,8 +137,8 @@ function modelInput(input, candidates, correction = false) {
   const common = { region: input.region, prompt: input.prompt };
   if (input.feature === 'GROUP_DRAFT') return {
     instruction: correction
-      ? `${groupInstruction} 이전 응답의 JSON 형식 또는 값이 유효하지 않았습니다. 객체 하나를 완성하세요. name과 introduction은 비어 있지 않은 문자열이어야 하며 welcome, joinGuide, firstActivityIdea는 짧은 문자열 또는 빈 문자열이어야 합니다. 다른 필드, 배열, 마크다운을 쓰지 마세요.`
-      : groupInstruction,
+      ? `${groupInstruction} ${draftLanguageInstruction} 이전 응답의 JSON 형식 또는 값이 유효하지 않았습니다. 객체 하나를 완성하세요. name과 introduction은 비어 있지 않은 문자열이어야 하며 welcome, joinGuide, firstActivityIdea는 짧은 문자열 또는 빈 문자열이어야 합니다. 다른 필드, 배열, 마크다운을 쓰지 마세요.`
+      : `${groupInstruction} ${draftLanguageInstruction}`,
     schema: groupSchema, data: { ...common, topics: input.topics }, outputTokens: 1000,
   };
 
@@ -143,7 +156,7 @@ function modelInput(input, candidates, correction = false) {
   };
 
   return {
-    instruction: correction ? `${tripInstruction} 이전 응답의 JSON 형식 또는 값이 유효하지 않았습니다. title은 문자열이고 days는 객체가 아닌 배열의 배열입니다. days에 정확히 ${input.dayCount}개의 배열을 만들고 각 배열에는 후보 ref 1~${candidates.length} 범위의 정수만 ${input.conditions.purpose === 'TRIP' ? 5 : 3}개 이하로 넣으세요. 장소명이나 placeIds, day 필드를 쓰지 말고 전체 days에서 ref를 중복 사용하지 마세요.` : tripInstruction,
+    instruction: correction ? `${tripInstruction} ${draftLanguageInstruction} 이전 응답의 JSON 형식 또는 값이 유효하지 않았습니다. title은 문자열이고 days는 객체가 아닌 배열의 배열입니다. days에 정확히 ${input.dayCount}개의 배열을 만들고 각 배열에는 후보 ref 1~${candidates.length} 범위의 정수만 ${input.conditions.purpose === 'TRIP' ? 5 : 3}개 이하로 넣으세요. 장소명이나 placeIds, day 필드를 쓰지 말고 전체 days에서 ref를 중복 사용하지 마세요.` : `${tripInstruction} ${draftLanguageInstruction}`,
     schema: schemaObject({ title: { type: 'string', maxLength: 80 }, days: {
       type: 'array', items: { type: 'array', items: refs, minItems: candidates.length >= input.dayCount ? 1 : 0, maxItems: input.conditions.purpose === 'TRIP' ? 5 : 3 },
       minItems: input.dayCount, maxItems: input.dayCount,
@@ -252,6 +265,7 @@ function validateModelResult(input, candidates, output) {
       if (text === null) throw invalidModel();
       const value = field === 'name' ? text.replace(/^[:：]+\s*/u, '') : text;
       if (required && !value) throw invalidModel();
+      if (value && !validDraftLanguage(value, input, field === 'name')) throw invalidModel();
       if (value && (field !== 'joinGuide' || !unconfirmedJoinRequirements.test(value))) result[field] = value;
     }
     return result;
@@ -282,7 +296,7 @@ function validateModelResult(input, candidates, output) {
       day.placeIds = completeSingleMeeting(input, candidates, day.placeIds);
     }
   }
-  if (!title) throw invalidModel();
+  if (!title || !validDraftLanguage(title, input, true, candidates)) throw invalidModel();
   return days.some(day => day.placeIds.length) ? { title, days } : undefined;
 }
 

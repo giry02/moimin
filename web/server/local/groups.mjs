@@ -245,8 +245,9 @@ export function createGroups(db, objects, options = {}) {
       .map(c=>({id:c.id,authorId:c.uid || 'former-member',body:c.uid?c.body:'삭제된 댓글입니다.',createdAt:c.created,parentId:c.parent || undefined}));
   }
   const replySource = db.prepare("SELECT author,payload FROM entries WHERE id=? AND gid=? AND aid=? AND kind='messages'");
-  function replyPreview(row, originalId) {
-    const original = replySource.get(originalId, row.gid, row.aid);
+  function replyPreview(row, originalId, originals) {
+    const original = originals ? originals.get(originalId) : replySource.get(originalId, row.gid, row.aid);
+    if (originals && (original?.gid!==row.gid || original.aid!==row.aid)) return undefined;
     if (!original) return undefined;
     const source = JSON.parse(original.payload);
     if (source.deleted || !original.author) return { deleted: true };
@@ -254,10 +255,10 @@ export function createGroups(db, objects, options = {}) {
     const preview = body || (source.stickerId ? '이모티콘' : '메시지');
     return { authorId: original.author, text: preview.slice(0, 240).replace(/[\ud800-\udbff]$/u, '').trimEnd(), deleted: false };
   }
-  function detail(row) {
+  function detail(row, batch) {
     const item=JSON.parse(row.payload);
     delete item.requestDigest;
-    const marks=all('SELECT uid,emoji FROM marks WHERE entry=?',row.id);
+    const marks=batch ? batch.marks.get(row.id) || [] : all('SELECT uid,emoji FROM marks WHERE entry=?',row.id);
     if (row.kind==='posts') {
       item.likes=marks.map(mark=>mark.uid);
       item.comments=comments(row.id);
@@ -269,7 +270,7 @@ export function createGroups(db, objects, options = {}) {
       for(const mark of marks) (item.reactions[mark.emoji]??=[]).push(mark.uid);
     }
     const preview = row.kind === 'messages' && !item.deleted && uuid(item.replyToMessageId)
-      ? replyPreview(row, item.replyToMessageId) : undefined;
+      ? replyPreview(row, item.replyToMessageId, batch?.originals) : undefined;
     return compact({...item, authorId:row.author || 'former-member', replyPreview:preview});
   }
   function page(gid,aid,kind,before,after,limit=30) {
@@ -286,15 +287,46 @@ export function createGroups(db, objects, options = {}) {
       cursor=after?' AND seq>?':' AND seq<?';
     }
     const rows=all('SELECT * FROM entries WHERE '+scope+cursor+' ORDER BY seq '+(after?'ASC':'DESC')+' LIMIT ?',...params,limit+1);
-    const items=rows.slice(0,limit).map(detail);
+    const items=rows.slice(0,limit).map(row=>detail(row));
     if (!after && kind==='messages') items.reverse();
     return {items,hasMore:rows.length>limit};
   }
-  const unreadMessages = db.prepare(
-    'SELECT count(*) AS n FROM (SELECT 1 FROM entries WHERE gid=? AND aid=? AND kind=\'messages\''
-    + ' AND seq>coalesce((SELECT seq FROM chat_reads WHERE gid=? AND aid=? AND uid=?),0)'
-    + ' AND author IS NOT NULL AND author<>? ORDER BY seq DESC LIMIT 100)');
-  const unread = (gid, aid, uid) => unreadMessages.get(gid,aid,gid,aid,uid,uid).n;
+  function indexRows(rows,key) {
+    const groups=new Map();
+    for(const row of rows) {
+      if(!groups.has(row[key])) groups.set(row[key],[]);
+      groups.get(row[key]).push(row);
+    }
+    return groups;
+  }
+  function messagePreviews(rows) {
+    if(!rows.length) return new Map();
+    const ids=JSON.stringify(rows.map(row=>row.id));
+    const marks=indexRows(all(`SELECT entry,uid,emoji FROM marks
+      WHERE entry IN (SELECT value FROM json_each(?)) ORDER BY entry,uid,emoji`,ids),'entry');
+    const originals=new Map(all(`SELECT DISTINCT original.id,original.gid,original.aid,original.author,original.payload
+      FROM entries reply JOIN entries original ON original.id=json_extract(reply.payload,'$.replyToMessageId')
+        AND original.gid=reply.gid AND original.aid=reply.aid AND original.kind='messages'
+      WHERE reply.id IN (SELECT value FROM json_each(?))`,ids).map(row=>[row.id,row]));
+    return new Map(rows.map(row=>[row.id,detail(row,{marks,originals})]));
+  }
+  // The selected room list is already authorized. Retrieve a bounded unread
+  // count and at most one latest message per room in one database round trip.
+  function roomSummaries(rooms,uid,withPreviews) {
+    if(!rooms.length) return new Map();
+    const rows=all(`WITH rooms AS (
+      SELECT json_extract(value,'$[0]') AS gid,json_extract(value,'$[1]') AS aid FROM json_each(?)
+    ) SELECT rooms.gid AS roomGid,rooms.aid AS roomAid,
+      (SELECT count(*) FROM (SELECT 1 FROM entries e WHERE e.gid=rooms.gid AND e.aid=rooms.aid AND e.kind='messages'
+        AND e.seq>coalesce((SELECT seq FROM chat_reads WHERE gid=rooms.gid AND aid=rooms.aid AND uid=?),0)
+        AND e.author IS NOT NULL AND e.author<>? ORDER BY e.seq DESC LIMIT 100)) AS unread
+      ${withPreviews?',latest.*':''} FROM rooms
+      ${withPreviews?`LEFT JOIN entries latest ON latest.seq=(SELECT seq FROM entries
+        WHERE gid=rooms.gid AND aid=rooms.aid AND kind='messages' ORDER BY seq DESC LIMIT 1)`:''}`,
+      JSON.stringify(rooms),uid,uid);
+    const previews=withPreviews?messagePreviews(rows.filter(row=>row.id)):new Map();
+    return new Map(rows.map(row=>[row.roomGid+':'+row.roomAid,{unread:row.unread,message:previews.get(row.id)}]));
+  }
   function markRead(gid, aid, uid, messageId) {
     check((!aid || id(aid)) && uuid(messageId));
     if (aid) check(one('SELECT 1 FROM appointments WHERE gid=? AND id=?',gid,aid),404,'P0002');
@@ -304,35 +336,59 @@ export function createGroups(db, objects, options = {}) {
       + ' DO UPDATE SET seq=excluded.seq WHERE excluded.seq>chat_reads.seq',gid,aid,uid,message.seq);
   }
   function groupFeed(uid,gid,roomTools=false) {
-    const rows=gid ? all('SELECT * FROM clubs WHERE id=?',gid)
-      : all("SELECT * FROM clubs WHERE published=1 OR id IN (SELECT gid FROM people WHERE uid=? AND status='APPROVED') ORDER BY id IN (SELECT gid FROM people WHERE uid=? AND status='APPROVED') DESC, created DESC LIMIT 300",uid,uid);
-    return rows.flatMap(g=>{
-      const joined=member(g.id,uid), owner=manager(g,uid);
-      if (!joined && !g.published || uid && one("SELECT 1 FROM people WHERE gid=? AND uid=? AND status='BLOCKED'",g.id,uid)) return [];
+    const select='SELECT c.*,p.status AS actorStatus FROM clubs c LEFT JOIN people p ON p.gid=c.id AND p.uid=?';
+    const rows=gid ? all(select+' WHERE c.id=?',uid,gid)
+      : all(select+" WHERE c.published=1 OR p.status='APPROVED' ORDER BY coalesce(p.status='APPROVED',0) DESC,c.created DESC LIMIT 300",uid);
+    const groups=rows.flatMap(g=>{
       const { interestPlaceIds, managerIds: storedManagers = [], standaloneCreationDigest: _creation, ...profile }=JSON.parse(g.profile);
-      const ownRoom=['HOBBY','GUIDE'].includes(profile.kind);
-      const members=joined?all(`
-        SELECT p.uid AS id,CASE WHEN ? THEN coalesce(nullif(p.nickname,''),u.display_name) ELSE u.display_name END AS name,
+      const joined=!!uid && g.actorStatus==='APPROVED' && (g.owner===uid || profile.temporaryRoom?.disposition!=='TRASH');
+      if (!joined && !g.published || g.actorStatus==='BLOCKED') return [];
+      const owner=joined && (g.owner===uid || storedManagers.includes(uid));
+      return [{g,profile,joined,owner,storedManagers,interestPlaceIds}];
+    });
+    if(!groups.length) return [];
+    const ids=JSON.stringify(groups.map(({g})=>g.id));
+    const joined=groups.filter(group=>group.joined).map(({g})=>g.id);
+    const owners=groups.filter(group=>group.owner).map(({g})=>g.id);
+    const publicIds=groups.filter(({g})=>g.published).map(({g})=>g.id);
+    const membersByGroup=indexRows(joined.length?all(`
+        SELECT p.gid,p.uid AS id,CASE WHEN json_extract(c.profile,'$.kind') IN ('HOBBY','GUIDE')
+          THEN coalesce(nullif(p.nickname,''),u.display_name) ELSE u.display_name END AS name,
           (SELECT '/api/media/' || m.id FROM media m WHERE m.gid=p.gid AND m.uid=p.uid AND m.ref='avatar:' || p.uid ORDER BY m.rowid DESC LIMIT 1) AS avatar
-        FROM people p JOIN users u ON u.id=p.uid WHERE p.gid=? AND p.status='APPROVED'
-      `,+ownRoom,g.id).map(row=>compact({...row,avatar:row.avatar || undefined})):[];
-      const applications=uid?all(`
-        SELECT p.uid AS userId,p.nickname AS name,p.status,p.intro AS message,p.mode AS joinMode,p.created AS createdAt,j.payload
+        FROM people p JOIN users u ON u.id=p.uid JOIN clubs c ON c.id=p.gid
+        WHERE p.gid IN (SELECT value FROM json_each(?)) AND p.status='APPROVED'
+        ORDER BY p.gid,p.rowid`,JSON.stringify(joined)):[],'gid');
+    const applicationsByGroup=indexRows(uid?all(`SELECT gid,userId,name,status,message,joinMode,createdAt,payload FROM (
+        SELECT p.gid,p.uid AS userId,p.nickname AS name,p.status,p.intro AS message,p.mode AS joinMode,p.created AS createdAt,j.payload,
+          row_number() OVER (PARTITION BY p.gid ORDER BY (p.status='PENDING') DESC,p.created DESC,p.uid) AS rank
         FROM people p LEFT JOIN join_profiles j ON p.gid=j.gid AND p.uid=j.uid
-        WHERE p.gid=? AND p.mode='APPROVAL' AND p.status IN ('PENDING','APPROVED','DECLINED') AND (p.uid=? OR ?=1)
-        ORDER BY (p.status='PENDING') DESC, p.created DESC, p.uid
-        LIMIT 300
-      `,g.id,uid,+owner)
-        .map(({payload,...a})=>({...a,id:g.id+':'+a.userId,groupId:g.id,...(payload ? JSON.parse(payload) : {})})):[];
-      const publicReviews=g.published?all(`SELECT r.title,r.excerpt,r.published_at AS publishedAt FROM public_review_previews r
-        JOIN people p ON p.gid=r.gid AND p.uid=r.author AND p.status='APPROVED' WHERE r.gid=? ORDER BY r.published_at DESC LIMIT 6`,g.id):[];
-      return [{...profile,id:g.id,ownerId:g.owner,published:!!g.published,revision:g.revision,createdAt:g.created,publicReviews,
-        members,applications,managerIds:joined ? storedManagers.filter(id=>id!==g.owner && members.some(person=>person.id===id)) : [],memberCount:one("SELECT count(*) n FROM people WHERE gid=? AND status='APPROVED'",g.id).n,
-        blockedMemberIds:owner?all("SELECT uid FROM people WHERE gid=? AND status='BLOCKED'",g.id).map(x=>x.uid):[],
-        ...(owner?{blockedMembers:all("SELECT p.uid AS id,coalesce(nullif(p.nickname,''),u.display_name) AS name FROM people p JOIN users u ON p.uid=u.id WHERE p.gid=? AND p.status='BLOCKED'",g.id)}:{}),
-        messages:joined?page(g.id,'','messages',null,null,gid?30:1).items:[],
-        ...(joined ? {interestPlaceIds:interestPlaceIds ?? [], unread:unread(g.id,'',uid)} : {}),
-        ...(joined && gid && roomTools ? {roomTools:workspaceTools.feed(gid,'',uid,true)} : {})}];
+        WHERE p.gid IN (SELECT value FROM json_each(?)) AND p.mode='APPROVAL' AND p.status IN ('PENDING','APPROVED','DECLINED')
+          AND (p.uid=? OR p.gid IN (SELECT value FROM json_each(?)))
+      ) WHERE rank<=300 ORDER BY gid,rank`,ids,uid,JSON.stringify(owners)):[],'gid');
+    const reviewsByGroup=indexRows(publicIds.length?all(`SELECT gid,title,excerpt,publishedAt FROM (
+        SELECT r.gid,r.title,r.excerpt,r.published_at AS publishedAt,
+          row_number() OVER (PARTITION BY r.gid ORDER BY r.published_at DESC) AS rank
+        FROM public_review_previews r JOIN people p ON p.gid=r.gid AND p.uid=r.author AND p.status='APPROVED'
+        WHERE r.gid IN (SELECT value FROM json_each(?))
+      ) WHERE rank<=6 ORDER BY gid,rank`,JSON.stringify(publicIds)):[],'gid');
+    const counts=new Map(all(`SELECT gid,count(*) AS n FROM people
+      WHERE gid IN (SELECT value FROM json_each(?)) AND status='APPROVED' GROUP BY gid`,ids).map(row=>[row.gid,row.n]));
+    const blockedByGroup=indexRows(owners.length?all(`SELECT p.gid,p.uid AS id,coalesce(nullif(p.nickname,''),u.display_name) AS name
+      FROM people p JOIN users u ON p.uid=u.id
+      WHERE p.gid IN (SELECT value FROM json_each(?)) AND p.status='BLOCKED' ORDER BY p.gid,p.rowid`,JSON.stringify(owners)):[],'gid');
+    const summaries=roomSummaries(joined.map(id=>[id,'']),uid,!gid);
+    return groups.map(({g,profile,joined,owner,storedManagers,interestPlaceIds})=>{
+      const members=(membersByGroup.get(g.id)||[]).map(({gid,...row})=>compact({...row,avatar:row.avatar || undefined}));
+      const applications=(applicationsByGroup.get(g.id)||[]).map(({gid,payload,...a})=>({...a,id:g.id+':'+a.userId,groupId:g.id,...(payload ? JSON.parse(payload) : {})}));
+      const publicReviews=(reviewsByGroup.get(g.id)||[]).map(({gid,...review})=>review);
+      const blockedMembers=(blockedByGroup.get(g.id)||[]).map(({gid,...person})=>person);
+      const summary=summaries.get(g.id+':');
+      return {...profile,id:g.id,ownerId:g.owner,published:!!g.published,revision:g.revision,createdAt:g.created,publicReviews,
+        members,applications,managerIds:joined ? storedManagers.filter(id=>id!==g.owner && members.some(person=>person.id===id)) : [],memberCount:counts.get(g.id)??0,
+        blockedMemberIds:blockedMembers.map(person=>person.id),...(owner?{blockedMembers}:{}),
+        messages:joined?(gid?page(g.id,'','messages',null,null,30).items:summary?.message?[summary.message]:[]):[],
+        ...(joined ? {interestPlaceIds:interestPlaceIds ?? [], unread:summary.unread} : {}),
+        ...(joined && gid && roomTools ? {roomTools:workspaceTools.feed(gid,'',uid,true)} : {})};
     });
   }
   function membershipRequests(uid) {
@@ -441,12 +497,16 @@ export function createGroups(db, objects, options = {}) {
       const activities=all('SELECT '+projection+" AS payload FROM appointments a JOIN people p ON p.gid=a.gid JOIN clubs c ON c.id=a.gid WHERE p.uid=? AND p.status='APPROVED' AND (c.owner=p.uid OR coalesce(json_extract(c.profile,'$.temporaryRoom.disposition'),'')<>'TRASH') "+(aid?'AND a.id=? ':'')+(gid?'AND a.gid=? ':'')+'ORDER BY a.rowid DESC LIMIT 150',uid,...(aid?[aid]:[]),...(gid?[gid]:[])).map(a=>JSON.parse(a.payload));
       const group=gid || activities[0]?.groupId || '';
       const access=(gid || aid) && member(group,uid) && (!aid || activities.length);
-      const previews=!gid && !aid ? activities.flatMap(a=>page(a.groupId,a.id,'messages',null,null,1).items) : [];
+      const summaries=roomSummaries(activities.map(a=>[a.groupId,a.id]),uid,!gid&&!aid);
+      const previews=!gid && !aid ? activities.flatMap(a=>{
+        const message=summaries.get(a.groupId+':'+a.id)?.message;
+        return message?[message]:[];
+      }) : [];
       const media=access?all("SELECT id,payload,author FROM entries WHERE gid=? AND kind='album' "+(aid?'AND aid=? ':'')+'ORDER BY seq DESC LIMIT 60',group,...(aid?[aid]:[]))
         .map(row=>{const {uploadId,uploadDigest,...item}=JSON.parse(row.payload);return {...item,authorId:row.author,comments:comments(row.id)};}).reverse():[];
       const {tasks,polls,games,challenges}=workspaceTools.feed(gid||aid ? group : '',aid,uid,access);
       const venueRows=(table,valid)=>access&&one('SELECT 1 FROM sqlite_master WHERE type=\'table\' AND name=?',table)?all(`SELECT v.payload FROM ${table} v JOIN people p ON p.gid=v.gid AND p.uid=v.uid WHERE v.gid=? AND p.status='APPROVED' ${aid?'AND v.aid=?':''} ORDER BY v.updated DESC LIMIT 300`,group,...(aid?[aid]:[])).map(row=>JSON.parse(row.payload)).filter(valid):[];
-      return {activities:activities.map(a=>({...a,unread:unread(a.groupId,a.id,uid)})),
+      return {activities:activities.map(a=>({...a,unread:summaries.get(a.groupId+':'+a.id).unread})),
         ...(tasks.length ? {tasks} : {}), ...(polls.length ? {polls} : {}), ...(games.length ? {games} : {}), ...(challenges.length ? {challenges} : {}),
         ...(access ? Object.fromEntries(Object.entries(activityExtras.feed(group,aid)).filter(([,rows])=>rows.length)) : {}),
         ...Object.fromEntries(Object.entries({placeFeedback:venueRows('venue_feedback',isTogetherPlaceFeedback),placeMenus:venueRows('venue_menus',isTogetherPlaceMenu)}).filter(([,rows])=>rows.length)),

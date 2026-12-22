@@ -46,6 +46,9 @@ final class SharedMeetingLedger {
         YearMonth month = YearMonth.from(MainActivity.today());
         LocalDate selected;
         boolean calendar;
+        YearMonth cachedMonth;
+        JSONObject cachedHistory;
+        boolean cachedFailed;
     }
 
     private static final String POT = "__settlement_pot__";
@@ -91,6 +94,11 @@ final class SharedMeetingLedger {
         this.historyLoader = historyLoader;
         this.activityId = activityId;
         this.openActivity = openActivity;
+        if (historyState.month.equals(historyState.cachedMonth)) {
+            loadedMonth = historyState.cachedMonth;
+            monthHistory = historyState.cachedHistory;
+            historyFailed = historyState.cachedFailed;
+        }
     }
 
     void show(LinearLayout page) {
@@ -110,6 +118,7 @@ final class SharedMeetingLedger {
         historyPanel = app.col();
         page.addView(historyPanel, MATCH, WRAP);
         renderHistory();
+        if (historyState.month.equals(loadedMonth)) loadHistory();
         app.line(page);
         app.gap(page, 16);
         page.addView(app.txt(finalBatch == null ? "예상 정산" : "최종 정산", 18, INK, true), MATCH, WRAP);
@@ -316,19 +325,26 @@ final class SharedMeetingLedger {
         requestedMonth = month;
         historyLoader.load(month.toString(), data -> {
             if (!month.equals(historyState.month) || !month.equals(requestedMonth) || !historyPanel.isAttachedToWindow()) return;
-            requestedMonth = null;
-            loadedMonth = month;
-            historyFailed = data == null || data.optJSONArray("entries") == null;
-            monthHistory = historyFailed ? localHistory(month) : data;
-            renderHistory();
+            boolean failed = data == null || data.optJSONArray("entries") == null;
+            acceptHistory(month, failed ? localHistory(month) : data, failed);
         }, () -> {
             if (!month.equals(historyState.month) || !month.equals(requestedMonth) || !historyPanel.isAttachedToWindow()) return;
-            requestedMonth = null;
-            loadedMonth = month;
-            historyFailed = true;
-            monthHistory = localHistory(month);
-            renderHistory();
+            acceptHistory(month, localHistory(month), true);
         });
+    }
+
+    void refreshHistory() {
+        if (historyPanel != null && historyPanel.isAttachedToWindow()) loadHistory();
+    }
+
+    private void acceptHistory(YearMonth month, JSONObject data, boolean failed) {
+        boolean unchanged = month.equals(loadedMonth) && historyFailed == failed
+            && monthHistory != null && monthHistory.toString().equals(data.toString());
+        requestedMonth = null;
+        loadedMonth = historyState.cachedMonth = month;
+        monthHistory = historyState.cachedHistory = data;
+        historyFailed = historyState.cachedFailed = failed;
+        if (!unchanged) renderHistory();
     }
 
     private void renderMonthSummary(List<JSONObject> entries) {
