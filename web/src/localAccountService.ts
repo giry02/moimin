@@ -1,4 +1,4 @@
-import { createSocialAccountAdapter, isLoginProvider, validEmail, validSignupPassword, type AccountProvider, type SocialAccountAdapter } from './socialAccountService.ts';
+import { createSocialAccountAdapter, isLoginProvider, validEmail, validSignupPassword, validateAuthorizeUrl, validateReturnTo, type AccountProvider, type SocialAccountAdapter } from './socialAccountService.ts';
 import { isRecord, requestJson, ServiceError } from './serviceRequest.ts';
 
 const accountPath = '/api/account';
@@ -60,6 +60,16 @@ export function createLocalAccountAdapter(options: { clearNotificationSubscripti
     async loginMethods(signal) {
       const methods = await requestJson(accountPath + '/social/methods', { signal });
       return new Set<AccountProvider>(['EMAIL', ...(Array.isArray(methods) ? methods.filter(isLoginProvider) : [])]);
+    },
+    async linkedMethods(signal) {
+      const result = await requestJson(accountPath + '/oauth/linked-methods', { signal, method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'Spotlog' }, body: '{}' });
+      return new Set(isRecord(result) && Array.isArray(result.methods) ? result.methods.filter(isLoginProvider) : []);
+    },
+    async beginLink(provider, password, returnTo, signal) {
+      if (!isLoginProvider(provider) || provider === 'APPLE' || !password || password.length > 128) throw new ServiceError(400, 'invalid-link-input');
+      const result = await requestJson(`${accountPath}/oauth/${provider.toLowerCase()}/start`, { signal, method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'Spotlog' }, body: JSON.stringify({ intent: 'link', password, returnTo: validateReturnTo(returnTo) }) });
+      if (!isRecord(result)) throw new ServiceError(502, 'invalid-start');
+      return validateAuthorizeUrl(result.authorizeUrl, provider);
     },
     async signupMethods(signal) {
       const methods = await requestJson(accountPath + '/signup-methods', { signal });

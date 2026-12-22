@@ -1,0 +1,65 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createLocalApi} from '../server/local/server.mjs';
+import {listenLoopback} from './helpers/listen-loopback.mjs';
+
+test('account members share attachment, visit guide, participation and decisions, with separate permissions',async t=>{
+  const directory=mkdtempSync(join(tmpdir(),'moimin-extras-'));
+  const api=createLocalApi({directory});await listenLoopback(api.server);
+  t.after(async()=>{await api.close();rmSync(directory,{recursive:true,force:true});});
+  const origin='http://127.0.0.1:'+api.server.address().port,password='fixture-'+randomUUID();
+  async function post(path,data,cookie='',status=200){
+    const result=await fetch(origin+'/api/'+path,{method:'POST',headers:{Origin:origin,'X-Requested-With':'Spotlog','Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},body:JSON.stringify(data)});
+    const body=await result.json();assert.equal(result.status,status,`${path} ${JSON.stringify(body)}`);return {body,result};
+  }
+  async function session(name){const email=name+'@example.test';await api.auth.provision({email,password,displayName:name});return (await post('account/email/sign-in',{email,password})).result.headers.get('set-cookie').split(';')[0];}
+  const owner=await session('owner'),member=await session('member'),outsider=await session('outside');
+  const gid='extras-group',aid='extras-appointment',date=new Date(Date.now()+86400000*2).toISOString().slice(0,10);
+  const place={id:'place-one',name:'해운대 해수욕장',kind:'LANDMARK',area:'부산 해운대구',address:'해운대해변로 264',lat:35.159,lng:129.162,image:'',description:'',duration:'30분',note:''};
+  const second={...place,id:'place-two',name:'바다 카페',kind:'CAFE',lat:35.16};
+  api.db.prepare('INSERT INTO sample_catalog VALUES (?,?)').run('places',JSON.stringify([place,second]));
+  const command=(cookie,action,data,status=200)=>post('rpc/moimin_group_command',{p_group_id:gid,p_action:action,p_data:data},cookie,status);
+  const extra=(cookie,status=200)=>post('rpc/moimin_activity_extras',{p_group_id:gid,p_activity_id:aid},cookie,status).then(x=>x.body);
+  await command(owner,'publish',{revision:0,name:'공유 검수 모임',region:'부산',kind:'HOBBY',introduction:'공유 기록 검수',cover:'',publicActivities:[],discovery:{topics:['TRAVEL'],district:'해운대구',style:'DESTINATION',recruitment:'OPEN',welcome:'',joinGuide:'',joinMode:'DIRECT'}});
+  await command(member,'join',{revision:1,joinMode:'DIRECT',nickname:'member'});
+  await command(owner,'create-appointment',{id:aid,title:'공유 일정',kind:'MEETUP',date,meetingPoint:place.name,venuePlaceId:place.id});
+  await extra(outsider,403);
+  const first=await extra(member),route=first.personal.route;
+  assert.equal(route.stops.length,1);
+  await command(member,'personal-route-save',{activityId:aid,input:{startKey:route.stops[0].key,endKey:route.stops[0].key,expectedRevision:0,routeVersion:route.version}});
+  assert.equal((await extra(owner)).personal.members.length,1);
+  const guide=first.guide,guideInput={title:'모이는 곳 안내',meetingText:'입구에서 만나기',entry:'북문',parking:'주차장',preparations:'물',selectedStopKeys:[guide.sourceStops[0].key],expectedActivityRevision:guide.activity.revision,expectedGuideRevision:0,validityHours:24};
+  await command(member,'visit-guide-save',{activityId:aid,input:guideInput},409);
+  await command(owner,'visit-guide-publish',{activityId:aid,input:guideInput});
+  const publication=(await extra(member)).guide.guide.publication;
+  const published=await fetch(origin+'/api/visit-guide?token='+publication.token);
+  assert.equal(published.status,200);assert.equal((await published.json()).projection.entry,'북문');
+  const decisionInput={title:'장소 비교',candidates:[{placeId:place.id},{placeId:second.id}],dateOptions:[{id:'date-choice',date}],expectedActivityRevision:guide.activity.revision};
+  await command(owner,'decision-create',{activityId:aid,input:decisionInput});
+  let decision=(await extra(member)).decision.decision;
+  const respond=async cookie=>{await command(cookie,'decision-respond',{activityId:aid,id:decision.id,input:{availablePlaceIds:[place.id,second.id],preferredPlaceId:place.id,availableDateIds:['date-choice'],budgetMaxKrw:20000,expectedRevision:decision.revision}});decision=(await extra(cookie)).decision.decision;};
+  await respond(member);await respond(owner);
+  const comparison=(await extra(owner)).decision.comparison;assert.equal(comparison.responseCount,2);
+  await command(owner,'decision-apply',{activityId:aid,id:decision.id,input:{selection:{placeId:second.id,dateOptionId:'date-choice',acknowledgeMissing:false},key:comparison.key}});
+  assert.equal((await extra(member)).personal.activity.venuePlaceId,second.id);
+  assert.equal((await fetch(origin+'/api/visit-guide?token='+publication.token)).status,404);
+  const journal={id:'my-journal',title:'하루의 기록',purpose:'JOURNAL',region:'부산',dateRange:date,duration:'1일',status:'PUBLISHED',visibility:'PRIVATE',cover:'',summary:'좋은 여행',story:'바다를 걸었어요.',tags:[],saves:0,author:'member',isMine:true,days:[{dayId:'first-day',day:1,date,title:'DAY 1',story:'',places:[{...place,visitId:'visit-one'}],blocks:[{id:'first-block',type:'PLACE',placeId:place.id,visitId:'visit-one'}]}]};
+  await command(member,'journal-share',{activityId:aid,input:{journey:journal}});
+  const shared=(await extra(owner)).sharedJournals[0];assert.equal(shared.journey.story,journal.story);
+  assert.equal(shared.journey.days[0].places[0].id,place.id);
+  await command(outsider,'journal-withdraw',{activityId:aid,id:shared.id},403);
+  await command(member,'journal-withdraw',{activityId:aid,id:shared.id});assert.equal((await extra(owner)).sharedJournals.length,0);
+  const id=randomUUID(),attachmentUpload={name:'안내.pdf',mime:'application/pdf',data:Buffer.from('%PDF-1.4\n%%EOF').toString('base64')};
+  await command(owner,'send',{id,activityId:aid,attachmentUpload});
+  const feed=await post('rpc/moimin_workspace_feed',{p_group_id:gid,p_activity_id:aid},member);
+  const file=feed.body.messages.find(message=>message.id===id).attachment;
+  assert.equal(file.name,'안내.pdf');assert.equal(feed.body.decisions[0].status,'APPLIED');
+  assert.equal((await fetch(origin+file.url,{headers:{Cookie:member}})).status,200);
+  assert.equal((await fetch(origin+file.url,{headers:{Cookie:outsider}})).status,404);
+  await command(owner,'delete-message',{id,activityId:aid});
+  assert.equal((await fetch(origin+file.url,{headers:{Cookie:member}})).status,404);
+});

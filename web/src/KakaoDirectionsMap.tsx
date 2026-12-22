@@ -7,6 +7,7 @@ export type KakaoMap = { setBounds: (bounds: Bounds, top: number, right: number,
 export type KakaoMaps = {
   load: (callback: () => void) => void;
   LatLng: new (lat: number, lng: number) => LatLng;
+  StaticMap?: new (element: HTMLElement, options: { center: LatLng; level: number; marker: { position: LatLng } }) => object;
   LatLngBounds: new () => Bounds;
   Map: new (element: HTMLElement, options: { center: LatLng; level: number; scrollwheel: boolean }) => KakaoMap;
   Polyline: new (options: { map: KakaoMap; path: LatLng[]; strokeWeight: number; strokeColor: string; strokeOpacity: number; strokeStyle?: string; zIndex?: number }) => { setMap: (map: null) => void };

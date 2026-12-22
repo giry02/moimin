@@ -13,6 +13,11 @@ import { readChatEntity } from './chatEntities';
 import { readChatPlaceProposal } from './placeProposal';
 import ChatEntityCard from './ChatEntityCard';
 import ChatPlaceProposalCard from './ChatPlaceProposalCard';
+import ChatLocationSharePanel from './ChatLocationSharePanel';
+import { ChatAttachmentCard, ChatAttachmentPanel } from './ChatAttachmentPanel';
+import type { ChatAttachmentUpload } from './chatAttachments';
+import { ChatSharedLocationCard, ChatSharedLocationDetail } from './ChatSharedLocationCard';
+import { chatSharedLocationBody, isChatSharedLocation, type ChatSharedLocation } from './chatSharedLocation';
 import { chatComposerLayout, chatViewOptions, selectChatChromeContext } from './chatChrome';
 import type { Place } from '../data';
 import { MemberAvatar } from './GroupMembersPanel';
@@ -31,6 +36,7 @@ interface Props {
   history?: MoiminCloudRepository;
   summaryResumable?: boolean;
   sharedAppointment?: boolean;
+  locationSharing?: boolean;
   places?: Place[];
   onOpenPlace?: (place: Place) => void;
   onOpenPlaceProposal?: (messageId: string) => void;
@@ -38,7 +44,7 @@ interface Props {
   messages: TogetherMessage[]; notices: TogetherNotice[]; highlight: string; canManage: boolean; error: string;
   onSummary: (unreadAfter?: string) => void; onSource: (id: string) => void; onClearHighlight: () => void;
   onNotice: (body?: string) => void; onReport: (id: string) => void; onNavigate: (route: string) => void;
-  onRead: () => boolean; onSend: (body: string, stickerId?: string, replyToMessageId?: string, mentions?: ChatMemberMention[]) => boolean | Promise<boolean>;
+  onRead: () => boolean; onSend: (body: string, stickerId?: string, replyToMessageId?: string, mentions?: ChatMemberMention[], sharedLocation?: ChatSharedLocation) => boolean | Promise<boolean>; onAttach?: (upload: ChatAttachmentUpload, replyTo?: string) => boolean | Promise<boolean>;
   onReaction: (messageId: string, emoji: string) => void;
   onAssistant?: () => void;
   onPersonalRoute?: () => void;
@@ -62,7 +68,7 @@ interface Props {
 }
 
 /** Room-scoped interaction only. Opening/searching never advances the read cursor. */
-export default function ChatWorkspace({ draftMemory, history, searchMemory, summaryResumable = false, sharedAppointment = false, places, onOpenPlace, onOpenPlaceProposal, state, userId, group, activity, roomId, messages, highlight, canManage, error, onSummary, onSource, onClearHighlight, onNotice, onReport, onNavigate, onRead, onSend, onReaction, onAssistant, onPersonalRoute, onVisitGuide, onTool, onVotePoll, onClosePoll, onConfirmPoll, onEditPoll, onApplyPollToActivity, onParticipation, onToggleTask, onToggleMute, onBack, onOpenView, onManage, onResources, onMemberProfile, onEditOwnProfile, onCheckReply }: Props) {
+export default function ChatWorkspace({ draftMemory, history, searchMemory, summaryResumable = false, sharedAppointment = false, locationSharing = true, places, onOpenPlace, onOpenPlaceProposal, state, userId, group, activity, roomId, messages, highlight, canManage, error, onSummary, onSource, onClearHighlight, onNotice, onReport, onNavigate, onRead, onSend, onAttach, onReaction, onAssistant, onPersonalRoute, onVisitGuide, onTool, onVotePoll, onClosePoll, onConfirmPoll, onEditPoll, onApplyPollToActivity, onParticipation, onToggleTask, onToggleMute, onBack, onOpenView, onManage, onResources, onMemberProfile, onEditOwnProfile, onCheckReply }: Props) {
   const readOnlyReason = chatReadOnlyReason(group, activity, sharedAppointment);
   const canWrite = !readOnlyReason;
   const sending = useRef(false);
@@ -102,6 +108,9 @@ export default function ChatWorkspace({ draftMemory, history, searchMemory, summ
   const [viewOpen, setViewOpen] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [attachmentOpen, setAttachmentOpen] = useState(false);
+  const [locationShareOpen, setLocationShareOpen] = useState(false);
+  const [locationMessageId, setLocationMessageId] = useState('');
   const [mentionOpen, setMentionOpen] = useState(false);
   const [fontSize, setFontSize] = useState(14);
   const [emojiOpen, setEmojiOpen] = useState(false);
@@ -161,6 +170,7 @@ export default function ChatWorkspace({ draftMemory, history, searchMemory, summ
   const hasEntity = (message: TogetherMessage) => message.entity !== undefined;
   const placeProposalFor = (message: TogetherMessage) => readChatPlaceProposal(state, userId, roomId, message, places ?? []);
   const messageText = (message: TogetherMessage) => {
+    if (isChatSharedLocation(message.sharedLocation)) return chatSharedLocationBody(message.sharedLocation);
     const proposal = placeProposalFor(message);
     if (proposal) return [proposal.name, proposal.area].filter(Boolean).join(' · ');
     if (!hasEntity(message)) return message.body || getChatSticker(message.stickerId)?.label || '메시지';
@@ -171,6 +181,23 @@ export default function ChatWorkspace({ draftMemory, history, searchMemory, summ
   const unread = sorted.filter(item => item.authorId !== userId && (!boundary || item.createdAt > boundary));
   const shown = sorted;
   const reply = sorted.find(item => item.id === replyId);
+  const locationMessage = sorted.find(item => item.id === locationMessageId);
+  const openedLocation = isChatSharedLocation(locationMessage?.sharedLocation) ? locationMessage.sharedLocation : undefined;
+  const sendLocation = async (location: ChatSharedLocation) => {
+    if (!canWrite || sending.current || replyId && !reply) return false;
+    sending.current = true;
+    setSendBusy(true);
+    try {
+      const ok = await onSend(chatSharedLocationBody(location), undefined, replyId || undefined, undefined, location);
+      if (ok) {
+        setLocationShareOpen(false);
+        if (replyId && composerRef.current.replyToMessageId === replyId) setReplyId('');
+        pendingOwnSendScroll.current = true;
+        latest();
+      }
+      return ok;
+    } finally { sending.current = false; setSendBusy(false); }
+  };
   const context = selectChatChromeContext(state, userId, group.id, activity?.id);
   const { notices, messages: activeCards, pollCount, taskCount, challengeCount } = context;
   const contextLabels = [notices.length ? `공지 ${notices.length}` : '', pollCount ? `투표 ${pollCount}` : '', taskCount ? `준비 ${taskCount}` : '', challengeCount ? `챌린지 ${challengeCount}` : ''].filter(Boolean);
@@ -334,6 +361,7 @@ export default function ChatWorkspace({ draftMemory, history, searchMemory, summ
   useEffect(() => {
     if (canWrite) return;
     setAddOpen(false);
+    setLocationShareOpen(false);
     setEmojiOpen(false);
     setMentionOpen(false);
     setInputFocused(false);
@@ -393,6 +421,7 @@ export default function ChatWorkspace({ draftMemory, history, searchMemory, summ
         const selected = selectedMessage === message.id;
         const messageSticker = getChatSticker(message.stickerId);
         const proposal = placeProposalFor(message);
+        const sharedLocation = isChatSharedLocation(message.sharedLocation) ? message.sharedLocation : undefined;
         const timeLabel = new Date(message.createdAt).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit' });
         const time = <time dateTime={message.createdAt}>{timeLabel}</time>;
         const toolsButton = <button type="button" id={`tg-message-select-${message.id}`} className={mine ? 'tg-own-message-time' : 'tg-message-access-tools'}
@@ -412,9 +441,9 @@ export default function ChatWorkspace({ draftMemory, history, searchMemory, summ
               <div className="tg-message-content">
                 {message.replyToMessageId && <button type="button" className="tg-quoted-message" disabled={!original} onClick={() => original && onSource(original.id)}><strong>{original ? `${roomMemberName(original.authorId)}에게 답장` : '원문을 확인할 수 없는 답장'}</strong><span>{original ? messageText(original) : '삭제되었거나 이 방에서 볼 수 없는 원문이에요.'}</span></button>}
                 {hasEntity(message) ? <ChatEntityCard entity={readChatEntity(state, userId, roomId, message)} places={places} onOpenPlace={onOpenPlace} state={state} userId={userId} onVotePoll={onVotePoll} onClosePoll={onClosePoll} onConfirmPoll={onConfirmPoll} onEditPoll={onEditPoll} onApplyPollToActivity={onApplyPollToActivity} onToggleTask={onToggleTask} onOpenEntity={(type, id) => onParticipation?.(type === 'GAME' ? 'games' : 'challenges', id)} onNavigate={onNavigate}/> :
-                  <SwipeReply className={proposal ? 'tg-proposal-surface' : undefined} enabled={canWrite && canReplyToMessage(state, userId, roomId, message.id)} resetKey={`${userId}:${roomId}:${message.id}`} onReply={() => beginReply(message.id)} onLongPress={() => selectMessage(message.id, false)}>
-                    <div data-swipe-reply-surface data-message-id={message.id} className={`tg-message-select${proposal ? ' tg-message-select--proposal' : message.body ? '' : ' tg-message-select-sticker'}`} onClick={() => selectMessage(message.id)}>
-                      {proposal ? <ChatPlaceProposalCard proposal={proposal}/> : <>
+                  <SwipeReply className={proposal || sharedLocation ? 'tg-proposal-surface' : undefined} enabled={canWrite && canReplyToMessage(state, userId, roomId, message.id)} resetKey={`${userId}:${roomId}:${message.id}`} onReply={() => beginReply(message.id)} onLongPress={() => selectMessage(message.id, false)}>
+                    <div data-swipe-reply-surface data-message-id={message.id} className={`tg-message-select${sharedLocation ? ' tg-message-select--location' : proposal ? ' tg-message-select--proposal' : message.body ? '' : ' tg-message-select-sticker'}`} onClick={() => selectMessage(message.id)}>
+                      {message.attachment ? <ChatAttachmentCard item={message.attachment}/> : sharedLocation ? <ChatSharedLocationCard location={sharedLocation} onOpen={() => { closeMessageActions(); setLocationMessageId(message.id); }}/> : proposal ? <ChatPlaceProposalCard proposal={proposal}/> : <>
                         <span id={`tg-message-body-${message.id}`} className="tg-message-body">{message.body ? renderMessageBody(message) : !messageSticker || messageSticker.svg ? <span className="ui-sr-only">{messageSticker?.label || '메시지'}</span> : null}</span>
                         {messageSticker && <><img data-swipe-reply-sticker className="tg-chat-sticker" src={messageSticker.src} alt={messageSticker.svg ? `이모티콘: ${messageSticker.label}` : ''}/>{!messageSticker.svg && <span className="tg-chat-sticker-label">{messageSticker.label}</span>}</>}
                       </>}
@@ -435,7 +464,7 @@ export default function ChatWorkspace({ draftMemory, history, searchMemory, summ
       })}
     </div>
     {activeMessage && <ChatMessageActions id={`tg-message-actions-${activeMessage.id}`} author={activeMessage.authorId === userId ? '내' : roomMemberName(activeMessage.authorId)} anchor={document.getElementById(`tg-message-${activeMessage.id}`)?.querySelector<HTMLElement>('.tg-message-select') || document.getElementById(`tg-message-select-${activeMessage.id}`)} boundary={workspace.current}
-      canReply={canWrite && canReplyToMessage(state, userId, roomId, activeMessage.id)} canReact={canWrite} canMention={canWrite && selectChatMentionCandidates(state, userId, roomId).some(item => item.userId === activeMessage.authorId)} canCopy={!hasEntity(activeMessage) && Boolean(activeMessage.body.trim())} canReport={activeMessage.authorId !== userId} canNotice={canWrite && canManage && !hasEntity(activeMessage) && Boolean(activeMessage.body.trim())}
+      canReply={canWrite && canReplyToMessage(state, userId, roomId, activeMessage.id)} canReact={canWrite} canMention={canWrite && selectChatMentionCandidates(state, userId, roomId).some(item => item.userId === activeMessage.authorId)} canCopy={!hasEntity(activeMessage) && Boolean(activeMessage.body.trim())} canReport={activeMessage.authorId !== userId} canNotice={canWrite && canManage && !hasEntity(activeMessage) && !activeMessage.sharedLocation && Boolean(activeMessage.body.trim())}
       activeReactions={Object.entries(activeMessage.reactions || {}).filter(([, ids]) => ids.includes(userId)).map(([emoji]) => emoji)}
       onReply={() => beginReply(activeMessage.id)} onReaction={emoji => { if (!canWrite) return; onReaction(activeMessage.id, emoji); closeMessageActions(true); }} onMention={() => chooseMention(activeMessage.authorId, false)} onCopy={() => void copyMessage(activeMessage)} onReport={() => { closeMessageActions(); onReport(activeMessage.id); }} onNotice={() => { closeMessageActions(); onNotice(activeMessage.body); }} onClose={closeMessageActions}/>}
     {interactionFeedback && <div className={`tg-chat-feedback${interactionFeedback.error ? ' is-error' : ''}`} role={interactionFeedback.error ? 'alert' : 'status'}>{interactionFeedback.text}<button type="button" aria-label="메시지 안내 닫기" onClick={() => setInteractionFeedback(undefined)}><X size={16}/></button></div>}
@@ -508,6 +537,8 @@ export default function ChatWorkspace({ draftMemory, history, searchMemory, summ
     </div></BottomSheet>}
     {searchOpen && <ChatSearchPanel paged={Boolean(history)} context={draftContext} memory={currentSearchMemory} onClose={() => setSearchOpen(false)} onSource={onSource}/> }
     {canWrite && addOpen && <BottomSheet title="대화에 추가" description={activity?.title || group.name} onClose={() => setAddOpen(false)}><div className="tg tg-room-options">
+      {onAttach && <button type="button" onClick={() => { setAddOpen(false); setAttachmentOpen(true); }}><FolderOpen size={18}/><span>사진·영상·문서 보내기</span><ChevronRight size={17}/></button>}
+      {locationSharing && <button type="button" onClick={() => { setAddOpen(false); setEmojiOpen(false); setLocationShareOpen(true); }}><MapPin size={18}/><span>지도·위치 공유</span><ChevronRight size={17}/></button>}
       {activity && onPersonalRoute && <button type="button" onClick={() => { setAddOpen(false); onPersonalRoute(); }}><MapPin size={18}/><span>내 참여 구간·변경 확인</span><ChevronRight size={17}/></button>}
       {activity && onVisitGuide && <button type="button" onClick={() => { setAddOpen(false); onVisitGuide(); }}><ListChecks size={18}/><span>입구·주차·방문 안내</span><ChevronRight size={17}/></button>}
       {onParticipation && <section className="tg-room-participation" aria-label="함께 정하고 즐기기"><h3>함께 정하고 즐기기</h3><div>{([['poll', '투표', BarChart3], ['games', '함께 놀기', Dices], ['challenges', '챌린지', Trophy]] as const).map(([id, label, Icon]) => <button type="button" key={id} onClick={() => { setAddOpen(false); onParticipation(id); }}><Icon size={23}/><span>{label}</span></button>)}</div></section>}
@@ -521,6 +552,9 @@ export default function ChatWorkspace({ draftMemory, history, searchMemory, summ
       <button type="button" onClick={() => { setAddOpen(false); setMemberQuery(''); setMentionOpen(true); }}><span aria-hidden="true">@</span>멤버 태그</button>
       {canManage && <button type="button" onClick={() => { setAddOpen(false); onNotice(); }}><Bell size={18}/>공지 작성</button>}
     </div></BottomSheet>}
+    {canWrite && attachmentOpen && onAttach && <BottomSheet title="파일 보내기" description={activity?.title || group.name} onClose={() => setAttachmentOpen(false)}><ChatAttachmentPanel onSend={async upload => { const ok = await onAttach(upload, replyId || undefined); if (ok) { setAttachmentOpen(false); setReplyId(''); } return ok; }}/></BottomSheet>}
+    {canWrite && locationSharing && locationShareOpen && <BottomSheet title="지도·위치 공유" description={activity?.title || group.name} onClose={() => setLocationShareOpen(false)}><ChatLocationSharePanel userId={userId} places={places ?? []} region={group.region} onShare={sendLocation}/></BottomSheet>}
+    {openedLocation && <BottomSheet title="지도·길찾기" description={openedLocation.name} onClose={() => setLocationMessageId('')}><ChatSharedLocationDetail location={openedLocation}/></BottomSheet>}
     {viewOpen && <BottomSheet title="화면·대화방 이동" description={activity ? `${group.name} 안의 ${activity.title}` : group.name} onClose={() => setViewOpen(false)}><div className="tg tg-room-options">
       <nav className="tg-chat-view-menu" aria-label={activity ? '이 약속 안에서 이동' : '이 모임 안에서 이동'}>{chatViewOptions(activity).map(item => <button type="button" key={item.id} aria-current={item.id === 'chat' ? 'page' : undefined} onClick={() => { setViewOpen(false); if (item.id !== 'chat') { if (onOpenView) onOpenView(item.id); else onNavigate(activity ? `activity-${activity.id}` : `group-${group.id}`); } }}>{item.label}{item.id === 'chat' ? <Check size={16}/> : <ChevronRight size={16}/>}</button>)}</nav>
       {roomOptions.length > 1 && <label>이 모임 안에서 대화방 이동<select value={roomRoute} onChange={event => { setViewOpen(false); onNavigate(event.target.value); }}>{roomOptions.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>}

@@ -2,6 +2,7 @@ import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
+import { chatStickerPickerPacks, chatStickers, getChatStickerTheme, emojiCategories } from '../web/src/together/chatExpressions.ts';
 
 // Bundle the same pure TS selectors as the web app at build time. Only local
 // raster files and JSON are exported, never a web entry point or JS bundle.
@@ -110,11 +111,19 @@ async function exportAssets(destination, config) {
     const coords = destination && api.directionsCoordinates(destination);
     if (coords) Object.assign(activity, coords, { address: destination.address });
   }
+  // Every received sticker ID needs its original art, including empty account-only workspaces.
+  // The four original vector packs have transparent bitmap exports for Android Views.
+  const stickers = chatStickers.map(sticker => {
+    const file = `media/stickers/${sticker.id}.${sticker.svg ? 'png' : 'webp'}`;
+    const source = sticker.svg ? fromRoot(`android-native/sticker-art/vector/${sticker.id}.png`) : fileURLToPath(sticker.src);
+    imagePaths.set(file, source);
+    return { id: sticker.id, pack: sticker.pack, label: sticker.label, image: file,
+      caption: !sticker.svg, theme: getChatStickerTheme(sticker) };
+  });
+  const stickerIndex = new Map(stickers.map(sticker => [sticker.id, sticker]));
   for (const message of state.messages) {
-    if (!/^redcap-[a-z-]+$/.test(message.stickerId ?? '')) continue;
-    const file = message.stickerId.slice('redcap-'.length) + '.webp';
-    message.stickerImage = 'media/stickers/' + file;
-    imagePaths.set(message.stickerImage, fromRoot('web/src/together/sticker-art/red-cap/' + file));
+    const sticker = stickerIndex.get(message.stickerId);
+    if (sticker) message.stickerImage = sticker.image;
   }
   state.messages.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const seed = { viewerId, viewerName, today: api.koreaDay(), exportedAt: new Date().toISOString(), ...state, places,
@@ -130,6 +139,7 @@ async function exportAssets(destination, config) {
   };
   // Include attribution for every bundled source, excluding unused originals.
   const payload = JSON.parse(JSON.stringify(seed, relativeUrl));
+  const stickerCatalog = JSON.parse(JSON.stringify({ packs: chatStickerPickerPacks, stickers, emojiCategories }, relativeUrl));
   payload.photoSources = api.photoSources.filter(row => used.has(row.image.replace(/^\//, '')))
     .map(row => ({ ...row, image: row.image.replace(/^\//, '') }));
   await mkdir(destination, { recursive: true });
@@ -139,7 +149,7 @@ async function exportAssets(destination, config) {
     await copyFile(imagePaths.get(path), output);
   }
   const json = (file, data) => writeFile(resolve(destination, file), JSON.stringify(data) + '\n', 'utf8');
-  await Promise.all([json('public-config.json', config), json('seed.json', payload)]);
+  await Promise.all([json('public-config.json', config), json('seed.json', payload), json('stickers.json', stickerCatalog)]);
   console.log('Native seed: %d groups, %d appointments, %d messages, %d posts, %d places, %d local images.',
     state.groups.length, state.activities.length, state.messages.length, state.posts.length, places.length, used.size);
 }

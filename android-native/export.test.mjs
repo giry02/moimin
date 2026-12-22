@@ -20,6 +20,7 @@ execFileSync(process.execPath, [command, assets], {
 });
 const read = file => JSON.parse(readFileSync(join(assets, file), 'utf8'));
 const seed = read('seed.json');
+const stickerCatalog = read('stickers.json');
 const find = (key, id) => seed[key].find(row => row.id === id);
 
 test('exports only review identity, explicitly public map settings and offline media', () => {
@@ -31,10 +32,10 @@ test('exports only review identity, explicitly public map settings and offline m
   const actual = readdirSync(assets, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile());
   const all = new Set(actual.map(item => join(item.parentPath, item.name).slice(assets.length + 1).replaceAll('\\', '/')));
   for (const path of all) {
-    assert.ok(raster.test(path) || ['seed.json', 'public-config.json'].includes(path), path);
+    assert.ok(raster.test(path) || ['seed.json', 'public-config.json', 'stickers.json'].includes(path), path);
   }
   const used = new Set();
-  JSON.stringify(seed, (key, value) => {
+  JSON.stringify([seed, stickerCatalog], (key, value) => {
     if (value && ['cover', 'image', 'avatar', 'url', 'stickerImage'].includes(key)) {
       assert.match(value, raster);
       assert.ok(all.has(value), value);
@@ -42,8 +43,13 @@ test('exports only review identity, explicitly public map settings and offline m
     }
     return value;
   });
-  assert.equal(used.size + 2, all.size);
+  assert.equal(used.size + 3, all.size);
   assert.ok(seed.photoSources.every(row => row.author && row.license && row.licenseUrl));
+  assert.equal(stickerCatalog.packs.length, 13);
+  assert.equal(stickerCatalog.stickers.length, 385);
+  for (const pack of stickerCatalog.packs) {
+    assert.ok(stickerCatalog.stickers.some(item => item.id === pack.coverId && item.pack === pack.id));
+  }
   assert.ok([...seed.groups, ...seed.activities].every(row => row.cover));
 });
 
@@ -106,6 +112,7 @@ test('account-only exports omit the demo workspace and keep the real catalog', (
       assert.deepEqual(data[field], []);
     }
     assert.equal(data.places.length, seed.places.length);
+    assert.deepEqual(JSON.parse(readFileSync(join(accountAssets, 'stickers.json'), 'utf8')), stickerCatalog);
     assert.deepEqual(exportAccount('account', 'https://api.example.org/'), {
       apiOrigin: 'https://api.example.org', accountOnly: true,
     });

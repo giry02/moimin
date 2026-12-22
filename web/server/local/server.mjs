@@ -317,6 +317,7 @@ export function createLocalApi(options={}) {
     const actor=req.headers['x-moimin-actor'];
     if(actor!==undefined) check(actor===uid,401,'ACCOUNT_CHANGED');
     if(cloud && uid) await maintain();
+    if(path==='/api/visit-guide' && !post) { consume('public-guide:'+peer,30);res.end(JSON.stringify(groups.publicGuide(url.searchParams.get('token'))));return; }
     if(path.startsWith('/api/account/')) {
       await auth.handle(req,res,path,post?await bodyOf(req,16384):undefined);
       if (res.localsAccountSessionsRevokedUserId) {
@@ -334,6 +335,9 @@ export function createLocalApi(options={}) {
     if(path.startsWith('/api/media/') && !post) {
       const {mime,data}=await groups.media(path.slice(11),uid);
       res.setHeader('Content-Type',mime);
+      res.setHeader('X-Content-Type-Options','nosniff');
+      res.setHeader('Cache-Control','private, no-store');
+      if(mime==='application/pdf')res.setHeader('Content-Disposition','attachment');
       if(mime==='video/mp4') {
         res.setHeader('Accept-Ranges','bytes');
         const range=albumVideoRange(req.headers.range,data.length);

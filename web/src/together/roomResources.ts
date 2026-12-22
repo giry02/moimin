@@ -12,6 +12,8 @@ export function selectRoomResources(state: TogetherState, userId: string, groupI
   const memberIds = [...new Set(group.memberIds)].filter(id => !group.blockedMemberIds?.includes(id) && state.members.some(member => member.id === id));
   const participantIds = activity ? memberIds.filter(id => activity.participants[id] === 'JOINED') : [];
   const media = newest(state.media.filter(scope)), posts = newest(state.posts.filter(scope));
+  const roomId=activityId ? roomIdForActivity(activityId) : roomIdForGroup(groupId);
+  const attachments=newest(state.messages.filter(message=>message.roomId===roomId&&!message.deleted&&message.attachment));
   const photos = [
     ...media.filter(item => item.kind === 'PHOTO' && isSafeTogetherImageUrl(item.url)).map(item => ({ id: `media:${item.id}`, recordId: item.id, source: 'MEDIA' as const, url: item.url, caption: item.caption, createdAt: item.createdAt })),
     ...posts.flatMap(post => (post.attachments || []).filter(item => isSafeTogetherImageUrl(item.url)).map(item => ({ id: `post:${post.id}:${item.id}`, recordId: post.id, source: 'POST' as const, url: item.url, caption: item.caption || post.title, createdAt: post.createdAt }))),
@@ -25,7 +27,7 @@ export function selectRoomResources(state: TogetherState, userId: string, groupI
       .map(({ id, groupId, activityId, title, body, createdAt }) => ({ id, groupId, activityId, title, body, createdAt })));
   }
   return { group, activity, roomId: activityId ? roomIdForActivity(activityId) : roomIdForGroup(groupId),
-    media, posts, photos: uniquePhotos, notices: newest(notices), polls: newest(state.polls.filter(scope)),
+    media, posts, attachments, photos: uniquePhotos, notices: newest(notices), polls: newest(state.polls.filter(scope)),
     tasks: state.tasks.filter(scope), games: newest((state.games || []).filter(scope)), challenges: (state.challenges || []).filter(scope),
     activities: activity ? [activity] : state.activities.filter(item => item.groupId === groupId), memberIds, participantIds };
 }

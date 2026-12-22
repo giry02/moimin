@@ -1,10 +1,11 @@
 import { put, get, del, list, BlobNotFoundError } from '@vercel/blob';
 import { MAX_ALBUM_VIDEO_BYTES, isAlbumMp4 } from '../local/album-video.mjs';
+import { MAX_CHAT_ATTACHMENT_BYTES } from '../../src/together/chatAttachments.ts';
 
 const prefix = 'objects/';
 const mediaId = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const imageTypes = new Set(['image/jpeg','image/png','image/webp']);
-const mediaLimit = mime => mime === 'video/mp4' ? MAX_ALBUM_VIDEO_BYTES : imageTypes.has(mime) ? 5*1024*1024 : 0;
+const mediaLimit = mime => mime === 'video/mp4' ? MAX_ALBUM_VIDEO_BYTES : mime === 'application/pdf' ? MAX_CHAT_ATTACHMENT_BYTES : imageTypes.has(mime) ? 5*1024*1024 : 0;
 
 function pathname(key) {
   if (typeof key !== 'string' || !mediaId.test(key)) throw new Error('Invalid media object ID');
@@ -24,7 +25,7 @@ export function createVercelMediaStorage({token=process.env.BLOB_READ_WRITE_TOKE
     async put(key,data,mime) {
       const path = pathname(key);
       if (!(data instanceof Uint8Array) || !data.length || data.length>mediaLimit(mime)
-          || mime==='video/mp4' && !isAlbumMp4(Buffer.from(data)))
+          || mime==='video/mp4' && !isAlbumMp4(Buffer.from(data)) || mime==='application/pdf' && Buffer.from(data.subarray(0,5)).toString()!=='%PDF-')
         throw new Error('Invalid media object');
       try {
         const blob = await client.put(path,data,{...params(),access:'private',addRandomSuffix:false,allowOverwrite:false,contentType:mime});

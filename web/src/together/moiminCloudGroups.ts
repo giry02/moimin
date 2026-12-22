@@ -2,9 +2,21 @@ import { isLocalBackend } from '../localBackend.ts';
 import { reportDataMode } from '../reportSample.ts';
 import { getSpotlogSupabase, isSpotlogSupabaseConfigured, parseSpotlogSupabasePublicSettings } from '../supabaseClient.ts';
 import { isChatStickerId } from './chatExpressionContract.ts';
+import { chatSharedLocationBody, isChatSharedLocation } from './chatSharedLocation.ts';
+import { attachmentLabel, isChatAttachment } from './chatAttachments.ts';
+import { isTogetherDecision } from './meetingDecision.ts';
+import { isTogetherPersonalRoute } from './personalRoutes.ts';
+import { isTogetherVisitGuide } from './visitGuides.ts';
+import type { TogetherSharedJournal } from './model';
+import type { TogetherDecision } from './decisionTypes';
+import type { TogetherPersonalRoute } from './personalRouteTypes';
+import type { TogetherVisitGuide } from './visitGuideTypes';
+import { isTogetherPlaceFeedback, isTogetherPlaceMenu } from './businessAssessments.ts';
+import type { TogetherPlaceFeedback, TogetherPlaceMenu } from './businessAssessmentTypes';
+import { isChatPlaceProposalReference } from './placeProposal.ts';
 import { ALLOWED_MESSAGE_REACTIONS } from './chatActions.ts';
 import { isChatMemberMentions } from './chatMentions.ts';
-import { isSafeTogetherImageUrl, isTogetherPhotoAttachments } from './contentMedia.ts';
+import { isSafeTogetherImageUrl, isTogetherPhotoAttachments, isPublicReviewPreview } from './contentMedia.ts';
 import { roomIdForGroup, roomIdForActivity, type GroupDiscoveryProfile, type GroupPublicActivitySnapshot, type TogetherActivity, type TogetherApplication, type TogetherGroup, type TogetherMember, type TogetherMessage, type TogetherMedia, type TogetherPhotoAttachment, type TogetherPoll, type TogetherPost, type TogetherState, type TogetherTask } from './model.ts';
 import { isTogetherState, type TogetherRepository } from './repository.ts';
 import { isTogetherPollFields } from './polls.ts';
@@ -14,10 +26,10 @@ import { isChatEntityReference } from './chatEntities.ts';
 import { canUseRoomProfiles } from './roomIdentity.ts';
 import { isGroupJoinDraft, isGroupJoinFields } from './groupJoining.ts';
 
-export type MoiminGroupAction = 'create-group' | 'edit-group' | 'create-invite' | 'accept-invite' | 'revoke-invite' | 'publish' | 'unpublish' | 'transfer' | 'set-role' | 'leave' | 'join' | 'withdraw' | 'approve' | 'decline' | 'block' | 'unblock' | 'send' | 'delete-message' | 'avatar';
+export type MoiminGroupAction = 'create-group' | 'edit-group' | 'create-invite' | 'accept-invite' | 'revoke-invite' | 'publish' | 'unpublish' | 'transfer' | 'set-role' | 'leave' | 'join' | 'withdraw' | 'approve' | 'decline' | 'block' | 'unblock' | 'withdraw-public-review' | 'send' | 'delete-message' | 'avatar';
 import { isTemporaryRoomSettings } from './temporaryRooms.ts';
 
-export type MoiminWorkspaceAction = 'create-standalone' | 'close-temporary' | 'restore-temporary' | 'create-appointment' | 'edit-appointment' | 'appointment-status' | 'repeat-appointment' | 'waitlist' | 'group-place' | 'activity-place' | 'send' | 'message-reaction' | 'rsvp' | 'arrival' | 'post' | 'comment' | 'like' | 'album-photo' | 'album-comment' | 'create-poll' | 'edit-poll' | 'vote-poll' | 'close-poll' | 'confirm-poll' | 'apply-poll' | 'create-task' | 'task-completion' | 'create-game' | 'rerun-game' | 'create-challenge' | 'join-challenge' | 'leave-challenge' | 'certify-challenge' | 'close-challenge';
+export type MoiminWorkspaceAction = 'decision-create' | 'decision-respond' | 'decision-apply' | 'personal-route-save' | 'personal-route-remove' | 'personal-route-acknowledge' | 'visit-guide-save' | 'visit-guide-publish' | 'visit-guide-revoke' | 'journal-share' | 'journal-withdraw' | 'create-standalone' | 'close-temporary' | 'restore-temporary' | 'create-appointment' | 'edit-appointment' | 'appointment-status' | 'repeat-appointment' | 'waitlist' | 'group-place' | 'activity-place' | 'send' | 'message-reaction' | 'rsvp' | 'arrival' | 'post' | 'comment' | 'like' | 'album-photo' | 'album-comment' | 'create-poll' | 'edit-poll' | 'vote-poll' | 'close-poll' | 'confirm-poll' | 'apply-poll' | 'create-task' | 'task-completion' | 'create-game' | 'rerun-game' | 'create-challenge' | 'join-challenge' | 'leave-challenge' | 'certify-challenge' | 'close-challenge';
 type RpcName = 'moimin_group_feed' | 'moimin_group_command' | 'moimin_workspace_feed' | 'moimin_workspace_command' | 'moimin_board_photos' | 'moimin_history' | 'moimin_group_invite';
 export type HistoryKind = 'messages' | 'posts';
 const pageSize = 30;
@@ -98,8 +110,10 @@ interface WorkspacePost extends TogetherPost { photoCount: number; previewPhoto?
 interface WorkspaceFeed {
   media: TogetherMedia[]; activities: TogetherActivity[]; posts: WorkspacePost[]; messages: TogetherMessage[];
   tasks: TogetherTask[]; polls: TogetherPoll[]; games: TogetherGame[]; challenges: TogetherChallenge[];
+  decisions: TogetherDecision[]; personalRoutes: TogetherPersonalRoute[]; visitGuides: TogetherVisitGuide[]; sharedJournals: TogetherSharedJournal[];
+  placeFeedback: TogetherPlaceFeedback[]; placeMenus: TogetherPlaceMenu[];
 }
-const emptyWorkspace: WorkspaceFeed = { media: [], activities: [], posts: [], messages: [], tasks: [], polls: [], games: [], challenges: [] };
+const emptyWorkspace: WorkspaceFeed = { media: [], activities: [], posts: [], messages: [], tasks: [], polls: [], games: [], challenges: [], decisions: [], personalRoutes: [], visitGuides: [], sharedJournals: [], placeFeedback: [], placeMenus: [] };
 
 function publicImage(value: unknown): string {
   if (typeof value !== 'string' || value.length > 1000) return '';
@@ -154,7 +168,12 @@ function readMessage(value: unknown, roomId: string): TogetherMessage {
     if (ALLOWED_MESSAGE_REACTIONS.some(value => value === emoji) && Array.isArray(actors) && actors.every(uuid)) reactions[emoji] = actors;
   }
   const entity = isChatEntityReference(value.entity) && ['POLL','TASK','GAME','CHALLENGE'].includes(value.entity.type) && id(value.entity.id) ? value.entity : undefined;
+  const placeProposal = isChatPlaceProposalReference(value.placeProposal) ? value.placeProposal : undefined;
+  const sharedLocation = !stickerId && !entity && !placeProposal && isChatSharedLocation(value.sharedLocation) && body === chatSharedLocationBody(value.sharedLocation)
+    && value.mentions === undefined ? value.sharedLocation : undefined;
+  const attachment = !stickerId && !entity && !placeProposal && !sharedLocation && !value.mentions && isChatAttachment(value.attachment) && body === attachmentLabel(value.attachment) ? value.attachment : undefined;
   return { ...message, body, ...(stickerId ? { stickerId } : {}), ...(entity ? { entity } : {}),
+    ...(placeProposal ? { placeProposal } : {}), ...(sharedLocation ? { sharedLocation } : {}), ...(attachment ? { attachment } : {}),
     ...(value.replyToMessageId ? { replyToMessageId: value.replyToMessageId } : {}),
     ...(Object.keys(reactions).length ? { reactions } : {}),
     ...(isChatMemberMentions(body, value.mentions, roomId) ? { mentions: value.mentions } : {}) };
@@ -194,7 +213,7 @@ function readWorkspace(value: unknown, activityId?: string, previews = false, gr
   }
   const media = value.media ?? [];
   if (!Array.isArray(media) || media.length > 60 || media.some(item => !object(item) || !uuid(item.id)
-    || !uuid(item.authorId) || !id(item.groupId) || item.kind !== 'PHOTO' || item.url !== '/api/media/' + item.id
+    || !uuid(item.authorId) || !id(item.groupId) || !['PHOTO','VIDEO'].includes(String(item.kind)) || item.url !== '/api/media/' + item.id
     || !timestamp(item.createdAt) || activityId && item.activityId !== activityId)) return fail();
   const matchesScope = (row: unknown): row is Record<string, unknown> => Boolean(object(row) && id(row.id) && id(row.groupId)
     && (!groupId || row.groupId === groupId) && (!row.activityId || id(row.activityId))
@@ -219,7 +238,15 @@ function readWorkspace(value: unknown, activityId?: string, previews = false, gr
     || games.some(game => !matchesScope(game) || !isTogetherGame(game))) return fail();
   if (!Array.isArray(challenges) || challenges.length > 200 || !groupId && !activityId && challenges.length
     || challenges.some(challenge => !matchesScope(challenge) || !isTogetherChallenge(challenge))) return fail();
-  return { activities, posts, messages, media, tasks, polls, games, challenges };
+  const scoped = (row: {groupId: string; activityId?: string}) => Boolean(groupId && row.groupId === groupId && (!activityId || row.activityId === activityId) || activityId && row.activityId === activityId && activities.some(activity => activity.groupId === row.groupId));
+  const decisions = value.decisions ?? [], personalRoutes = value.personalRoutes ?? [], visitGuides = value.visitGuides ?? [], sharedJournals = value.sharedJournals ?? [];
+  if (!Array.isArray(decisions) || decisions.length > 1000 || decisions.some(row => !isTogetherDecision(row) || !scoped(row))
+    || !Array.isArray(personalRoutes) || personalRoutes.length > 1000 || personalRoutes.some(row => !isTogetherPersonalRoute(row) || !scoped(row))
+    || !Array.isArray(visitGuides) || visitGuides.length > 150 || visitGuides.some(row => !isTogetherVisitGuide(row) || !scoped(row))
+    || !Array.isArray(sharedJournals) || sharedJournals.length > 1000 || sharedJournals.some(row => !object(row) || !id(row.id) || !id(row.groupId) || !scoped(row as unknown as TogetherSharedJournal))) return fail();
+  const placeFeedback=value.placeFeedback??[],placeMenus=value.placeMenus??[];
+  if(!Array.isArray(placeFeedback)||placeFeedback.length>300||placeFeedback.some(row=>!isTogetherPlaceFeedback(row)||!scoped(row))||!Array.isArray(placeMenus)||placeMenus.length>300||placeMenus.some(row=>!isTogetherPlaceMenu(row)||!scoped(row)))return fail();
+  return { activities, posts, messages, media, tasks, polls, games, challenges, decisions, personalRoutes, visitGuides, sharedJournals, placeFeedback, placeMenus };
 }
 
 function readFeed(data: unknown, actorId: string, groupId?: string, previews = false): CloudGroup[] {
@@ -265,7 +292,8 @@ function readFeed(data: unknown, actorId: string, groupId?: string, previews = f
         ...(interestPlaceIds ? { interestPlaceIds } : {}),
         ...(isGroupJoinFields(value.joinFields) ? { joinFields: value.joinFields } : {}),
         blockedMemberIds: canManage && Array.isArray(value.blockedMemberIds) ? value.blockedMemberIds.filter(uuid) : [],
-        publicMemberCount: Number(value.memberCount) } };
+        publicMemberCount: Number(value.memberCount),
+        publicReviews: value.published && Array.isArray(value.publicReviews) ? value.publicReviews.filter(isPublicReviewPreview).slice(0,6) : [] } };
   });
 }
 
@@ -402,14 +430,14 @@ function project(base: TogetherState, rows: Iterable<CloudGroup>, knownGroupIds:
     posts: [...base.posts.filter(item => retained(item.groupId)), ...workspace.posts.filter(post => memberGroups.has(post.groupId))],
     media: [...base.media.filter(item => retained(item.groupId)), ...workspace.media.filter(item => memberGroups.has(item.groupId))],
     invites: base.invites.filter(item => !item.groupId || retained(item.groupId)),
-    sharedJournals: base.sharedJournals.filter(item => retained(item.groupId)),
+    sharedJournals: [...base.sharedJournals.filter(item => retained(item.groupId)), ...workspace.sharedJournals.filter(item => memberGroups.has(item.groupId))],
     ...(base.games || workspace.games.length ? { games: [...(base.games ?? []).filter(item => retained(item.groupId)), ...workspace.games.filter(item => memberGroups.has(item.groupId))] } : {}),
     ...(base.challenges || workspace.challenges.length ? { challenges: [...(base.challenges ?? []).filter(item => retained(item.groupId)), ...workspace.challenges.filter(item => memberGroups.has(item.groupId))] } : {}),
-    ...(base.placeFeedback ? { placeFeedback: base.placeFeedback.filter(item => retained(item.groupId)) } : {}),
-    ...(base.placeMenus ? { placeMenus: base.placeMenus.filter(item => retained(item.groupId)) } : {}),
-    ...(base.decisions ? { decisions: base.decisions.filter(item => retained(item.groupId)) } : {}),
-    ...(base.personalRoutes ? { personalRoutes: base.personalRoutes.filter(item => retained(item.groupId)) } : {}),
-    ...(base.visitGuides ? { visitGuides: base.visitGuides.filter(item => retained(item.groupId)) } : {}),
+    ...(base.placeFeedback || workspace.placeFeedback.length ? { placeFeedback: [...(base.placeFeedback??[]).filter(item => retained(item.groupId)), ...workspace.placeFeedback.filter(item => memberGroups.has(item.groupId))] } : {}),
+    ...(base.placeMenus || workspace.placeMenus.length ? { placeMenus: [...(base.placeMenus??[]).filter(item => retained(item.groupId)), ...workspace.placeMenus.filter(item => memberGroups.has(item.groupId))] } : {}),
+    ...(base.decisions || workspace.decisions.length ? { decisions: [...(base.decisions??[]).filter(item => retained(item.groupId)), ...workspace.decisions.filter(item => memberGroups.has(item.groupId))] } : {}),
+    ...(base.personalRoutes || workspace.personalRoutes.length ? { personalRoutes: [...(base.personalRoutes??[]).filter(item => retained(item.groupId)), ...workspace.personalRoutes.filter(item => memberGroups.has(item.groupId))] } : {}),
+    ...(base.visitGuides || workspace.visitGuides.length ? { visitGuides: [...(base.visitGuides??[]).filter(item => retained(item.groupId)), ...workspace.visitGuides.filter(item => memberGroups.has(item.groupId))] } : {}),
   };
 }
 
@@ -752,7 +780,7 @@ export function createMoiminCloudRepository(base: TogetherRepository, actorId: s
         if (['42501', 'P0002', '40001'].includes(reason.code)) await refresh(roomTool ? roomScope : groupId, appointmentScope);
         throw reason;
       }
-      if (paged && groupId === historyGroup() && (action === 'send' || action === 'post')) {
+      if (paged && groupId === historyGroup() && (action === 'send' || action === 'post' && !data.publicExcerpt)) {
         await invalidate({ kind: action, groupId, entryId: typeof data.id === 'string' ? data.id : undefined, activityId: typeof data.activityId === 'string' ? data.activityId : undefined });
       } else await refresh(roomTool ? roomScope : groupId, appointmentScope);
     },

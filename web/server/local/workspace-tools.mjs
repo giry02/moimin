@@ -78,7 +78,7 @@ export function createWorkspaceTools(db, { check, allowed, current, id, uuid, te
     for (const key of sources) {
       const row = one("SELECT payload FROM entries WHERE gid=? AND aid=? AND id=? AND kind='messages'",gid,aid,key);
       const message = row && JSON.parse(row.payload);
-      current(message && !message.deleted && !message.entity && message.body.trim() && versions?.[key] === assistantSourceVersion(message.body));
+      current(message && !message.deleted && !message.entity && !message.sharedLocation && message.body.trim() && versions?.[key] === assistantSourceVersion(message.body));
     }
     return sources.length ? sources : undefined;
   }

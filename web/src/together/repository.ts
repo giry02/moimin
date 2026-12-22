@@ -8,6 +8,8 @@ import { ALLOWED_MESSAGE_REACTIONS } from './chatActions.ts';
 import { isPublicActivityIntent } from './publicActivityIntent.ts';
 import { isChatEntityReference } from './chatEntities.ts';
 import { isChatPlaceProposalReference } from './placeProposal.ts';
+import { chatSharedLocationBody, isChatSharedLocation } from './chatSharedLocation.ts';
+import { attachmentLabel, isChatAttachment } from './chatAttachments.ts';
 import { isTogetherPollFields } from './polls.ts';
 import { isTogetherGame } from './roomGames.ts';
 import { isTogetherChallenge } from './challenges.ts';
@@ -85,7 +87,7 @@ export function isTogetherState(value: unknown): value is TogetherState {
   const journey = (row: unknown) => object(row) && textFields(row, ['id', 'title', 'region', 'dateRange', 'duration', 'cover', 'summary', 'story', 'author']) && strings(row.tags)
     && ['PLAN', 'JOURNAL', undefined].includes(row.purpose as string | undefined) && ['PUBLIC', 'PRIVATE'].includes(String(row.visibility))
     && Array.isArray(row.days) && row.days.every(day => object(day) && textFields(day, ['date', 'title', 'story']) && typeof day.day === 'number'
-      && Array.isArray(day.places) && day.places.every(place => object(place) && textFields(place, ['id', 'name', 'area', 'address', 'image', 'description', 'note', 'duration']) && ['LANDMARK', 'FOOD', 'CAFE', 'STAY', 'SHOP', 'LEISURE'].includes(String(place.kind)))
+      && Array.isArray(day.places) && day.places.every(place => object(place) && textFields(place, ['id', 'name', 'area', 'address', 'image', 'description', 'note', 'duration']) && ['LANDMARK', 'FOOD', 'CAFE', 'STAY', 'SHOP', 'LEISURE', 'CULTURE'].includes(String(place.kind)))
       && Array.isArray(day.blocks) && day.blocks.every(block => object(block) && typeof block.id === 'string' && ['PLACE', 'TEXT', 'IMAGE'].includes(String(block.type))));
   return every('members', row => textFields(row, ['id', 'name']) && (row.avatar === undefined || isSafeTogetherImageUrl(row.avatar)))
     && every('groups', row => validSpace(row) && textFields(row, ['id', 'name', 'region', 'introduction', 'cover', 'ownerId']) && ['FAMILY', 'FRIENDS', 'HOBBY', 'GUIDE'].includes(String(row.kind)) && ['PRIVATE', 'PUBLIC'].includes(String(row.visibility)) && strings(row.memberIds) && strings(row.managerIds) && typeof row.archived === 'boolean' && typeof row.promotionPublished === 'boolean' && (row.promotionActivityIds === undefined || strings(row.promotionActivityIds)) && (row.interestPlaceIds === undefined || strings(row.interestPlaceIds)) && (row.blockedMemberIds === undefined || strings(row.blockedMemberIds)) && (row.discovery === undefined || discovery(row.discovery)) && locality(row) && (row.joinFields === undefined || isGroupJoinFields(row.joinFields)) && (row.memberProfiles === undefined || memberProfiles(row.memberProfiles)) && (row.memberPresentations === undefined || isGroupMemberPresentations(row.memberPresentations)) && (row.createdAt === undefined || typeof row.createdAt === 'string' && Number.isFinite(Date.parse(row.createdAt))) && (row.sourceKind === undefined || ['EXAMPLE', 'LOCAL', 'SERVER'].includes(String(row.sourceKind))) && (row.promotionActivitySnapshots === undefined || Array.isArray(row.promotionActivitySnapshots) && row.promotionActivitySnapshots.every(publicSnapshot)))
@@ -94,6 +96,9 @@ export function isTogetherState(value: unknown): value is TogetherState {
       && (row.replyToMessageId === undefined || typeof row.replyToMessageId === 'string' && row.replyToMessageId.trim().length > 0)
       && (row.entity === undefined || isChatEntityReference(row.entity))
       && (row.placeProposal === undefined || isChatPlaceProposalReference(row.placeProposal))
+      && (row.sharedLocation === undefined || !row.deleted && row.entity === undefined && row.stickerId === undefined && row.placeProposal === undefined
+        && row.mentions === undefined && isChatSharedLocation(row.sharedLocation) && row.body === chatSharedLocationBody(row.sharedLocation))
+      && (row.attachment === undefined || !row.deleted && row.entity === undefined && row.stickerId === undefined && row.placeProposal === undefined && row.sharedLocation === undefined && row.mentions === undefined && isChatAttachment(row.attachment) && row.body === attachmentLabel(row.attachment))
       && (row.mentions === undefined || isChatMemberMentions(String(row.body), row.mentions, String(row.roomId)))
       && (row.reactions === undefined || reactions(row.reactions)))
     && every('notices', row => textFields(row, ['id', 'groupId', 'title', 'body', 'createdAt']))

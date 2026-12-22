@@ -222,8 +222,9 @@ final class NativeDialogs {
                 lp.setMargins(rtl ? 0 : spacing, stack && i > 0 ? gap : 0, rtl ? spacing : 0, 0);
             }
             super.onMeasure(widthSpec, heightSpec);
-            // Leave the footer scrollable if the IME leaves less room than a stacked row needs.
-            int minimum = stack ? getPaddingTop() + getChildAt(0).getMeasuredHeight() + gap : getMeasuredHeight();
+            // A stacked action row must reserve room for every action, including the primary
+            // confirmation. The dialog body owns vertical scrolling on short displays.
+            int minimum = getMeasuredHeight();
             if (getMinimumHeight() != minimum) setMinimumHeight(minimum);
         }
     }

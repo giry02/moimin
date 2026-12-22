@@ -1,0 +1,42 @@
+.tg-location-share,.tg-chat-location-detail{display:grid;gap:14px;min-width:0;color:var(--ink,#242421)}
+.tg-location-tabs,.tg-location-providers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;background:var(--soft,#f4f3ef);padding:4px;border-radius:12px}
+.tg-location-tabs>button,.tg-location-providers>button{min-width:0;min-height:44px;display:flex;align-items:center;justify-content:center;gap:7px;border:0;border-radius:9px;background:transparent;color:var(--muted,#777773);font-size:14px;font-weight:600}
+.tg-location-tabs>button[aria-pressed=true],.tg-location-providers>button[aria-pressed=true]{background:#fff;color:var(--ink,#242421);box-shadow:0 1px 5px #0000000a}
+.tg-location-providers{gap:4px;padding:3px}
+.tg-location-search{display:flex;align-items:center;gap:9px;border:1px solid var(--line,#e2e1dd);border-radius:11px;padding:0 12px;min-height:46px;color:var(--muted,#777773);background:#fff}
+.tg-location-search svg{flex:none}
+.tg-location-search>input{min-width:0;width:100%;border:0;outline:0;background:transparent;font-size:15px;color:var(--ink,#242421)}
+.tg-location-search:focus-within{border-color:var(--ink,#242421)}
+.tg-location-result-count{color:var(--muted,#777773);font-size:12px;margin:0}
+.tg-location-results{list-style:none;margin:0;padding:0;border-top:1px solid var(--line,#e2e1dd)}
+.tg-location-results li{border-bottom:1px solid var(--line,#e2e1dd)}
+.tg-location-results li>button{display:grid;grid-template-columns:42px minmax(0,1fr) 18px;align-items:center;gap:10px;width:100%;min-height:68px;padding:9px 0;border:0;background:transparent;text-align:left;color:var(--ink,#242421)}
+.tg-location-list-pin,.tg-location-review-pin{display:grid;place-items:center;background:#e8f0eb;color:#37695a;border-radius:12px;width:42px;height:42px}
+.tg-location-results li>button>span:nth-child(2),.tg-chat-location-label{display:grid;min-width:0;gap:3px}
+.tg-location-results strong{font-size:15px;line-height:1.4;overflow-wrap:anywhere}
+.tg-location-results small,.tg-location-note,.tg-location-current p,.tg-location-review p,.tg-chat-location-detail>p{font-size:13px;line-height:1.5;color:var(--muted,#777773);overflow-wrap:anywhere;margin:0}
+.tg-location-review,.tg-location-current{display:grid;justify-items:start;gap:10px;padding:16px 0 4px}
+.tg-location-review-pin{width:54px;height:54px;border-radius:16px}
+.tg-location-review h3,.tg-location-current h3{font-size:19px;line-height:1.4;margin:0;color:var(--ink,#242421);overflow-wrap:anywhere}
+.tg-location-review small{font-size:12px;line-height:1.5;color:var(--muted,#777773)}
+.tg-location-coordinates{font-variant-numeric:tabular-nums}
+.tg-location-primary,.tg-location-back{display:flex;align-items:center;justify-content:center;gap:7px;min-width:0;width:100%;min-height:46px;padding:8px 12px;border:1px solid var(--line,#e2e1dd);border-radius:11px;background:#fff;color:var(--ink,#242421);font-size:14px;font-weight:600;overflow-wrap:anywhere}
+.tg-location-primary{background:var(--ink,#242421);border-color:var(--ink,#242421);color:#fff;margin-top:7px}
+.tg-location-primary:disabled,.tg-location-back:disabled{opacity:.55;cursor:wait}
+.tg-location-error{font-size:13px;line-height:1.5;color:#a33928;background:#fff1ec;padding:10px 12px;border-radius:8px;margin:0}
+.tg .tg-chat-workspace .tg-message-select--location,.tg .tg-chat-workspace .mine .tg-message-select--location{padding:0;background:#fff;border:1px solid var(--line,#e2e1dd);overflow:hidden}
+.tg .tg-chat-workspace .tg-chat-location-card{min-width:0;max-width:100%;width:min(226px,100%);overflow:hidden}
+.tg .tg-chat-workspace .tg-chat-location-open{display:grid;grid-template-columns:46px minmax(0,1fr);min-width:0;max-width:100%;width:100%;align-items:center;gap:10px;padding:10px 10px 0;border:0;background:transparent;text-align:left;color:var(--ink,#242421)}
+.tg-chat-location-marker{display:grid;place-items:center;width:46px;height:46px;border-radius:11px;color:#386e59;background:#e7f0e9}
+.tg-chat-location-label strong{font-size:14px;line-height:1.4;overflow-wrap:anywhere}
+.tg-chat-location-label small{font-size:11px;line-height:1.45;color:#777773;overflow-wrap:anywhere}
+.tg-chat-location-action{grid-column:1/-1;display:flex;align-items:center;justify-content:flex-start;gap:6px;font-size:12px;font-weight:600;min-height:44px;border-top:1px solid var(--line,#e2e1dd)}
+.tg-chat-location-action>svg:last-child{margin-left:auto}
+.tg .tg-chat-workspace .tg-message-select--location:has(.tg-chat-location-card){min-width:0}
+.tg-location-map-link{display:flex;align-items:center;gap:8px;min-height:46px;padding:9px 12px;color:var(--ink,#242421);text-decoration:none;border:1px solid var(--line,#e2e1dd);border-radius:10px;font-size:14px;font-weight:600}
+.tg-location-map-link>svg:last-child{margin-left:auto}
+.tg-chat-static-map{position:relative;min-width:0;width:100%;height:118px;overflow:hidden;background:#edf0eb}
+.tg-chat-static-map[hidden]{display:none!important}
+.tg-chat-static-map--large{height:170px;border-radius:10px}
+.tg-chat-static-map-canvas{position:absolute;inset:0;width:100%;height:100%}
+.tg-chat-static-map-loading{position:absolute;display:grid;place-items:center;inset:0;color:#606963;font-size:12px;pointer-events:none}

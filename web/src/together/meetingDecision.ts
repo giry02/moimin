@@ -112,7 +112,9 @@ export function compareMeetingDecision(state: TogetherState, actorId: string, sc
   });
   const sourceIds = [...new Set([...decision.candidates.map(row => row.placeId), ...responses.flatMap(row => row.originPlaceId ? [row.originPlaceId] : [])])].sort();
   const sources = sourceIds.map(placeId => { const place = catalog.get(placeId); return place ? [placeId, place.kind, place.name, place.area, place.address, place.lat, place.lng, place.locationVerified] : [placeId, null]; });
-  return { key: JSON.stringify([decision, access.activity, [...access.expectedMemberIds].sort(), sources]), responseCount: responses.length, expectedMemberCount: access.expectedMemberIds.length, missingMemberIds: access.expectedMemberIds.filter(memberId => !responses.some(row => row.userId === memberId)), membershipChanged: !sameMembers(decision.expectedMemberIds, access.expectedMemberIds), rows,
+  // Account feeds add per-viewer unread counts. A shared decision revision must be identical on every device.
+  const { unread: _unread, ...activityFacts } = access.activity as typeof access.activity & { unread?: number };
+  return { key: JSON.stringify([decision, activityFacts, [...access.expectedMemberIds].sort(), sources]), responseCount: responses.length, expectedMemberCount: access.expectedMemberIds.length, missingMemberIds: access.expectedMemberIds.filter(memberId => !responses.some(row => row.userId === memberId)), membershipChanged: !sameMembers(decision.expectedMemberIds, access.expectedMemberIds), rows,
     dates: decision.dateOptions.map(row => { const availableCount = responses.filter(response => response.availableDateIds.includes(row.id)).length; return { ...row, availableCount, blockedCount: responses.length - availableCount, allAvailable: responses.length > 0 && availableCount === responses.length }; }),
     budgetKnownCount: budgets.length, ...(budgets.length ? { budgetMinKrw: Math.min(...budgets), budgetMaxKrw: Math.max(...budgets) } : {}) };
 }

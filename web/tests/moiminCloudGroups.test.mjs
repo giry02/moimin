@@ -66,6 +66,30 @@ test('guest and pending applicant see the public summary but never receive priva
   assert.deepEqual(pending.getSnapshot().messages, []);
 });
 
+test('chat sync preserves validated location and previous place cards only for approved members', async () => {
+  const location = { kind: 'CURRENT', name: '현재 위치', lat: 37.5, lng: 127.02 };
+  const messages = [
+    { ...message, mentions: undefined, body: '현재 위치 공유', sharedLocation: location },
+    { ...message, mentions: undefined, id: '55555555-5555-4555-8555-555555555555', body: '장소 제안 · 서울숲', placeProposal: { name: '서울숲', publicPlaceId: 'seoul-seoulforest' } },
+    { ...message, mentions: undefined, id: '66666666-6666-4666-8666-666666666666', body: '현재 위치 공유', sharedLocation: { ...location, address: '비공개 상세 주소' } },
+    { ...message, mentions: undefined, id: '77777777-7777-4777-8777-777777777777', body: '현재 위치 공유', sharedLocation: location, deleted: true },
+  ];
+  const base = memory(owner);
+  const transport = async () => [cloud({ members: [{ id: owner, name: '모임장' }], messages })];
+  const approved = createMoiminCloudRepository(base, owner, transport);
+  assert.equal(await approved.refresh(groupId), true);
+  const projected = approved.getSnapshot().messages;
+  assert.deepEqual(projected[0].sharedLocation, location);
+  assert.deepEqual(projected[1].placeProposal, messages[1].placeProposal);
+  assert.equal(projected[2].sharedLocation, undefined);
+  assert.equal(projected[3].sharedLocation, undefined);
+  assert.equal(projected[3].body, '');
+  assert.deepEqual(base.getSnapshot().messages, []);
+  const outsider = createMoiminCloudRepository(memory(stranger), stranger, transport);
+  assert.equal(await outsider.refresh(groupId), true);
+  assert.deepEqual(outsider.getSnapshot().messages, []);
+});
+
 test('a no-meeting application flows across owner and applicant repositories with correct scoped nicknames', async () => {
   const calls = [];
   let application;

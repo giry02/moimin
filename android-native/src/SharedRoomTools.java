@@ -8,8 +8,15 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Spinner;
+import android.widget.ArrayAdapter;
+import android.widget.AdapterView;
+import android.view.View;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.ZoneId;
 import java.time.temporal.TemporalAdjusters;
 import java.time.DayOfWeek;
 import java.util.ArrayList;
@@ -85,6 +92,29 @@ final class SharedRoomTools {
         render();
         sheet.show();
     }
+
+    void addChatControls(LinearLayout target,JSONObject reference){
+        JSONObject row=item(reference);
+        if(row==null)return;
+        if("POLL".equals(reference.optString("type"))){
+            boolean ended=closed(row),multiple=row.optBoolean("multiple");
+            for(JSONObject option:rows(row.optJSONArray("options"))){
+                String id=option.optString("id");
+                boolean selected=has(option.optJSONArray("voterIds"),actor);
+                TextView control=app.btn(option.optString("label")+" · "+option.optInt("voteCount",option.optJSONArray("voterIds")==null?0:option.optJSONArray("voterIds").length())+"표",selected,
+                    ()->change("vote-poll",request(row.optString("id"),"optionId",id,"selected",!selected||!multiple),null));
+                control.setEnabled(writable&&!ended&&!saving);
+                target.addView(control,MATCH,WRAP);
+            }
+        }else if("TASK".equals(reference.optString("type"))){
+            boolean complete=row.optBoolean("completed");
+            TextView control=app.btn(complete?"완료했어요":"완료로 표시",complete,()->change("task-completion",request(row.optString("id"),"completed",!complete),null));
+            control.setEnabled(writable&&!saving&&(editor()||actor.equals(row.optString("assigneeId"))));
+            target.addView(control,MATCH,WRAP);
+        }
+    }
+
+    void addTaskDraft(String title){taskForm(title==null?"":title);}
 
     private JSONObject item(JSONObject reference) {
         if (reference == null || feed == null) return null;
@@ -179,6 +209,10 @@ final class SharedRoomTools {
                 request(id, "optionId", optionId, "selected", !selected || !multiple), null));
             button.setEnabled(writable && !ended && !saving);
             list.addView(button, MATCH, WRAP);
+            if(!option.optString("placeId").isEmpty()){
+                JSONObject place=app.find("places",option.optString("placeId"));
+                if(place!=null)list.addView(app.link("장소 상세",INK,()->app.go("place:"+place.optString("id"))),MATCH,WRAP);
+            }
             app.gap(list, 6);
         }
         if (writable && !ended && ownVote) list.addView(app.link("내 투표 취소", INK,
@@ -199,7 +233,52 @@ final class SharedRoomTools {
                     .setNegativeButton("취소", null).show()), MATCH, WRAP);
             }
         }
+        if(writable&&editor()&&event!=null&&!winner.isEmpty()){
+            for(JSONObject option:options)if(winner.equals(option.optString("id"))&&("DATE".equals(poll.optString("kind"))||!option.optString("placeId").isEmpty()))
+                list.addView(app.link("확정 결과를 약속 일정에 반영",TEAL,()->applyPoll(poll,option)),MATCH,WRAP);
+        }
         app.line(list);
+    }
+
+    private void applyPoll(JSONObject poll,JSONObject option){
+        if(event==null)return;
+        String date=event.optString("date"),end=event.optString("endDate"),time=event.optString("startTime"),meeting=event.optString("meetingPoint"),venue=event.optString("venuePlaceId");
+        String before=date+" "+time+" · "+meeting;
+        if("DATE".equals(poll.optString("kind"))){
+            try{
+                LocalDate chosen=LocalDate.parse(option.optString("date"));
+                if(chosen.isBefore(MainActivity.today()))throw new IllegalArgumentException();
+                JSONArray days=MainActivity.obj(event,"journey").optJSONArray("days");
+                if(days!=null&&!date.equals(chosen.toString())){
+                    for(JSONObject day:rows(days))for(JSONObject stop:rows(day.optJSONArray("places")))if(stop.has("bookingFixed")&&!stop.isNull("bookingFixed")&&!Boolean.FALSE.equals(stop.opt("bookingFixed"))){
+                        app.toast("예약 고정된 방문이 있어요. 고정 상태를 먼저 확인해 주세요.");return;
+                    }
+                }
+                if(days!=null)end=chosen.plusDays(days.length()-1).toString();
+                else if(!date.isEmpty()&&!end.isEmpty())end=chosen.plusDays(java.time.temporal.ChronoUnit.DAYS.between(LocalDate.parse(date),LocalDate.parse(end))).toString();
+                date=chosen.toString();time=option.optString("time");
+                String finish=event.optString("endTime");
+                if(!finish.isEmpty()&&(time.isEmpty()||((end.isEmpty()||end.equals(date))&&time.compareTo(finish)>=0))){
+                    app.toast("기존 종료 시간을 먼저 수정해 주세요.");return;
+                }
+            }catch(Exception invalid){app.toast("확정 날짜를 다시 확인해 주세요.");return;}
+        }else{
+            JSONObject place=app.find("places",option.optString("placeId"));
+            if(place==null){app.toast("현재 장소 정보를 찾지 못했어요.");return;}
+            venue=place.optString("id");
+            String address=place.optString("address");if(address.isEmpty())address=place.optString("area");
+            meeting=address.isEmpty()?place.optString("name"):place.optString("name")+" · "+address;
+        }
+        JSONObject after=request(null,"date",date,"endDate",end,"startTime",time,"meetingPoint",meeting);
+        if(!venue.isEmpty())put(after,"venuePlaceId",venue);
+        if(date.equals(event.optString("date"))&&(end.isEmpty()?date:end).equals(event.optString("endDate").isEmpty()?event.optString("date"):event.optString("endDate"))
+            &&time.equals(event.optString("startTime"))&&meeting.equals(event.optString("meetingPoint"))&&venue.equals(event.optString("venuePlaceId"))){
+            app.toast("이 확정안은 이미 일정에 반영되어 있어요.");return;
+        }
+        NativeDialogs.builder(app).setTitle("확정한 후보를 일정에 반영할까요?")
+            .setMessage("현재: "+before+"\n변경: "+date+" "+time+" · "+meeting+"\n참석 선택과 기존 방문 순서는 그대로 유지돼요.")
+            .setNegativeButton("취소",null).setPositiveButton("반영",(dialog,which)->change("apply-poll",
+                request(poll.optString("id"),"optionId",option.optString("id"),"activityRevision",event.optInt("revision"),"pollRevision",poll.optInt("revision"),"after",after),null)).show();
     }
 
     private void task(JSONObject task) {
@@ -222,32 +301,67 @@ final class SharedRoomTools {
 
     private void pollForm(JSONObject poll) {
         if (!writable || saving) return;
-        boolean editing = poll != null, dates = editing && "DATE".equals(poll.optString("kind"));
+        boolean editing = poll != null;
         String id = editing ? poll.optString("id") : UUID.randomUUID().toString();
         LinearLayout form = app.col();
         app.pad(form, 18, 8);
         EditText question = field(form, "투표 제목", editing ? poll.optString("question") : "", 160);
+        Spinner kind=new Spinner(app);
+        kind.setAdapter(new ArrayAdapter<>(app,android.R.layout.simple_spinner_dropdown_item,new String[]{"텍스트 후보","날짜·시간 후보","장소 후보"}));
+        List<JSONObject> original = editing ? rows(poll.optJSONArray("options")) : new ArrayList<>();
+        int initialKind=editing&&"DATE".equals(poll.optString("kind"))?1:!original.isEmpty()&&original.stream().allMatch(option->!option.optString("placeId").isEmpty())?2:0;
+        kind.setSelection(initialKind);kind.setEnabled(!editing);
+        form.addView(kind,MATCH,app.dp(48));
         LinearLayout choices = app.col();
         form.addView(choices, MATCH, WRAP);
         List<EditText> candidates = new ArrayList<>();
-        List<JSONObject> original = editing ? rows(poll.optJSONArray("options")) : new ArrayList<>();
+        List<String> placeIds=new ArrayList<>();
+        List<TextView> placeButtons=new ArrayList<>(),dateButtons=new ArrayList<>();
+        Runnable typeChanged=()->{
+            int selected=kind.getSelectedItemPosition();
+            for(int i=0;i<candidates.size();i++){
+                placeButtons.get(i).setVisibility(selected==2?View.VISIBLE:View.GONE);
+                dateButtons.get(i).setVisibility(selected==1?View.VISIBLE:View.GONE);
+                candidates.get(i).setFocusableInTouchMode(selected!=2);
+                candidates.get(i).setFocusable(selected!=2);
+            }
+        };
         Runnable add = () -> {
             if (candidates.size() >= 12) return;
             int at = candidates.size();
             JSONObject source = at < original.size() ? original.get(at) : null;
-            String value = source == null ? "" : dates
+            String value = source == null ? "" : initialKind==1
                 ? String.join(" ", source.optString("date"), source.optString("time")).trim() : source.optString("label");
-            candidates.add(field(choices, "후보 " + (at + 1), value, dates ? 16 : 160));
+            EditText entry=field(choices,"후보 "+(at+1),value,160);
+            candidates.add(entry);placeIds.add(source==null?"":source.optString("placeId"));
+            TextView choosePlace=app.link("장소 검색 · 후보 "+(at+1),TEAL,()->{
+                NativeSharedPlacePicker.pick(app,"",groupId,"투표 후보로 선택",place->{
+                    String name=place.optString("name"),address=place.optString("address");
+                    entry.setText(address.isEmpty()?name:name+" · "+address);placeIds.set(at,place.optString("id"));
+                });
+            });
+            placeButtons.add(choosePlace);choices.addView(choosePlace,MATCH,WRAP);
+            TextView chooseDate=app.link("달력에서 후보 날짜 선택",TEAL,()->dateAndTime(entry,false));
+            dateButtons.add(chooseDate);choices.addView(chooseDate,MATCH,WRAP);typeChanged.run();
         };
         for (int i = 0; i < Math.max(2, original.size()); i++) add.run();
+        kind.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            public void onItemSelected(AdapterView<?> parent,View selected,int index,long rowId){typeChanged.run();}
+            public void onNothingSelected(AdapterView<?> parent){}
+        });
         form.addView(app.link("후보 추가", INK, add), MATCH, WRAP);
         CheckBox multiple = checkBox(form, "복수 선택", editing && poll.optBoolean("multiple"));
         CheckBox anonymous = checkBox(form, "투표자 이름 숨기기", editing && poll.optBoolean("anonymous"));
-        if (dates) note(form, "날짜 후보는 YYYY-MM-DD 또는 YYYY-MM-DD HH:mm으로 적어 주세요.");
+        String originalClose="";
+        if(editing&&!poll.optString("closesAt").isEmpty())try{originalClose=LocalDateTime.ofInstant(Instant.parse(poll.optString("closesAt")),ZoneId.of("Asia/Seoul")).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));}catch(Exception ignored){}
+        EditText closes=field(form,"마감 · YYYY-MM-DD HH:mm (선택)",originalClose,16);
+        form.addView(app.link("마감 날짜·시간 선택",TEAL,()->dateAndTime(closes,true)),MATCH,WRAP);
+        note(form,"날짜 후보는 YYYY-MM-DD 또는 YYYY-MM-DD HH:mm. 장소 후보는 각 장소 검색으로 연결해 주세요.");
         AlertDialog dialog = formDialog(form, editing ? "투표 수정" : "투표 만들기");
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             if (question.getText().toString().trim().isEmpty()) { question.setError("투표 제목을 적어 주세요."); return; }
             JSONArray options = new JSONArray();
+            int type=kind.getSelectedItemPosition();boolean dates=type==1;
             for (int i = 0; i < candidates.size(); i++) {
                 EditText candidate = candidates.get(i);
                 String label = candidate.getText().toString().trim();
@@ -255,32 +369,52 @@ final class SharedRoomTools {
                 JSONObject option = new JSONObject();
                 if (dates) {
                     if (!label.matches("\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2})?")) { candidate.setError("날짜 형식을 확인해 주세요."); return; }
+                    try{LocalDate.parse(label.substring(0,10));if(label.length()>10)LocalTime.parse(label.substring(11));}
+                    catch(Exception invalid){candidate.setError("날짜와 시간을 확인해 주세요.");return;}
                     put(option, "date", label.substring(0, 10));
                     if (label.length() > 10) put(option, "time", label.substring(11));
                 } else {
                     put(option, "label", label);
-                    if (i < original.size() && label.equals(original.get(i).optString("label")) && original.get(i).has("placeId"))
-                        put(option, "placeId", original.get(i).optString("placeId"));
+                    if(type==2){
+                        if(placeIds.get(i).isEmpty()){candidate.setError("장소 검색으로 후보를 선택해 주세요.");return;}
+                        put(option,"placeId",placeIds.get(i));
+                    }else if(editing&&i<original.size()&&label.equals(original.get(i).optString("label"))&&!original.get(i).optString("placeId").isEmpty()){
+                        put(option,"placeId",original.get(i).optString("placeId"));
+                    }
                 }
                 options.put(option);
             }
             JSONObject data = request(id, "input", request(null, "question", question.getText().toString().trim(),
                 "kind", dates ? "DATE" : "TEXT", "options", options, "multiple", multiple.isChecked(), "anonymous", anonymous.isChecked()));
             JSONObject input = data.optJSONObject("input");
+            String deadline=closes.getText().toString().trim();
+            if(!deadline.isEmpty())try{put(input,"closesAt",LocalDateTime.parse(deadline.replace(' ','T')).atZone(ZoneId.of("Asia/Seoul")).toInstant().toString());}
+            catch(Exception invalid){closes.setError("마감 날짜와 시간을 확인해 주세요.");return;}
             if (editing) {
-                if (poll.has("closesAt")) put(input, "closesAt", poll.optString("closesAt"));
                 put(data, "revision", poll.optInt("revision"));
             } else put(data, "messageId", id);
             change(editing ? "edit-poll" : "create-poll", data, dialog);
         });
     }
+    private void dateAndTime(EditText target,boolean requireTime){
+        LocalDate current=MainActivity.today();
+        new android.app.DatePickerDialog(app,(dialog,year,month,day)->{
+            String date=LocalDate.of(year,month+1,day).toString();
+            if(!requireTime)target.setText(date);
+            android.app.TimePickerDialog time=new android.app.TimePickerDialog(app,(p,h,m)->target.setText(date+" "+String.format(Locale.ROOT,"%02d:%02d",h,m)),18,0,true);
+            time.show();
+        },current.getYear(),current.getMonthValue()-1,current.getDayOfMonth()).show();
+    }
 
     private void taskForm() {
+        taskForm("");
+    }
+    private void taskForm(String initialTitle) {
         if (!writable || saving) return;
         String id = UUID.randomUUID().toString();
         LinearLayout form = app.col();
         app.pad(form, 18, 8);
-        EditText title = field(form, "준비할 일", "", 200);
+        EditText title = field(form, "준비할 일", initialTitle, 200);
         EditText date = field(form, "기한 · YYYY-MM-DD", "", 10);
         ArrayList<String> people = new ArrayList<>(), names = new ArrayList<>();
         people.add(""); names.add("공동 준비");

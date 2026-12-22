@@ -12,7 +12,7 @@
 $env:ANDROID_SERIAL='emulator-5566'
 ./android-native/build.ps1 -LocalAccountPort 8793
 adb reverse tcp:8793 tcp:8793
-adb install -r android-native/build/moimin-native-local-account-1.1.29.apk
+adb install -r android-native/build/moimin-native-local-account-1.1.30.apk
 adb shell am start -n kr.moimin.android.localaccount/kr.moimin.android.MainActivity
 ```
 

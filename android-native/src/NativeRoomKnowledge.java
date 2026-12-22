@@ -15,17 +15,22 @@ import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.ArrayAdapter;
+import android.widget.AdapterView;
 import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.function.BooleanSupplier;
@@ -47,18 +52,26 @@ final class NativeRoomKnowledge {
     private final Runnable localSummary,expired;
     private final Supplier<JSONArray> summarySources;
     private final Function<String,String> speakerName;
+    private final Supplier<JSONArray> members;
+    private final Supplier<Set<String>> unreadSources;
+    private final Consumer<String> addTask,draftNotice;
     private Dialog dialog;
     private EditText question;
     private TextView retrieve,answer,summarize,heading,returnToQuestion;
     private LinearLayout form,results;
     private ScrollView scroll;
+    private Spinner purpose,range,author;
+    private EditText firstDate,lastDate;
+    private LinearLayout dateFields;
+    private final List<String> authorIds=new ArrayList<>();
     private Future<?> pending;
     private int generation;
 
     NativeRoomKnowledge(MainActivity app,NativeAccount.Session session,ExecutorService executor,
                         String group,String activity,BooleanSupplier active,Consumer<JSONObject> openSource,
                         Runnable localSummary,Runnable expired,Supplier<JSONArray> summarySources,
-                        Function<String,String> speakerName) {
+                        Function<String,String> speakerName,Supplier<JSONArray> members,Supplier<Set<String>> unreadSources,
+                        Consumer<String> addTask,Consumer<String> draftNotice) {
         this.app=app;
         this.session=session;
         this.executor=executor;
@@ -70,6 +83,7 @@ final class NativeRoomKnowledge {
         this.expired=expired;
         this.summarySources=summarySources;
         this.speakerName=speakerName;
+        this.members=members;this.unreadSources=unreadSources;this.addTask=addTask;this.draftNotice=draftNotice;
     }
 
     void show() {
@@ -106,12 +120,22 @@ final class NativeRoomKnowledge {
         LinearLayout summaryCard=app.col();
         app.pad(summaryCard,14,14);
         summaryCard.setBackground(app.border(WHITE,12));
+        summaryCard.addView(app.txt("요약 조건",16,INK,true),MATCH,WRAP);app.gap(summaryCard,8);
+        purpose=summaryChoice(summaryCard,"요약 목적",new String[]{"핵심 내용","준비물·할 일","미정·질문","특정 멤버 대화"});
+        range=summaryChoice(summaryCard,"요약 기간",new String[]{"현재 불러온 원문","오늘","최근 7일","날짜 직접 선택","입장 당시 안 읽은 대화"});
+        ArrayList<String> names=new ArrayList<>();names.add("모든 멤버");authorIds.add("");
+        for(JSONObject member:MainActivity.rows(members.get())){names.add(member.optString("name"));authorIds.add(member.optString("id"));}
+        author=summaryChoice(summaryCard,"멤버 선택",names.toArray(new String[0]));
+        dateFields=app.col();firstDate=app.input("시작일 YYYY-MM-DD",LocalDate.now(NativeChatQuery.SEOUL).minusDays(6).toString(),10);lastDate=app.input("종료일 YYYY-MM-DD",LocalDate.now(NativeChatQuery.SEOUL).toString(),10);
+        dateFields.addView(firstDate,MATCH,WRAP);app.gap(dateFields,6);dateFields.addView(lastDate,MATCH,WRAP);dateFields.setVisibility(View.GONE);summaryCard.addView(dateFields,MATCH,WRAP);
+        range.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> parent,View view,int index,long id){dateFields.setVisibility(index==3?View.VISIBLE:View.GONE);}public void onNothingSelected(AdapterView<?> parent){dateFields.setVisibility(View.GONE);}});
+        app.gap(summaryCard,8);
         summarize=app.btn("AI 대화 요약",true,this::requestSummary);
         app.withIcon(summarize,"sparkles",WHITE,17);
         summarize.setMinHeight(app.dp(48));
         summaryCard.addView(summarize,MATCH,WRAP);
         app.gap(summaryCard,8);
-        summaryCard.addView(app.txt("현재 불러온 원문(최대 80개·12,000자)을 AI 모델에 전달해 요약해요.",12,GRAY,false),MATCH,WRAP);
+        summaryCard.addView(app.txt("현재 페이지에서 선택한 원문을 요약해요. 최대 80개·12,000자까지 AI에 전달해요.",12,GRAY,false),MATCH,WRAP);
         TextView originals=app.link("현재 대화 정리",GRAY,this::openOriginals);
         originals.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         originals.setMinHeight(app.dp(48));
@@ -197,6 +221,9 @@ final class NativeRoomKnowledge {
     private boolean visible(int request) {
         return generation==request && dialog!=null && dialog.isShowing() && session==NativeAccount.current && !app.isDestroyed() && active.getAsBoolean();
     }
+    private Spinner summaryChoice(LinearLayout parent,String label,String[] values){
+        parent.addView(app.txt(label,12,GRAY,false),MATCH,WRAP);Spinner spinner=new Spinner(app);spinner.setContentDescription(label);spinner.setAdapter(new ArrayAdapter<>(app,android.R.layout.simple_spinner_dropdown_item,values));parent.addView(spinner,MATCH,app.dp(48));return spinner;
+    }
 
     private void setLoading(boolean loading) {
         question.setEnabled(!loading);
@@ -246,8 +273,18 @@ final class NativeRoomKnowledge {
     private void requestSummary() {
         if(!active.getAsBoolean()||!summarize.isEnabled())return;
         NativeChatSummary.Snapshot snapshot;
-        try{snapshot=NativeChatSummary.capture(session.id,group,activity,summarySources.get(),Instant.now());}
-        catch(Exception invalid){showSummaryFallback("요약할 대화를 다시 불러와 주세요.");return;}
+        String purposeValue=new String[]{"KEY_POINTS","PREPARATION","OPEN_QUESTIONS","PERSON"}[purpose.getSelectedItemPosition()];
+        String scopeValue=new String[]{"latest","today","recent7","date","unread"}[range.getSelectedItemPosition()];
+        String authorId=authorIds.get(author.getSelectedItemPosition());
+        if(purposeValue.equals("PERSON")&&authorId.isEmpty()){app.toast("요약할 멤버를 선택해 주세요.");return;}
+        try{
+            LocalDate today=LocalDate.now(NativeChatQuery.SEOUL),first=null,last=today;
+            if(scopeValue.equals("today"))first=today;
+            if(scopeValue.equals("recent7"))first=today.minusDays(6);
+            if(scopeValue.equals("date")){first=LocalDate.parse(firstDate.getText().toString());last=LocalDate.parse(lastDate.getText().toString());}
+            NativeChatQuery dateScope=first==null?null:new NativeChatQuery("","",0,first,last);
+            snapshot=NativeChatSummary.capture(session.id,group,activity,summarySources.get(),Instant.now(),purposeValue,scopeValue,authorId,dateScope==null?null:dateScope.from,dateScope==null?null:dateScope.to,scopeValue.equals("unread")?unreadSources.get():null);
+        }catch(Exception invalid){app.toast("요약 조건과 날짜 범위를 확인해 주세요. 최대 90일까지 선택할 수 있어요.");return;}
         if(snapshot.sources.isEmpty()){showSummaryFallback("현재 불러온 대화에 요약할 원문이 없어요.");return;}
         app.dismissKeys();
         question.clearFocus();
@@ -301,6 +338,7 @@ final class NativeRoomKnowledge {
         results.addView(app.txt("항목 아래 원문 번호를 누르면 해당 대화로 이동해요.",12,GRAY,false),MATCH,WRAP);
         app.gap(results,16);
         Map<String,Integer> sourceNumbers=new LinkedHashMap<>();
+        StringBuilder notice=new StringBuilder(output.optString("title"));
         for(JSONObject section:MainActivity.rows(output.optJSONArray("sections"))) {
             LinearLayout card=app.col();
             app.pad(card,12,12);
@@ -308,6 +346,7 @@ final class NativeRoomKnowledge {
             TextView sectionHeading=app.txt(section.optString("heading"),15,TEAL,true);
             if(Build.VERSION.SDK_INT>=28)sectionHeading.setAccessibilityHeading(true);
             card.addView(sectionHeading,MATCH,WRAP);
+            notice.append("\n\n").append(section.optString("heading"));
             boolean first=true;
             for(JSONObject item:MainActivity.rows(section.optJSONArray("items"))) {
                 if(!first){app.gap(card,10);app.line(card);}
@@ -316,6 +355,10 @@ final class NativeRoomKnowledge {
                 String speaker=item.optString("speakerId");
                 String text=(speaker.isEmpty()?"":speakerName.apply(speaker)+" · ")+item.optString("text");
                 card.addView(app.txt(text,15,INK,false),MATCH,WRAP);
+                notice.append("\n- ").append(text);
+                if(addTask!=null&&(section.optString("kind").equals("PREPARATION")||section.optString("kind").equals("OPEN_QUESTIONS"))){
+                    card.addView(app.link("할 일로 등록",TEAL,()->{if(active.getAsBoolean()&&snapshot.matches(summarySources.get())){dialog.dismiss();addTask.accept(item.optString("text"));}}),MATCH,WRAP);
+                }
                 app.gap(card,8);
                 JSONArray refs=item.optJSONArray("sourceIds");
                 int columns=app.getResources().getConfiguration().screenWidthDp>=360
@@ -343,6 +386,7 @@ final class NativeRoomKnowledge {
             }
             results.addView(card,MATCH,WRAP);app.gap(results,12);
         }
+        if(draftNotice!=null)results.addView(app.btn("공지 초안으로 사용",false,()->{if(active.getAsBoolean()&&snapshot.matches(summarySources.get())){dialog.dismiss();draftNotice.accept(notice.toString());}}),MATCH,WRAP);
     }
 
     private void openSummarySource(NativeChatSummary.Snapshot snapshot,String id) {

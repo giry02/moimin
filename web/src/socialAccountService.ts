@@ -20,6 +20,8 @@ export interface SocialAccountAdapter {
   session(signal: AbortSignal): Promise<SocialSession>;
   policies(signal: AbortSignal): Promise<PolicyBundle>;
   beginSignIn(provider: LoginProvider, returnTo: string, signal: AbortSignal, intent?: AccountIntent): Promise<string>;
+  linkedMethods?(signal: AbortSignal): Promise<ReadonlySet<LoginProvider>>;
+  beginLink?(provider: LoginProvider, password: string, returnTo: string, signal: AbortSignal): Promise<string>;
   beginAndroidKakaoSignIn?(signal: AbortSignal): Promise<string>;
   finishAndroidKakaoSignIn?(code: string, signal: AbortSignal): Promise<SocialSession>;
   completeSignup(bundle: PolicyBundle, choices: SignupChoices, signal: AbortSignal, expectedProvider?: AccountProvider): Promise<SocialAccountUser>;

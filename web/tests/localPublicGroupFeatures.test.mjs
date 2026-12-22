@@ -1,0 +1,51 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createLocalApi } from '../server/local/server.mjs';
+import { listenLoopback } from './helpers/listen-loopback.mjs';
+
+test('public group reviews expose only explicit excerpts, and withdraw on author request or leaving', async t=>{
+  const directory=mkdtempSync(join(tmpdir(),'moimin-public-review-'));
+  const api=createLocalApi({directory});await listenLoopback(api.server);
+  t.after(async()=>{await api.close();rmSync(directory,{recursive:true,force:true});});
+  const origin='http://127.0.0.1:'+api.server.address().port;
+  const request=async(path,data,cookie='',status=200)=>{
+    const response=await fetch(origin+'/api/'+path,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json','X-Requested-With':'Spotlog',...(cookie?{Cookie:cookie}:{})},body:JSON.stringify(data)});
+    const body=await response.json();assert.equal(response.status,status,JSON.stringify(body));return {body,response};
+  };
+  async function user(name){const email=name+'@example.test',password='temporary password';await api.auth.provision({email,password,displayName:name});const {response,body}=await request('account/email/sign-in',{email,password});return {cookie:response.headers.get('set-cookie').split(';')[0],id:body.id};}
+  const owner=await user('owner'), member=await user('member'), guest=await user('guest');
+  const groupId='public-review-group';
+  const command=(user,action,data,status)=>request('rpc/moimin_group_command',{p_group_id:groupId,p_action:action,p_data:data},user.cookie,status);
+  const publicFeed=async()=> (await request('rpc/moimin_group_feed',{p_group_id:groupId},guest.cookie)).body[0];
+  const draft={revision:0,name:'산책 모임',region:'서울',kind:'HOBBY',introduction:'산책과 맛집',publicActivities:[],discovery:{topics:['TRAVEL'],district:'성동구',style:'NEIGHBORHOOD',recruitment:'OPEN',welcome:'',joinGuide:'가입 안내',joinMode:'DIRECT'},joinFields:{welcome:'환영해요',availableTimes:['WEEKEND_DAY'],questions:[{id:'q1',label:'좋아하는 산책 장소'}]}};
+  await command(owner,'publish',draft);
+  await command(member,'join',{revision:1,joinMode:'DIRECT',joinProfile:{nickname:'멤버',introduction:'소개',answers:[{questionId:'q1',answer:'서울숲'}],availableTimes:['WEEKEND_DAY'],rulesAccepted:true}});
+  await command(member,'post',{id:'private-post',category:'REVIEW',title:'비공개 제목',body:'개인 기록'});
+  await command(member,'post',{id:'review-post',category:'REVIEW',title:'공개 제목',body:'내부 본문',publicExcerpt:'좋았어요'});
+  const feed=await publicFeed();assert.deepEqual(feed.publicReviews.map(({title,excerpt})=>({title,excerpt})),[{title:'공개 제목',excerpt:'좋았어요'}]);
+  assert.deepEqual(Object.keys(feed.publicReviews[0]).sort(),['excerpt','publishedAt','title']);
+  assert.equal(JSON.stringify(feed).includes('내부 본문'),false);assert.equal(JSON.stringify(feed).includes('비공개 제목'),false);
+  await command(member,'post',{id:'review-post',category:'REVIEW',title:'공개 제목',body:'내부 본문',publicExcerpt:'좋았어요'});
+  await command(guest,'withdraw-public-review',{postId:'review-post'},403);
+  await command(member,'withdraw-public-review',{postId:'review-post'});
+  assert.deepEqual((await publicFeed()).publicReviews,[]);
+  const {body:workspace}=await request('rpc/moimin_workspace_feed',{p_group_id:groupId},member.cookie);
+  assert.equal(workspace.posts.find(post=>post.id==='review-post').body,'내부 본문');
+  assert.equal(workspace.posts.find(post=>post.id==='review-post').publicPreview,undefined);
+  await command(member,'post',{id:'another-review',category:'REVIEW',title:'공개 제목2',body:'본문',publicExcerpt:'요약'});
+  await command(member,'leave',{});assert.deepEqual((await publicFeed()).publicReviews,[]);
+  const edit={...draft,revision:1,discovery:{...draft.discovery,joinMode:'APPROVAL'}};await command(owner,'publish',edit);
+  await command(member,'join',{revision:2,joinMode:'APPROVAL',joinProfile:{nickname:'멤버',introduction:'다시 가입합니다',answers:[{questionId:'q1',answer:'서울숲'}],availableTimes:['WEEKEND_DAY'],rulesAccepted:true}});
+  const managerFeed=async()=> (await request('rpc/moimin_group_feed',{p_group_id:groupId},owner.cookie)).body[0];
+  let application=(await managerFeed()).applications.find(row=>row.userId===member.id);
+  assert.equal(application.joinProfile.answers[0].answer,'서울숲');assert.equal(application.status,'PENDING');
+  await command(owner,'approve',{userId:member.id});application=(await managerFeed()).applications.find(row=>row.userId===member.id);assert.equal(application.status,'APPROVED');
+  await command(owner,'block',{userId:member.id});assert.deepEqual((await managerFeed()).blockedMembers,[{id:member.id,name:'멤버'}]);
+  const token='a'.repeat(64);await command(owner,'create-invite',{token});await command(member,'accept-invite',{token},403);
+  await command(owner,'revoke-invite',{token});await command(guest,'accept-invite',{token},404);
+  await command(owner,'unblock',{userId:member.id});assert.deepEqual((await managerFeed()).blockedMemberIds,[]);
+  await command(owner,'unpublish',{});assert.equal(await publicFeed(),undefined);
+});

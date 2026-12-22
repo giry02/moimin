@@ -44,8 +44,16 @@ final class NativeChatSummary {
     }
 
     static Snapshot capture(String user,String group,String activity,JSONArray loaded,Instant cutoff) throws JSONException {
+        return capture(user,group,activity,loaded,cutoff,"KEY_POINTS","latest","",null,null,null);
+    }
+
+    static Snapshot capture(String user,String group,String activity,JSONArray loaded,Instant cutoff,String purpose,String selectionScope,String author,Instant from,Instant to,Set<String> unreadIds) throws JSONException {
         String room=activity.isEmpty()?"group:"+group:"activity:"+activity;
         Map<String,JSONObject> originals=uniqueOriginals(loaded,room,cutoff);
+        originals.entrySet().removeIf(entry->{
+            JSONObject source=entry.getValue();Instant date=Instant.parse(source.optString("createdAt"));
+            return !author.isEmpty()&&!author.equals(source.optString("authorId"))||from!=null&&date.isBefore(from)||to!=null&&!date.isBefore(to)||unreadIds!=null&&!unreadIds.contains(entry.getKey());
+        });
         List<JSONObject> ordered=new ArrayList<>(originals.values());
         ordered.sort((left,right)->Instant.parse(right.optString("createdAt")).compareTo(Instant.parse(left.optString("createdAt"))));
         JSONArray selected=new JSONArray();
@@ -61,8 +69,10 @@ final class NativeChatSummary {
             characters+=body.length();
         }
         JSONObject scope=new JSONObject().put("userId",user).put("groupId",group).put("roomId",room);
-        JSONObject payload=new JSONObject().put("purpose","KEY_POINTS")
-            .put("filters",new JSONObject().put("scope","latest")).put("cutoff",cutoff.toString()).put("sources",selected);
+        JSONObject filters=new JSONObject().put("scope",selectionScope);
+        if(!author.isEmpty())filters.put("authorId",author);
+        JSONObject payload=new JSONObject().put("purpose",purpose)
+            .put("filters",filters).put("cutoff",cutoff.toString()).put("sources",selected);
         JSONObject request=new JSONObject().put("schemaVersion",1).put("requestId",UUID.randomUUID().toString())
             .put("feature","CHAT_SUMMARY").put("scope",scope).put("payload",payload);
         return new Snapshot(request,captured,room);
@@ -87,7 +97,7 @@ final class NativeChatSummary {
         String id=message.optString("id"),author=message.optString("authorId");
         if(!id.matches("[A-Za-z0-9_-]{1,128}") || !author.matches("[A-Za-z0-9_-]{1,180}") || "former-member".equals(author)
             || !room.equals(message.optString("roomId")) || message.optBoolean("deleted") || !message.isNull("entity")
-            || !message.isNull("placeProposal") || !message.isNull("stickerId") || !text(message.opt("body"),6000))return false;
+            || !message.isNull("placeProposal") || !message.isNull("sharedLocation") || !message.isNull("attachment") || !message.isNull("stickerId") || !text(message.opt("body"),6000))return false;
         try{return !Instant.parse(message.getString("createdAt")).isAfter(cutoff);}
         catch(Exception invalid){return false;}
     }

@@ -16,7 +16,7 @@ const day = (value: unknown) => value === '' || typeof value === 'string' && val
 const time = (value: unknown): value is string => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 const stamp = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 const coordinate = (value: unknown, limit: number) => typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= limit;
-const kinds = ['LANDMARK', 'FOOD', 'CAFE', 'STAY', 'SHOP', 'LEISURE'];
+const kinds = ['LANDMARK', 'FOOD', 'CAFE', 'STAY', 'SHOP', 'LEISURE', 'CULTURE'];
 const stableKey = (dayId: string, visitId: string) => JSON.stringify([dayId, visitId]);
 const scopeEqual = (row: PersonalRouteScope, scope: PersonalRouteScope) => row.groupId === scope.groupId && row.activityId === scope.activityId;
 const snapshotVersion = (snapshot: PersonalRouteSnapshot) => JSON.stringify([snapshot.date, snapshot.endDate, snapshot.startTime, snapshot.meetingPoint, snapshot.venuePlaceId,

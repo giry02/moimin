@@ -12,7 +12,7 @@ import { chatSearchMessageText, chatSearchSelectionKey, createChatSearchRequest,
 import './chat-search.css';
 
 interface Props { paged?: boolean; context: ChatDigestContext; memory: ChatSearchMemory; onClose: () => void; onSource: (id: string) => void }
-const kindOptions = [['ALL', '모든 내용'], ['TEXT', '텍스트'], ['LINK', '링크'], ['POLL', '투표'], ['TASK', '준비할 일'], ['NOTICE', '공지'], ['STICKER', '이모티콘']] as const;
+const kindOptions = [['ALL', '모든 내용'], ['TEXT', '텍스트'], ['LINK', '링크'], ['POLL', '투표'], ['TASK', '준비할 일'], ['NOTICE', '공지'], ['STICKER', '이모티콘'], ['LOCATION','지도·장소'], ['FILE','사진·영상·문서']] as const;
 const timestamp = (value: string) => new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(value));
 
 /** Search and AI question drafts stay in parent-owned actor/room memory, independently from the composer. */

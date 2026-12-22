@@ -48,7 +48,7 @@ export function createOAuthFlows({ origin, now, settings, state, setCookie, sign
   function start(req, res, name, body, linkTarget) {
     if (!methods.includes(name)) throw failure(503, 'oauth-provider-disabled');
     if (body.intent === 'link') {
-      if (!canLinkProvider(name) || !nativeRequest(req) || !linkTarget) throw failure(400, 'oauth-link-provider');
+      if (!canLinkProvider(name) || !linkTarget) throw failure(400, 'oauth-link-provider');
     } else if (body.intent !== 'login' && body.intent !== 'signup') throw failure(400, 'oauth-intent-invalid');
     if (flows.count() >= 1000) throw failure(429, 'busy');
     let returnTo;
@@ -128,14 +128,14 @@ export function createOAuthFlows({ origin, now, settings, state, setCookie, sign
     const flow = findFlow(req, challenge);
     if (!flow) return;
     if (flow.linkTarget) {
-      const current = linkActor(req);
-      if (current.userId !== flow.linkTarget.userId || current.sessionDigest !== flow.linkTarget.sessionDigest)
-        throw failure(403, 'oauth-link-binding');
+      try { const current = linkActor(req);
+        if (current.userId !== flow.linkTarget.userId || current.sessionDigest !== flow.linkTarget.sessionDigest) throw failure(403, 'oauth-link-binding');
+      } catch(error) { if(flow.native) throw error; clear(req,res,flow);return {state:'LINK_FAILED'}; }
     }
     if (flow.status === 'PENDING' || flow.status === 'ENROLLING') return;
     if (flow.status === 'FAILED') {
       clear(req, res, flow);
-      return { state: 'GUEST', authError: 'OAUTH_FAILED' };
+      return flow.linkTarget&&!flow.native?{state:'LINK_FAILED'}:{ state: 'GUEST', authError: 'OAUTH_FAILED' };
     }
     if (flow.linkTarget) {
       try {
@@ -145,6 +145,7 @@ export function createOAuthFlows({ origin, now, settings, state, setCookie, sign
         });
       } catch (error) {
         if (error?.status === 409) clear(req, res, flow);
+        if (!flow.native && error?.status===409) return {state:'LINK_FAILED'};
         throw error;
       }
       return { state: 'LINKED', provider: flow.provider };

@@ -85,7 +85,7 @@ export function roomEntryDocument({ id, author, kind, groupId, activityId = '', 
   if (!record || record.deleted || !Number.isFinite(written) || written < current - 30 * day || written > current || !clean(record.body)) return null;
   const sourceStamp = entryVectorStamp(record);
   if (kind === 'messages') {
-    if (record.roomId !== (activityId ? 'activity:' + activityId : 'group:' + groupId) || record.entity !== undefined || record.placeProposal !== undefined) return null;
+    if (record.roomId !== (activityId ? 'activity:' + activityId : 'group:' + groupId) || record.entity !== undefined || record.placeProposal !== undefined || record.sharedLocation !== undefined || record.attachment !== undefined) return null;
     return { kind: 'message', id, groupId, activityId, text: record.body, sourceStamp, createdAt: record.createdAt };
   }
   if (kind !== 'posts' || record.groupId !== groupId || (record.activityId || '') !== activityId) return null;

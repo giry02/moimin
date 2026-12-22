@@ -27,5 +27,8 @@
 **/coverage
 android-native/**
 !android-native/export.mjs
+!android-native/sticker-art/
+!android-native/sticker-art/vector/
+!android-native/sticker-art/vector/*.png
 web/tests
 docs

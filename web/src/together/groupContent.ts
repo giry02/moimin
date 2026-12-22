@@ -84,7 +84,7 @@ export function selectPublicGroupIntroduction(state: TogetherState, groupId: str
   const group = state.groups.find(item => item.id === groupId);
   if (!group || !isDiscoverableGroup(group) || viewerId && group.blockedMemberIds?.includes(viewerId)) return null;
   const profile = discoveryProfile(group);
-  const reviews = state.posts.filter(item => item.groupId === groupId && item.category === 'REVIEW' && group.memberIds.includes(item.authorId) && !group.blockedMemberIds?.includes(item.authorId) && isPublicReviewPreview(item.publicPreview))
+  const reviews = group.sourceKind === 'SERVER' ? (group.publicReviews || []).filter(isPublicReviewPreview) : state.posts.filter(item => item.groupId === groupId && item.category === 'REVIEW' && group.memberIds.includes(item.authorId) && !group.blockedMemberIds?.includes(item.authorId) && isPublicReviewPreview(item.publicPreview))
     .map(item => ({ title: item.publicPreview!.title, excerpt: item.publicPreview!.excerpt, publishedAt: item.publicPreview!.publishedAt }))
     .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
   return { id: group.id, name: group.name, cover: isSafeTogetherImageUrl(group.cover) ? group.cover : '', introduction: group.introduction,

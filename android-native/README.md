@@ -13,7 +13,7 @@ node --test android-native/export.test.mjs
 python -B android-native/verify-apk.py
 ```
 
-기본 결과물은 `android-native/build/스팟인모임-네이티브-1.1.29.apk`이며 패키지는 `kr.moimin.android.nativeapp`입니다. 개발 서명 키는 저장소 외부의 `%LOCALAPPDATA%/Moimin/AndroidPreview`에 보관합니다. Play 배포를 위한 운영 서명 및 AAB 생성은 별도 작업입니다.
+기본 결과물은 `android-native/build/스팟인모임-네이티브-1.1.30.apk`이며 패키지는 `kr.moimin.android.nativeapp`입니다. 개발 서명 키는 저장소 외부의 `%LOCALAPPDATA%/Moimin/AndroidPreview`에 보관합니다. Play 배포를 위한 운영 서명 및 AAB 생성은 별도 작업입니다.
 
 - 현재 체크아웃의 TypeScript 카탈로그에서 JSON, 사진과 검색 모델을 추출합니다. APK에 검수 계정 비밀번호, 웹 배포 파일, Supabase 주소 및 개발자 키를 넣지 않습니다.
 - 기본값은 검수 모드입니다. 인터넷 서버가 없으면 로컬 검수 계정으로 화면과 기기 저장 기능을 사용할 수 있습니다. 위치를 포함한 유료 경로 API 요청은 서버 로그인 후에만 보냅니다.
@@ -24,8 +24,8 @@ python -B android-native/verify-apk.py
 
 | 용도 | 빌드 옵션 | APK와 패키지 |
 |---|---|---|
-| 로컬 서버 연결 | `-LocalAccountPort 8793` | `moimin-native-local-account-1.1.29.apk` · `kr.moimin.android.localaccount` |
-| HTTPS 서버 연결 | `-AccountOnly` | `moimin-native-account-1.1.29.apk` · `kr.moimin.android.account` |
+| 로컬 서버 연결 | `-LocalAccountPort 8793` | `moimin-native-local-account-1.1.30.apk` · `kr.moimin.android.localaccount` |
+| HTTPS 서버 연결 | `-AccountOnly` | `moimin-native-account-1.1.30.apk` · `kr.moimin.android.account` |
 
 로컬 계정 APK는 Android 기기의 `127.0.0.1:8793`로만 연결합니다. 개발 PC에서 로컬 서버를 시작한 후 `adb reverse tcp:8793 tcp:8793`로 연결하세요. 테스트 계정을 만드는 순서는 [검수 안내](PREVIEW.md)에 있습니다.
 
@@ -40,7 +40,7 @@ Remove-Item Env:MOIMIN_ANDROID_API_ORIGIN
 Android SDK의 `aapt2` 경로를 지정하면 APK의 패키지·버전과 통신 정책까지 함께 확인할 수 있습니다.
 
 ```powershell
-python -B android-native/verify-apk.py android-native/build/moimin-native-local-account-1.1.29.apk --variant local-account --aapt2 "$env:ANDROID_HOME/build-tools/36.0.0/aapt2.exe"
+python -B android-native/verify-apk.py android-native/build/moimin-native-local-account-1.1.30.apk --variant local-account --aapt2 "$env:ANDROID_HOME/build-tools/36.0.0/aapt2.exe"
 ```
 
 ## 데이터 불러오기
@@ -52,8 +52,8 @@ python -B android-native/verify-apk.py android-native/build/moimin-native-local-
 이메일 로그인에 성공한 사용자는 서버 모임을 찾고 만들고 가입할 수 있습니다. 모임장은 신청 승인 및 거절, 모임장 위임을 처리합니다. 홈과 모임 목록에서 약속의 날짜·장소·참석 여부를 확인하고 참석 상태를 바꿀 수 있습니다. 모임과 약속 대화, 게시글과 댓글, 사진과 앨범, 신고, 계정 탈퇴가 같은 API를 사용합니다. 서버 계정과 검수 기록은 분리됩니다. 내 동네와 저장한 장소는 기기별로 유지됩니다. 공유 정산, 투표, 준비물·할 일 및 일회성 모임도 서버에 저장합니다. 계정 전용 APK의 모임 정산과 약속 비용 정산에서 월별 정산 목록·달력과 AI 예상 예산을 열 수 있습니다. 실제 공유 기록과 계획용 기준 단가를 구분하며, 예상 예산은 사용자의 확인 후 저장합니다.
 
 - 세션은 Android Keystore로 암호화해 이 기기에 보관합니다. 앱 시작 시 서버에서 세션을 다시 확인합니다. 탈퇴는 이메일 비밀번호 또는 소셜 로그인 재인증과 최종 확인을 거쳐 서버 성공 응답을 받은 다음 기기 계정 파일과 전용 사진 접근 권한을 지웁니다. 다른 멤버가 있는 모임의 모임장은 먼저 권한을 넘겨야 합니다.
-- 실시간 이벤트는 앱이 보이는 동안 `/api/events`에서 구독합니다. 연결이 끊기면 재연결 간격을 늘리고, 재연결 시 현재 화면을 새로 읽습니다. 대화 및 게시글은 30개씩 커서 방식으로 봅니다. 검색은 열어 둔 페이지에서 최근 30일 항목을 대상으로 수행하므로 검색어를 입력할 때마다 서버를 조회하지 않습니다.
-- 첨부 파일은 한 글에 한 장, JPG·PNG·WebP 5MB 이내를 지원합니다. 기기에서 크기를 줄여 JPEG로 다시 인코딩하고, 전송 시에만 문자열로 감쌉니다. 서버의 사진 파일은 SQLite 외부 파일 저장소에 남습니다.
+- 실시간 이벤트는 앱이 보이는 동안 `/api/events`에서 구독합니다. 연결이 끊기면 재연결 간격을 늘리고, 재연결 시 현재 화면을 새로 읽습니다. 대화 및 게시글은 30개씩 커서 방식으로 봅니다. 대화 고급 검색은 작성자·내용 유형·최대 90일 범위를 설정한 뒤 명시적으로 조회하며, 최근 최대 150개 원문을 30개씩 불러옵니다. 입력할 때마다 DB 전체를 조회하지 않습니다. AI 요약은 현재 불러온 원문에서 최대 80개·12,000자를 사용합니다.
+- 게시글은 JPG·PNG·WebP 원본 각 5MB 이내, 최대 4장(압축 후 합계 2MB), 여러 장소의 별점을 지원합니다. 채팅은 사진·2MB 이하 MP4·PDF를 직접 전송할 수 있습니다. 파일은 인증된 모임원에게만 제공되는 SQLite 외부 파일 저장소에 남으며 메시지를 삭제하면 연결된 파일도 회수합니다.
 - Android 시스템 푸시는 Firebase Messaging 빌드와 일치하는 서버 설정을 사용합니다. 아래의 Android 시스템 푸시 빌드 항목을 참고하세요.
 
 ## 카카오맵 네이티브 SDK 빌드
@@ -68,7 +68,7 @@ Gradle 8.13, JDK 21, Android SDK Platform/Build Tools 36을 준비하고 네이�
     -BuildDirectory 'D:/moimin/build-kakao' `
     -Gradle 'D:/gradle-8.13/bin/gradle.bat' `
     -AndroidSdk 'D:/android-sdk' `
-    -Output 'D:/moimin/spotinmoim-local-account-1.1.29.apk'
+    -Output 'D:/moimin/spotinmoim-local-account-1.1.30.apk'
 ```
 
 HTTPS 계정 APK도 같은 SDK 빌드로 구성할 수 있습니다. 해당 패키지 `kr.moimin.android.account` 전용 네이티브 키와 기존 APK 서명을 사용하세요.
@@ -80,14 +80,14 @@ $env:MOIMIN_ANDROID_API_ORIGIN='https://spotinmoim-cloud.vercel.app'
     -BuildDirectory 'D:/moimin/build-kakao' `
     -Gradle 'D:/gradle-8.13/bin/gradle.bat' `
     -AndroidSdk 'D:/android-sdk' `
-    -Output 'D:/moimin/spotinmoim-cloud-account-1.1.29.apk'
+    -Output 'D:/moimin/spotinmoim-cloud-account-1.1.30.apk'
 Remove-Item Env:MOIMIN_ANDROID_API_ORIGIN
 ```
 
 HTTPS 계정 APK는 서버로 직접 통신하므로 PC 서버 실행이나 ADB 포트 포워딩이 필요하지 않습니다. 아래 검증 명령은 앱에 들어간 주소와 SDK, 패키지·통신 정책까지 확인합니다.
 
 ```powershell
-python -B android-native/verify-apk.py 'D:/moimin/spotinmoim-cloud-account-1.1.29.apk' --variant account --require-kakao --api-origin 'https://spotinmoim-cloud.vercel.app' --aapt2 "$env:ANDROID_HOME/build-tools/36.0.0/aapt2.exe"
+python -B android-native/verify-apk.py 'D:/moimin/spotinmoim-cloud-account-1.1.30.apk' --variant account --require-kakao --api-origin 'https://spotinmoim-cloud.vercel.app' --aapt2 "$env:ANDROID_HOME/build-tools/36.0.0/aapt2.exe"
 ```
 
 앱 키는 빌드 시 생성한 Android 리소스에 들어갑니다. 카카오 REST API 키는 기존처럼 서버에서 사용합니다. 지도 SDK가 시작되지 않는 환경에서는 동일한 방문 순서와 경로를 OpenStreetMap 배경에 표시하며 지도 출처를 표시합니다. 공식 SDK 지원 아키텍처는 ARMv7과 ARM64입니다.

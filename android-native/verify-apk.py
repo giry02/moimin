@@ -9,13 +9,13 @@ from urllib.parse import urlsplit
 import zipfile
 
 variants = {
-    'default': ('kr.moimin.android.nativeapp', 30, '1.1.29'),
-    'local-qa': ('kr.moimin.android.localqa', 30, '1.1.29'),
-    'local-account': ('kr.moimin.android.localaccount', 30, '1.1.29'),
-    'account': ('kr.moimin.android.account', 30, '1.1.29'),
+    'default': ('kr.moimin.android.nativeapp', 31, '1.1.30'),
+    'local-qa': ('kr.moimin.android.localqa', 31, '1.1.30'),
+    'local-account': ('kr.moimin.android.localaccount', 31, '1.1.30'),
+    'account': ('kr.moimin.android.account', 31, '1.1.30'),
 }
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('apk', type=Path, nargs='?', default=Path(__file__).parent / 'build' / '스팟인모임-네이티브-1.1.29.apk')
+parser.add_argument('apk', type=Path, nargs='?', default=Path(__file__).parent / 'build' / '스팟인모임-네이티브-1.1.30.apk')
 parser.add_argument('--variant', choices=variants, default='default')
 parser.add_argument('--aapt2', type=Path, help='also check the Android manifest using build-tools/aapt2')
 parser.add_argument('--require-kakao', action='store_true', help='require the native Kakao SDK and registered client-key resource')
@@ -85,6 +85,10 @@ with zipfile.ZipFile(args.apk) as package:
     assert (loopback_path in names) == loopback
     if args.aapt2:
         assert bool(loopback_resource) == loopback
+    sticker_catalog = json.loads(package.read('assets/stickers.json'))
+    assert len(sticker_catalog['packs']) == 13 and len(sticker_catalog['stickers']) == 385
+    for sticker in sticker_catalog['stickers']:
+        assert 'assets/' + sticker['image'] in names, 'Missing native sticker art: ' + sticker['id']
     settings = json.loads(package.read('assets/public-config.json'))
     assert set(settings).issubset({'apiOrigin', 'accountOnly'} if account_only else {'apiOrigin'})
     if account_only:

@@ -3,7 +3,7 @@ import { canReadChatDigest, chatDigestDayKey, createChatDigest, projectChatDiges
 import { readChatEntity } from './chatEntities.ts';
 import { memberName, type TogetherMessage, type TogetherState } from './model.ts';
 
-export type ChatSearchKind = 'ALL' | 'TEXT' | 'LINK' | 'POLL' | 'TASK' | 'NOTICE' | 'STICKER';
+export type ChatSearchKind = 'ALL' | 'TEXT' | 'LINK' | 'POLL' | 'TASK' | 'NOTICE' | 'STICKER' | 'LOCATION' | 'FILE';
 export interface ChatSearchFilters { scope: 'all' | 'today' | 'recent7' | 'date'; authorId?: string; from?: string; to?: string; kind: ChatSearchKind }
 export interface ChatSearchRequest extends ScopedAiRequest {
   feature: 'CHAT_SEARCH';
@@ -16,7 +16,7 @@ export interface ChatSearchSession {
   filtersOpen: boolean; scrollTop: number; selectedId: string; ai?: ChatSearchSnapshot;
 }
 export const emptyChatSearch = (): ChatSearchSession => ({ mode: 'KEYWORD', query: '', question: '', filters: { scope: 'all', kind: 'ALL' }, filtersOpen: false, scrollTop: 0, selectedId: '' });
-const kinds: ChatSearchKind[] = ['ALL', 'TEXT', 'LINK', 'POLL', 'TASK', 'NOTICE', 'STICKER'];
+const kinds: ChatSearchKind[] = ['ALL', 'TEXT', 'LINK', 'POLL', 'TASK', 'NOTICE', 'STICKER', 'LOCATION', 'FILE'];
 const validText = (value: unknown, max: number): value is string => typeof value === 'string' && value.length <= max && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value);
 const object = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value));
 const normalized = (value: string) => value.normalize('NFKC').trim().toLocaleLowerCase('ko-KR');
@@ -56,10 +56,12 @@ export function selectChatSearchMessages(context: ChatDigestContext, query: stri
     if (counts.get(message.id) !== 1 || message.roomId !== context.roomId || message.deleted || !Number.isFinite(at) || at < from || at >= to || filters.authorId && message.authorId !== filters.authorId) return false;
     const body = chatSearchMessageText(context, message);
     if (body === null) return false;
-    if (filters.kind === 'TEXT' && (message.entity || message.stickerId || !message.body.trim())) return false;
+    if (filters.kind === 'TEXT' && (message.entity || message.stickerId || message.attachment || message.sharedLocation || message.placeProposal || /https?:\/\/\S+/iu.test(message.body) || !message.body.trim())) return false;
     if (filters.kind === 'LINK' && !/https?:\/\/\S+/iu.test(message.body)) return false;
     if (['POLL', 'TASK', 'NOTICE'].includes(filters.kind) && message.entity?.type !== filters.kind) return false;
     if (filters.kind === 'STICKER' && !message.stickerId) return false;
+    if (filters.kind === 'LOCATION' && !message.sharedLocation && !message.placeProposal) return false;
+    if (filters.kind === 'FILE' && !message.attachment) return false;
     const activityId = context.roomId.startsWith('activity:') ? context.roomId.slice(9) : undefined;
     return !key || normalized(`${memberName(context.state, message.authorId, context.groupId, activityId)} ${body}`).includes(key);
   }).slice().sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt) || left.id.localeCompare(right.id));

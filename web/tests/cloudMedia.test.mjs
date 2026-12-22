@@ -6,6 +6,16 @@ import { createGroups } from '../server/local/groups.mjs';
 import { createAuth } from '../server/local/auth.mjs';
 import { createVercelMediaStorage } from '../server/cloud/media.mjs';
 
+test('chat PDF files remain private and must have a valid PDF header',async()=>{
+  const id=randomUUID(),pdf=Buffer.from('%PDF-1.4\n%%EOF');let stored;
+  const storage=createVercelMediaStorage({token:'test-only-token',client:{
+    async put(path,bytes,options){assert.equal(options.access,'private');assert.equal(options.contentType,'application/pdf');stored=Buffer.from(bytes);return {pathname:path};},
+    async get(){return {statusCode:200,blob:{size:stored.length,contentType:'application/pdf'},stream:new Response(stored).body};},
+  }});
+  await assert.rejects(storage.put(id,Buffer.from('<html>'),'application/pdf'),/Invalid media object/);
+  await storage.put(id,pdf,'application/pdf');assert.deepEqual(await storage.read(id),pdf);
+});
+
 const photo='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 const bytes=Buffer.from(photo.split(',')[1],'base64');
 const gid='cloud-media-test';

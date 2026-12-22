@@ -9,6 +9,7 @@ import './visit-guide.css';
 
 const labels = { LANDMARK: '명소', FOOD: '음식점', CAFE: '카페', STAY: '숙소', SHOP: '쇼핑', LEISURE: '레저' };
 export interface VisitGuidePanelProps {
+  online?: boolean;
   state: TogetherState; userId: string; groupId: string; activityId: string; places: Place[];
   onSave: (input: VisitGuideInput) => boolean | Promise<boolean>;
   onPublish: (preview: VisitGuidePreview) => boolean | Promise<boolean>;
@@ -36,16 +37,16 @@ export function VisitGuideReadOnly({ projection, updatedAt }: { projection: Visi
     {updatedAt && <p className="vg-muted">안내 갱신 · {new Date(updatedAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })}</p>}
   </article>;
 }
-export function VisitGuideGuest({ publication }: { publication: VisitGuidePublication }) {
-  return <section className="visit-guide" aria-label="공유받은 방문 안내"><div className="vg-local-note"><LockKeyhole size={17}/><p>이 브라우저에 저장된 방문 안내예요. 링크를 열어도 모임 가입이나 참석 신청은 되지 않아요. 다른 기기 공유와 실시간 갱신은 아직 지원하지 않아요.</p></div><VisitGuideReadOnly projection={publication.projection} updatedAt={publication.issuedAt}/><p className="vg-muted">열람 기한 · {new Date(publication.expiresAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} (한국 시각)</p></section>;
+export function VisitGuideGuest({ publication, online = false }: { publication: VisitGuidePublication; online?: boolean }) {
+  return <section className="visit-guide" aria-label="공유받은 방문 안내"><div className="vg-local-note"><LockKeyhole size={17}/><p>{online ? '발급자가 선택한 방문 안내를 공유했어요. 열람 기한과 일정 변경 여부를 서버에서 확인해요.' : '이 브라우저에 저장된 방문 안내예요. 이 기기에서 확인할 수 있어요.'}</p></div><VisitGuideReadOnly projection={publication.projection} updatedAt={publication.issuedAt}/><p className="vg-muted">열람 기한 · {new Date(publication.expiresAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} (한국 시각)</p></section>;
 }
 export default function VisitGuidePanel(props: VisitGuidePanelProps) {
   return <VisitGuideBody key={`${props.userId}:${props.groupId}:${props.activityId}`} {...props}/>;
 }
-function VisitGuideBody({ state, userId, groupId, activityId, places, onSave, onPublish, onRevoke, getLink, onOpenLink }: VisitGuidePanelProps) {
+function VisitGuideBody({ state, userId, groupId, activityId, places, onSave, onPublish, onRevoke, getLink, onOpenLink, online }: VisitGuidePanelProps) {
   let context;
   try { context = selectVisitGuide(state, userId, { groupId, activityId }, places); } catch { return <p className="visit-guide vg-error" role="alert">현재 이 약속의 방문 안내를 볼 수 없어요.</p>; }
-  return <VisitGuideEditor key={`${userId}:${groupId}:${activityId}:loaded`} context={context} state={state} userId={userId} groupId={groupId} activityId={activityId} places={places} onSave={onSave} onPublish={onPublish} onRevoke={onRevoke} getLink={getLink} onOpenLink={onOpenLink}/>;
+  return <VisitGuideEditor key={`${userId}:${groupId}:${activityId}:loaded`} context={context} state={state} userId={userId} groupId={groupId} activityId={activityId} places={places} onSave={onSave} onPublish={onPublish} onRevoke={onRevoke} getLink={getLink} onOpenLink={onOpenLink} online={online}/>;
 }
 function VisitGuideEditor({ context, ...props }: VisitGuidePanelProps & { context: ReturnType<typeof selectVisitGuide> }) {
   const { state, userId, groupId, activityId, places, onSave, onPublish, onRevoke, getLink, onOpenLink } = props;
@@ -78,7 +79,7 @@ function VisitGuideEditor({ context, ...props }: VisitGuidePanelProps & { contex
     {mode === 'READ' ? <>
       {context.outdated && <p className="vg-alert">일정 변경 후 아직 검토하지 않은 안내예요. 편집자가 다시 확인해야 링크를 사용할 수 있어요.</p>}
       {context.guide ? <VisitGuideReadOnly projection={context.projection} updatedAt={context.guide.updatedAt}/> : <div className="vg-empty"><ClipboardList size={25}/><strong>아직 작성한 방문 안내가 없어요</strong><p>편집자가 입구·주차·준비물을 적으면 여기에서 함께 확인할 수 있어요.</p></div>}
-      {localLink && <section className="vg-link"><strong><Link size={17}/>이 브라우저에서 열 수 있는 링크</strong>{onOpenLink && context.guide?.publication && <button type="button" className="vg-secondary" onClick={() => onOpenLink(context.guide!.publication!.token)}>안내 열어보기</button>}<input aria-label="방문 안내 로컬 링크" readOnly value={localLink} onFocus={event => event.currentTarget.select()}/><button type="button" className="vg-secondary" onClick={() => { void navigator.clipboard?.writeText(localLink!).then(() => setStatus('링크를 복사했어요. 같은 브라우저에서 열어 확인할 수 있어요.')).catch(() => setError('링크를 선택한 뒤 직접 복사해 주세요.')); }}><Copy size={16}/>링크 복사</button></section>}
+      {localLink && <section className="vg-link"><strong><Link size={17}/>{props.online ? '공유 링크' : '이 브라우저에서 열 수 있는 링크'}</strong>{onOpenLink && context.guide?.publication && <button type="button" className="vg-secondary" onClick={() => onOpenLink(context.guide!.publication!.token)}>안내 열어보기</button>}<input aria-label="방문 안내 링크" readOnly value={localLink} onFocus={event => event.currentTarget.select()}/><button type="button" className="vg-secondary" onClick={() => { void navigator.clipboard?.writeText(localLink!).then(() => setStatus('링크를 복사했어요.')).catch(() => setError('링크를 선택한 뒤 직접 복사해 주세요.')); }}><Copy size={16}/>링크 복사</button></section>}
       {publication && !publication.revoked && !localLink && <p className="vg-alert">링크를 열 수 있는 저장본이 없거나 일정이 변경됐어요. 편집에서 내용을 다시 확인하고 발급해 주세요.</p>}
       {context.canRevoke && context.guide && <button type="button" className="vg-text" disabled={busy} onClick={() => { void run(() => onRevoke(context.guide!.id, context.guide!.revision), '방문 안내 링크를 회수했어요.'); }}>발급한 링크 회수</button>}
     </> : <>
@@ -96,9 +97,9 @@ function VisitGuideEditor({ context, ...props }: VisitGuidePanelProps & { contex
         <button type="button" className="vg-text" onClick={() => { setMode('EDIT'); setConsent(false); }}><ChevronLeft size={17}/>작성으로 돌아가기</button>
         <VisitGuideReadOnly projection={reviewed.projection}/>
         {reviewed.omissions.length > 0 && <details className="vg-omissions"><summary>링크에서 제외되는 장소 · {reviewed.omissions.length}곳</summary><ul>{reviewed.omissions.map((item, index) => <li key={index}><strong>{item.label}</strong><small>{item.reason}</small></li>)}</ul><p className="vg-muted">이 제외 목록과 개인 장소 이름은 링크에 표시하지 않아요.</p></details>}
-        <div className="vg-local-note"><LockKeyhole size={17}/><p>링크는 이 브라우저에서만 열려요. 안내를 발급해도 모임 가입·참석 신청은 되지 않아요. 현재 화면의 안내 문구와 선택한 공개 장소만 공유해요.</p></div>
+        <div className="vg-local-note"><LockKeyhole size={17}/><p>{props.online ? '링크를 받은 사람은 기한 내 선택한 안내와 공개 장소를 확인할 수 있어요.' : '링크는 이 브라우저에서 열 수 있어요.'} 현재 화면의 안내 문구와 선택한 공개 장소만 공유해요.</p></div>
         <label className="vg-check"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)}/><span>집합·입구·주차 안내에 개인 주소 등 공유하면 안 되는 내용이 없는지 확인했고, 위 내용으로 {hours}시간 동안 열 수 있는 링크를 발급합니다.</span></label>
-        <button type="button" className="vg-primary" disabled={!consent || busy || stale || !context.canEdit} onClick={() => { void run(() => onPublish(reviewed), '방문 안내를 발급했어요. 같은 브라우저에서 링크를 확인할 수 있어요.'); }}><Link size={17}/>{busy ? '저장 중…' : '확인한 내용으로 로컬 링크 발급'}</button>
+        <button type="button" className="vg-primary" disabled={!consent || busy || stale || !context.canEdit} onClick={() => { void run(() => onPublish(reviewed), '방문 안내를 발급했어요.'); }}><Link size={17}/>{busy ? '저장 중…' : props.online ? '확인한 내용으로 공유 링크 발급' : '확인한 내용으로 로컬 링크 발급'}</button>
       </>}
       {context.guide && <button type="button" className="vg-text" disabled={busy} onClick={() => { setMode('READ'); setReviewed(null); setConsent(false); }}>저장된 안내 보기</button>}
     </>}

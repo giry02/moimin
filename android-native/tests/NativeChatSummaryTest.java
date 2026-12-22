@@ -3,6 +3,8 @@ package kr.moimin.android;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.util.Collections;
 
 /** Run on Android with app_process: uses the platform org.json implementation. */
 public final class NativeChatSummaryTest {
@@ -39,8 +41,10 @@ public final class NativeChatSummaryTest {
         JSONArray rows=new JSONArray().put(a).put(b)
             .put(message("tool","member-a","투표를 올렸어요",-2).put("entity",new JSONObject()))
             .put(message("place","member-a","장소 추천 카드",-2).put("placeProposal",new JSONObject()))
+            .put(message("location","member-a","현재 위치 공유",-2).put("sharedLocation",new JSONObject().put("lat",37.5).put("lng",127.0)))
             .put(message("deleted","member-a","삭제한 원문",-2).put("deleted",true))
             .put(message("sticker","member-a","이모티콘",-2).put("stickerId","test"))
+            .put(message("attachment","member-a","파일 설명",-2).put("attachment",new JSONObject().put("name","photo.png")))
             .put(message("future","member-a","미래 원문",1))
             .put(message("other","member-a","다른 방의 원문",-2).put("roomId","group:another"))
             .put(message("former","former-member","탈퇴한 발언",-2))
@@ -67,5 +71,15 @@ public final class NativeChatSummaryTest {
         String longText=new String(new char[6000]).replace('\0','x');
         JSONArray longRows=new JSONArray().put(message("old","member-a",longText,-3)).put(message("mid","member-a",longText,-2)).put(message("new","member-a",longText,-1));
         check(capture(longRows).sources.size()==2,"12,000-character bound");
+        NativeChatSummary.Snapshot person=NativeChatSummary.capture(USER,GROUP,ACTIVITY,rows,NOW,"PERSON","today","member-b",NOW.minusSeconds(60),NOW.plusSeconds(1),null);
+        check(person.sources.size()==1&&person.sources.containsKey("two")&&"PERSON".equals(person.request.getJSONObject("payload").getString("purpose")),"author and date range select original before model request");
+        NativeChatSummary.Snapshot unread=NativeChatSummary.capture(USER,GROUP,ACTIVITY,rows,NOW,"KEY_POINTS","unread","",null,null,Collections.singleton("one"));
+        check(unread.sources.size()==1&&unread.sources.containsKey("one"),"unread selection uses only captured unread IDs");
+        NativeChatQuery query=new NativeChatQuery("우산","member-b",1,LocalDate.parse("2026-12-21"),LocalDate.parse("2026-12-21"));
+        check(query.matches(b)&&!query.matches(a)&&!query.matches(new JSONObject(b.toString()).put("deleted",true)),"search filters text, author, date and deletion");
+        NativeChatQuery sticker=new NativeChatQuery("","",6,LocalDate.parse("2026-12-21"),LocalDate.parse("2026-12-21"));
+        check(sticker.matches(message("sticker-2","member-a","",-1).put("stickerId","pack.one"))&&!sticker.matches(a),"message type filter excludes plain messages");
+        try{new NativeChatQuery("","",0,LocalDate.parse("2026-01-01"),LocalDate.parse("2026-12-21"));throw new AssertionError("Expected range rejection");}catch(IllegalArgumentException expected){}
+        check(true,"unbounded date search rejected");
     }
 }

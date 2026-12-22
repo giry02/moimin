@@ -95,8 +95,14 @@ export function createAuth(db, options = {}) {
     if (!row || req.headers['x-moimin-actor'] !== row.id) throw failure(401, 'session');
     return row;
   }
+  function linkAccount(req) {
+    if (native(req)) return nativeAccount(req);
+    const row=getSession(req);
+    if (!row || req.headers.authorization!==undefined) throw failure(401,'session');
+    return row;
+  }
   function linkActor(req) {
-    const row = nativeAccount(req);
+    const row = linkAccount(req);
     if (!emailAccount(row)) throw failure(403, 'oauth-link-binding');
     return { userId: row.id, sessionDigest: hash(credential(req)) };
   }
@@ -270,7 +276,7 @@ export function createAuth(db, options = {}) {
     if (req.method === 'GET') {
       if (path === '/api/account/social/session') {
         const resumed = !native(req) && oauth.session(req, res);
-        if (resumed) return resumed;
+        if (resumed && !['LINKED','LINK_FAILED'].includes(resumed.state)) return resumed;
         const user = actor(req);
         return user ? { state: 'SIGNED_IN', user } : { state: 'GUEST' };
       }
@@ -293,20 +299,20 @@ export function createAuth(db, options = {}) {
     if (provider) {
       consume('oauth-start:' + address, 8, 600000);
       if (body.intent === 'link') {
-        if (!canLinkProvider(provider) || !native(req)) throw failure(400, 'oauth-link-provider');
-        const row = nativeAccount(req);
+        if (!canLinkProvider(provider)) throw failure(400, 'oauth-link-provider');
+        const row = linkAccount(req);
         const target = linkActor(req);
         consume('oauth-link:' + row.id, 5, 60000);
         if (!await verify(row, body.password)) throw failure(403, 'reauthentication');
-        const current = nativeAccount(req);
-        if (current.id !== row.id || !timingSafeEqual(current.password_hash, row.password_hash)) throw failure(403, 'reauthentication');
+        const current = linkAccount(req);
+        if (current.id !== row.id || !isDeepStrictEqual(linkActor(req),target) || !timingSafeEqual(current.password_hash, row.password_hash)) throw failure(403, 'reauthentication');
         if (identityByUser.get(current.id)) throw failure(409, 'oauth-link-conflict');
         return oauth.start(req, res, provider, body, target);
       }
       return oauth.start(req, res, provider, body);
     }
     if (path === '/api/account/oauth/linked-methods') {
-      const row = nativeAccount(req);
+      const row = linkAccount(req);
       const linked = identityByUser.get(row.id);
       return { methods: linked ? [linked.provider] : [] };
     }

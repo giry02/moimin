@@ -1,5 +1,6 @@
 import { koreaDay } from './discovery.ts';
 import { isChatStickerId } from './chatExpressionContract.ts';
+import { chatSharedLocationBody, isChatSharedLocation, type ChatSharedLocation } from './chatSharedLocation.ts';
 import { prepareChatMentionsForSend, type ChatMemberMention } from './chatMentions.ts';
 import { isMember, roomIdForActivity, roomIdForGroup, togetherId, type TogetherActivity, type TogetherGroup, type TogetherMessage, type TogetherState } from './model.ts';
 
@@ -47,20 +48,22 @@ export function canReplyToMessage(state: TogetherState, actorId: string, roomId:
 }
 
 /** Store a reference to the original, never a copied original body or another room's message. */
-export function postTogetherMessage(state: TogetherState, actorId: string, roomId: string, body: string, stickerId?: string, replyToMessageId?: string, mentions?: readonly ChatMemberMention[]): TogetherMessage {
+export function postTogetherMessage(state: TogetherState, actorId: string, roomId: string, body: string, stickerId?: string, replyToMessageId?: string, mentions?: readonly ChatMemberMention[], sharedLocation?: ChatSharedLocation): TogetherMessage {
   writableRoom(state, actorId, roomId);
   if (typeof body !== 'string') throw new Error('메시지 내용을 확인해 주세요.');
   const text = body.trim();
   if (text.length > 4000) throw new Error('메시지는 4,000자 이내로 적어 주세요.');
   if (stickerId !== undefined && !isChatStickerId(stickerId)) throw new Error('사용할 수 있는 이모티콘을 선택해 주세요.');
-  if (!text && !stickerId) throw new Error('메시지나 이모티콘을 선택해 주세요.');
+  if (sharedLocation !== undefined && (!isChatSharedLocation(sharedLocation) || stickerId !== undefined || mentions?.length)) throw new Error('공유할 장소나 위치를 다시 확인해 주세요.');
+  if (!text && !stickerId && !sharedLocation) throw new Error('메시지나 이모티콘을 선택해 주세요.');
   if (replyToMessageId !== undefined) {
     if (typeof replyToMessageId !== 'string' || !replyToMessageId.trim()) throw new Error('답장할 원문을 다시 선택해 주세요.');
     currentMessage(state, roomId, replyToMessageId);
   }
   const validMentions = prepareChatMentionsForSend(state, actorId, roomId, body, mentions);
   const message: TogetherMessage = {
-    id: togetherId('message'), roomId, authorId: actorId, body: text, createdAt: new Date().toISOString(),
+    id: togetherId('message'), roomId, authorId: actorId, body: sharedLocation ? chatSharedLocationBody(sharedLocation) : text, createdAt: new Date().toISOString(),
+    ...(sharedLocation ? { sharedLocation: { ...sharedLocation } } : {}),
     ...(stickerId !== undefined ? { stickerId } : {}),
     ...(replyToMessageId !== undefined ? { replyToMessageId } : {}),
     ...(validMentions.length ? { mentions: validMentions } : {}),

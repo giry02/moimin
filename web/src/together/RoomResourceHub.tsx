@@ -6,6 +6,7 @@ import { MemberAvatar } from './GroupMembersPanel';
 import { selectRoomResources } from './roomResources';
 import { isPollClosed } from './polls';
 import { koreaDay } from './discovery';
+import { ChatAttachmentCard } from './ChatAttachmentPanel';
 import './room-resource-hub.css';
 
 type Tab = 'ALL' | 'ACTIVITIES' | 'MEDIA' | 'POSTS' | 'POLLS' | 'NOTICES' | 'MEMBERS';
@@ -32,7 +33,7 @@ export default function RoomResourceHub({ state, userId, groupId, activityId, ca
   const overview = tab === 'ALL', show = (id: Tab) => overview || tab === id;
   const tabs = [
     { id: 'ALL' as const, label: '전체', Icon: FolderOpen }, { id: 'ACTIVITIES' as const, label: '일정', Icon: CalendarDays },
-    { id: 'MEDIA' as const, label: '사진', Icon: Image }, { id: 'POSTS' as const, label: '게시글', Icon: MessageSquare },
+    { id: 'MEDIA' as const, label: '사진·파일', Icon: Image }, { id: 'POSTS' as const, label: '게시글', Icon: MessageSquare },
     { id: 'POLLS' as const, label: '투표', Icon: BarChart3 }, { id: 'NOTICES' as const, label: '공지', Icon: Bell }, { id: 'MEMBERS' as const, label: '멤버', Icon: Users },
   ];
   const visibleActivities = overview ? activities.slice(0, 3) : activities;
@@ -55,6 +56,7 @@ export default function RoomResourceHub({ state, userId, groupId, activityId, ca
       {!overview && value.media.filter(item => item.kind === 'VIDEO').map(item => <figure className="tg-resource-video" key={item.id}><video src={item.url} controls preload="metadata" aria-label={item.caption || '공유 영상'}/><figcaption>{item.caption || '공유 영상'}</figcaption></figure>)}
     </section>}
 
+    {show('MEDIA') && value.attachments.length>0 && <section className="tg-resource-section"><header><h3><FolderOpen size={16}/>대화에 공유한 파일 <span>{value.attachments.length}</span></h3></header>{value.attachments.slice(0,overview?3:undefined).map(message=><article className="tg-resource-row" key={message.id}><ChatAttachmentCard item={message.attachment!}/></article>)}</section>}
     {show('POSTS') && <section className="tg-resource-section"><header><h3><MessageSquare size={16}/>게시글 <span>{value.posts.length}</span></h3>{overview && onBoard && <button type="button" className="tg-resource-more" onClick={onBoard}>게시판<ChevronRight size={14}/></button>}</header>{value.posts.length ? value.posts.slice(0, overview ? 2 : undefined).map(item => <button type="button" className="tg-resource-row" key={item.id} disabled={!onRecord} onClick={() => onRecord?.('POST', item.id)}><span><strong>{item.title}</strong><small>{memberName(state, item.authorId, groupId, activityId)} · 댓글 {item.comments.length}</small></span><ChevronRight size={16}/></button>) : <p>이 방에 공유한 게시글이 없어요.</p>}</section>}
 
     {show('POLLS') && <section className="tg-resource-section"><header><h3><BarChart3 size={16}/>투표 <span>{activePolls.length}개 진행 중</span></h3>{overview && value.polls.length > 2 && <button type="button" className="tg-resource-more" onClick={() => setTab('POLLS')}>전체 보기<ChevronRight size={14}/></button>}</header>{visiblePolls.length ? visiblePolls.map(item => <button className="tg-resource-poll" type="button" key={item.id} onClick={() => onParticipation('poll', item.id)}><BarChart3 size={18}/><span><strong>{item.question}</strong><small>{item.confirmedOptionId ? '결과 확정' : isPollClosed(item) ? '마감 · 결과 보기' : '진행 중 · 투표 보기'} · 선택지 {item.options.length}개</small></span><ChevronRight size={16}/></button>) : <p>이 방에서 만든 투표가 없어요.</p>}{canCreate && onCreatePoll && <button type="button" className="tg-resource-create" onClick={onCreatePoll}><Plus size={16}/>투표 만들기</button>}</section>}

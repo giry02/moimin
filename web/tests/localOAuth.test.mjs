@@ -224,6 +224,27 @@ test('Apple serverless PEM secret supports native signup and subsequent login wi
 });
 
 const linkBody = password => ({ returnTo:'/#profile', intent:'link', password });
+test('browser account linking reauthenticates its original cookie session and supports subsequent social login',async t=>{
+  const f=await fixture(t,{policies:draftPolicies});
+  const original=await f.auth.provision({displayName:'Browser member',email:'browser-link@example.test',password:'browser password'});
+  const other=await f.auth.provision({displayName:'Other browser',email:'other-browser@example.test',password:'other password'});
+  const otherJar=new Map();
+  await f.request('/email/sign-in',{body:{email:original.email,password:'browser password'}});
+  await f.request('/email/sign-in',{jar:otherJar,body:{email:other.email,password:'other password'}});
+  assert.equal((await f.request('/oauth/kakao/start',{body:linkBody('wrong password')})).status,403);
+  const first=await f.start('kakao',{body:linkBody('browser password')});
+  const callback=await f.callback('kakao',first);assert.equal(callback.status,303);
+  for(const key of ['moimin_oauth','moimin_oauth_result'])otherJar.set(key,f.cookies.get(key));
+  const stolen=await f.request('/social/session',{jar:otherJar});assert.equal(stolen.body.user.id,other.id);
+  assert.deepEqual((await f.request('/oauth/linked-methods',{jar:otherJar,body:{}})).body,{methods:[]});
+  const second=await f.start('kakao',{body:linkBody('browser password')});
+  await f.callback('kakao',second,{code:'valid-browser-link'});
+  assert.deepEqual((await f.request('/social/session')).body,{state:'SIGNED_IN',user:original});
+  assert.deepEqual((await f.request('/oauth/linked-methods',{body:{}})).body,{methods:['KAKAO']});
+  await f.request('/sign-out',{body:{}});
+  const returning=await f.start('kakao');await f.callback('kakao',returning,{code:'valid-browser-login'});
+  assert.deepEqual((await f.request('/social/session')).body,{state:'SIGNED_IN',user:original});
+});
 async function nativeEmail(f, member, password) {
   const result = await f.request('/email/sign-in',{android:true,body:{email:member.email,password}});
   assert.deepEqual(result.body.user,member);

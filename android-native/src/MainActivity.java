@@ -51,6 +51,7 @@ public final class MainActivity extends NativeUi {
     private boolean accountOnly, review;
     private String accountScope;
     private boolean processingAccount, restoringAccount, started;
+    private String pendingInviteLink="";
     private AlertDialog accountPending, regionPending;
     private static final String DEMO_ID = "spotlog-local-review-member";
     private AtomicFile store;
@@ -60,6 +61,7 @@ public final class MainActivity extends NativeUi {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        if(saved!=null)pendingInviteLink=saved.getString("pendingInviteLink","");
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         accountOnly=NativeAccount.accountOnly(this);
         authOrigin=NativeAccount.origin(this);
@@ -295,6 +297,7 @@ public final class MainActivity extends NativeUi {
         if(account!=null&&!processingAccount)loadAccountBookmarks(account);
         NativePush.resume(this);
         NativePush.handleIntent(this, getIntent());
+        handleInvitationIntent(getIntent());
     }
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
@@ -303,6 +306,17 @@ public final class MainActivity extends NativeUi {
         if (oauth != null && Intent.ACTION_VIEW.equals(intent.getAction())
                 && NativeOAuth.RETURN_URI.equals(intent.getDataString())) oauth.resumed();
         NativePush.handleIntent(this, intent);
+        handleInvitationIntent(intent);
+    }
+    private void handleInvitationIntent(Intent intent){
+        Uri uri=intent!=null&&Intent.ACTION_VIEW.equals(intent.getAction())?intent.getData():null;
+        if(uri!=null&&"moimin-invite".equals(uri.getScheme())&&"join".equals(uri.getHost())){
+            String link=uri.getQueryParameter("link");intent.setData(null);setIntent(intent);
+            if(link!=null&&link.length()<=600)pendingInviteLink=link;
+        }
+        if(pendingInviteLink.isEmpty())return;
+        if(shared==null||processingAccount){if(!route.equals("login")&&shared==null)go("login");return;}
+        String link=pendingInviteLink;pendingInviteLink="";shared.openInviteLink(link);
     }
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
@@ -346,6 +360,7 @@ public final class MainActivity extends NativeUi {
     }
     @Override protected void onSaveInstanceState(Bundle out){
         super.onSaveInstanceState(out);out.putString("scope",accountScope);out.putString("route",route);out.putStringArrayList("history",new ArrayList<>(history));
+        out.putString("pendingInviteLink",pendingInviteLink);
     }
     static void put(JSONObject o,String k,Object v){try{o.put(k,v);}catch(JSONException x){throw new IllegalArgumentException(x);}}
     static JSONObject obj(JSONObject o,String key){JSONObject r=o==null?null:o.optJSONObject(key);return r==null?new JSONObject():r;}
@@ -685,6 +700,7 @@ public final class MainActivity extends NativeUi {
     private void clearLocalAccount(){
         // Called on the same serial executor as save(), after pending writes and server confirmation.
         prefs.edit().clear().commit();
+        if(account!=null)getSharedPreferences("discovery-"+account.id,MODE_PRIVATE).edit().clear().commit();
         store.delete();
         // Android grants may be shared when the same image was attached in two local accounts.
         try {
@@ -1040,10 +1056,38 @@ public final class MainActivity extends NativeUi {
         return true;
     }
     private void showRegionPicker(boolean home, List<JSONObject> groups){
-        showRegionChoices(groups,home?"내 동네 설정":"지역 선택",area->{
+        if(home){manageSavedRegions(groups);return;}
+        showRegionChoices(groups,"지역 선택",area->{
             String[] parts=area.split(" ",2);
             chooseRegion(parts[0],parts.length>1?parts[1]:"",home);
         });
+    }
+    private List<String> savedRegions(){
+        LinkedHashSet<String> values=new LinkedHashSet<>();
+        try{JSONArray rows=new JSONArray(prefs.getString("savedRegions","[]"));for(int i=0;i<rows.length();i++){String value=NativeAreas.format(rows.optString(i));if(!value.isEmpty())values.add(value);}}catch(JSONException ignored){}
+        String active=NativeAreas.format(prefs.getString("region",""),prefs.getString("district",""));if(!active.isEmpty()&&!values.contains(active))values.add(active);
+        List<String> result=new ArrayList<>(values);return result.subList(0,Math.min(3,result.size()));
+    }
+    private void activateSavedRegion(String value){
+        String[] parts=value.split(" ",2);chooseRegion(parts[0],parts.length>1?parts[1]:"",true);
+    }
+    private void manageSavedRegions(List<JSONObject> groups){
+        List<String> regions=new ArrayList<>(savedRegions());String active=NativeAreas.format(prefs.getString("region",""),prefs.getString("district",""));
+        ArrayList<String> labels=new ArrayList<>();for(String item:regions)labels.add(item+(item.equals(active)?" · 현재 사용 중":""));
+        labels.add(regions.size()<3?"+ 관심 지역 추가":"관심 지역 관리 (최대 3곳)");labels.add("전체 지역 사용");
+        NativeDialogs.builder(this).setTitle("내 동네 · 관심 지역").setItems(labels.toArray(new String[0]),(dialog,index)->{
+            if(index<regions.size()){
+                String area=regions.get(index);
+                NativeDialogs.builder(this).setTitle(area).setItems(new String[]{"이 지역 사용","관심 지역에서 삭제"},(action,choice)->{
+                    if(choice==0){activateSavedRegion(area);return;}
+                    regions.remove(area);prefs.edit().putString("savedRegions",new JSONArray(regions).toString()).apply();
+                    if(area.equals(active))activateSavedRegion(regions.isEmpty()?"":regions.get(0));
+                    else manageSavedRegions(groups);
+                }).setNegativeButton("닫기",null).show();
+            }else if(index==regions.size()+1)activateSavedRegion("");
+            else if(regions.size()>=3)toast("관심 지역은 3곳까지 저장할 수 있어요. 사용하지 않는 지역을 삭제해 주세요.");
+            else showRegionChoices(groups,"관심 지역 추가",area->{if(area.isEmpty()){manageSavedRegions(groups);return;}if(!regions.contains(area))regions.add(area);prefs.edit().putString("savedRegions",new JSONArray(regions).toString()).apply();activateSavedRegion(area);});
+        }).setNegativeButton("닫기",null).show();
     }
     void showRegionChoices(List<JSONObject> groups,String title,Consumer<String> selected){
         Set<String> areas=new TreeSet<>();
@@ -1103,6 +1147,8 @@ public final class MainActivity extends NativeUi {
         region=reg;district=dist;
         if(home){
             prefs.edit().putString("region",reg).putString("district",dist).apply();
+            List<String> regions=new ArrayList<>(savedRegions());String area=NativeAreas.format(reg,dist);if(!area.isEmpty()&&!regions.contains(area)&&regions.size()<3)regions.add(area);
+            prefs.edit().putString("savedRegions",new JSONArray(regions).toString()).apply();
             if(shared!=null)shared.applyArea(NativeAreas.format(reg,dist));
         }
         if(!home)search="";refresh();
@@ -1674,9 +1720,24 @@ public final class MainActivity extends NativeUi {
         if(account!=null&&bookmarkSyncFailed){page.addView(txt("서버에서 저장 목록을 가져오지 못했어요. 마지막으로 확인한 목록이에요.",13,RED,false),MATCH,WRAP);
             page.addView(btn("다시 불러오기",false,()->loadAccountBookmarks(account)),MATCH,WRAP);gap(page,8);}
         else if(account!=null&&!bookmarksLoaded){page.addView(loadingRow(this,"저장한 장소를 확인하는 중…"),MATCH,WRAP);gap(page,8);}
-        JSONArray ids=bookmarks();for(int i=ids.length()-1;i>=0;i--){
-            JSONObject p=find("places",ids.optString(i));if(p!=null){placeRow(page,p);line(page);}
-        }
+        JSONArray ids=bookmarks();
+        LinearLayout chips=row(),results=col();
+        HorizontalScrollView categories=new HorizontalScrollView(this);categories.setHorizontalScrollBarEnabled(false);categories.addView(chips,WRAP,WRAP);
+        final String[] selected={""};final Runnable[] redraw={null};
+        redraw[0]=()->{
+            chips.removeAllViews();results.removeAllViews();
+            chips.addView(chip("전체",selected[0].isEmpty(),()->{selected[0]="";redraw[0].run();}));
+            for(int i=0;i<kinds.length;i++){
+                final String kind=kinds[i];gap(chips,7);chips.addView(chip(kindNames[i],selected[0].equals(kind),()->{selected[0]=kind;redraw[0].run();}));
+            }
+            int visible=0;
+            for(int i=ids.length()-1;i>=0;i--){
+                JSONObject p=find("places",ids.optString(i));
+                if(p!=null&&(selected[0].isEmpty()||selected[0].equals(p.optString("kind")))){placeRow(results,p);line(results);visible++;}
+            }
+            if(visible==0&&ids.length()>0)results.addView(txt("선택한 종류의 저장 장소가 없어요.",14,GRAY,false),MATCH,WRAP);
+        };
+        page.addView(categories,MATCH,WRAP);gap(page,12);page.addView(results,MATCH,WRAP);redraw[0].run();
         if(ids.length()==0){gap(page,16);page.addView(txt("마음에 드는 장소를 저장하면 약속을 만들 때 다시 쓸 수 있어요.",15,GRAY,false));}
         gap(page,16);
         page.addView(btn("장소 추천받기",false,()->go("places")),MATCH,WRAP);
@@ -1718,6 +1779,7 @@ public final class MainActivity extends NativeUi {
         section(page,"내 활동",null,null).setMinimumHeight(dp(36));
         option(page,"mappin","내 동네 설정",(prefs.getString("region","")+" "+prefs.getString("district","")).trim(),this::openRegionSettings);
         line(page);
+        if(shared!=null){option(page,"calendarcheck","관심 약속·최근 본 모임",null,shared::openDiscoveryRecords);line(page);}
         option(page,"calendarcheck","내 약속","다가오는 약속과 지난 약속",()->go(signedIn()?(shared==null?"calendar":"shared-calendar"):"login"));
         line(page);
         option(page,"users","가입 신청 관리","받은 신청과 내 신청 내역",()->go(signedIn()?"requests":"login"));

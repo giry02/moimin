@@ -13,6 +13,7 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import org.json.JSONObject;
+import org.json.JSONArray;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
@@ -41,6 +42,7 @@ final class NativePush {
     private static final AtomicInteger registrationRevision=new AtomicInteger();
     private static String pendingTarget;
     private static String registeredToken;
+    private static String registeredMuteState="";
 
     private NativePush() {}
 
@@ -190,14 +192,17 @@ final class NativePush {
             try {
                 if (NativeAccount.current!=session || registrationRevision.get()!=revision) return;
                 if (token==null || token.isEmpty()) throw new IllegalStateException();
-                if (!explicit && (!enabled(context,session) || token.equals(registeredToken))) return;
-                JSONObject fields=new JSONObject().put("p_project",project).put("p_token",token);
+                JSONArray muted=NativeChatPreferences.mutedJson(context,session);
+                String muteState=muted.toString();
+                if (!explicit && (!enabled(context,session) || token.equals(registeredToken)&&muteState.equals(registeredMuteState))) return;
+                JSONObject fields=new JSONObject().put("p_project",project).put("p_token",token).put("p_muted_rooms",muted);
                 if (!rpc(context,session,"register",fields).optBoolean("ok")) throw new IllegalStateException();
                 if (NativeAccount.current!=session || registrationRevision.get()!=revision) {
                     if (NativeAccount.current==session) rpc(context,session,"remove",new JSONObject());
                     return;
                 }
                 registeredToken=token;
+                registeredMuteState=muteState;
                 prefs(context).edit().putBoolean("enabled",true).putString("actor",session.id).putString("origin",session.origin).apply();
                 sdk.enableAutoInit(context);
                 if (explicit) message(activity,"이 기기의 시스템 알림을 켰어요.");
@@ -215,8 +220,8 @@ final class NativePush {
         IO.execute(()->{
             if (NativeAccount.current!=session || !enabled(context,session) || project.isEmpty()) return;
             try {
-                JSONObject fields=new JSONObject().put("p_project",project).put("p_token",token);
-                if (rpc(context,session,"register",fields).optBoolean("ok")) registeredToken=token;
+                JSONObject fields=new JSONObject().put("p_project",project).put("p_token",token).put("p_muted_rooms",NativeChatPreferences.mutedJson(context,session));
+                if (rpc(context,session,"register",fields).optBoolean("ok")) {registeredToken=token;registeredMuteState=fields.getJSONArray("p_muted_rooms").toString();}
             } catch(Exception unavailable) { /* The next active app session checks registration again. */ }
         });
     }
@@ -225,6 +230,7 @@ final class NativePush {
         registrationRevision.incrementAndGet();
         prefs(context).edit().remove("actor").remove("origin").putBoolean("enabled",false).apply();
         registeredToken=null;
+        registeredMuteState="";
         NotificationManager manager=context.getSystemService(NotificationManager.class);
         if (manager!=null) manager.cancelAll();
         sdk.deleteToken(context);

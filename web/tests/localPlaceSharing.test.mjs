@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createLocalApi } from '../server/local/server.mjs';
 import { previewActivityRepeats } from '../src/together/activityParticipation.ts';
+import { roomEntryDocument } from '../server/local/room-knowledge.mjs';
 
 async function fixture(t) {
   const directory = mkdtempSync(join(tmpdir(), 'moimin-place-sharing-'));
@@ -39,6 +40,77 @@ async function fixture(t) {
   }
   return { api, request, session, password };
 }
+
+test('location cards are verified, isolated to the current chat and removed when deleted', async t => {
+  const { api, request, session, password } = await fixture(t);
+  const owner = await session('owner');
+  const member = await session('member');
+  const outsider = await session('outsider');
+  const gid = 'chat-map-room', aid = 'chat-map-appointment';
+  const club = { revision: 0, name: '지도 공유 모임', region: '부산', kind: 'HOBBY', introduction: '지도 공유 연습',
+    cover: '', publicActivities: [], discovery: { topics: ['TRAVEL'], district: '', style: 'DESTINATION', recruitment: 'OPEN', welcome: '', joinGuide: '', joinMode: 'DIRECT' } };
+  const command = (cookie, action, data, status = 200) => request('rpc/moimin_group_command', { p_group_id: gid, p_action: action, p_data: data }, cookie, status);
+  const readGroup = async cookie => (await request('rpc/moimin_group_feed', { p_group_id: gid }, cookie)).body[0];
+  const readActivity = async cookie => (await request('rpc/moimin_workspace_feed', { p_group_id: gid, p_activity_id: aid }, cookie)).body;
+  const place = { id: 'beach', name: '해운대 해수욕장', address: '부산 해운대구 해운대해변로 264', kind: 'LANDMARK', lat: 35.159, lng: 129.162 };
+  api.db.prepare('INSERT INTO sample_catalog VALUES (?, ?)').run('places', JSON.stringify([place,
+    { ...place, id: 'unverified', locationVerified: false }, { ...place, id: 'sentinel', lat: 0, lng: 0 }]));
+  await command(owner, 'publish', club);
+  await command(member, 'join', { revision: 1, joinMode: 'DIRECT', nickname: 'member' });
+  const date = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  await command(owner, 'create-appointment', { id: aid, title: '지도 공유 약속', kind: 'MEETUP', date, meetingPoint: '정하기 전' });
+
+  const currentLocation = { kind: 'CURRENT', name: '현재 위치', lat: 37.57935, lng: 126.97712 };
+  const currentId = randomUUID();
+  await command(outsider, 'send', { id: randomUUID(), sharedLocation: currentLocation }, 403);
+  for (const invalid of [{ ...currentLocation, lat: 94 }, { ...currentLocation, lng: '126.9' }, { ...currentLocation, lat: 0, lng: 0 },
+    { ...currentLocation, placeId: place.id }, { ...currentLocation, address: '개인 주소' }, { ...currentLocation, tracker: true }]) {
+    await command(member, 'send', { id: randomUUID(), sharedLocation: invalid }, 400);
+  }
+  await command(member, 'send', { id: randomUUID(), sharedLocation: currentLocation, stickerId: 'pebble-thanks' }, 400);
+  await command(member, 'send', { id: currentId, body: '임의의 좌표 텍스트', sharedLocation: currentLocation });
+  await command(member, 'send', { id: currentId, sharedLocation: currentLocation }); // safe identical retry
+  await command(member, 'send', { id: currentId, sharedLocation: { ...currentLocation, lat: 37.5 } }, 409);
+
+  const placeId = randomUUID();
+  const placeLocation = { kind: 'PLACE', placeId: place.id, name: '위조 명칭', address: '위조 주소', lat: 1, lng: 1 };
+  await command(member, 'send', { id: randomUUID(), activityId: aid, sharedLocation: { ...placeLocation, placeId: 'unregistered' } }, 403);
+  for (const placeId of ['unverified','sentinel']) await command(member, 'send', { id: randomUUID(), activityId: aid, sharedLocation: { ...placeLocation, placeId } }, 400);
+  await command(member, 'send', { id: placeId, activityId: aid, sharedLocation: placeLocation });
+  const roomMessages = (await readGroup(owner)).messages;
+  assert.equal(roomMessages.length, 1);
+  assert.equal(roomMessages[0].body, '현재 위치 공유');
+  assert.deepEqual(roomMessages[0].sharedLocation, currentLocation);
+  const appointmentMessages = (await readActivity(owner)).messages;
+  assert.deepEqual(appointmentMessages.map(message => message.id), [placeId]);
+  assert.equal(appointmentMessages[0].body, '장소 공유 · ' + place.name);
+  assert.deepEqual(appointmentMessages[0].sharedLocation, { kind: 'PLACE', placeId: place.id, name: place.name, address: place.address, lat: place.lat, lng: place.lng });
+  assert.deepEqual((await readGroup(owner)).interestPlaceIds ?? [], []);
+  assert.deepEqual((await readActivity(owner)).activities[0].placeCandidateIds ?? [], []);
+  assert.deepEqual((await readGroup(outsider)).messages, []);
+  assert.deepEqual((await readActivity(outsider)).messages, []);
+  await request('rpc/moimin_history', { p_group_id: gid, p_kind: 'messages', p_latest: true, p_limit: 1 }, outsider, 403);
+  const history = (await request('rpc/moimin_history', { p_group_id: gid, p_activity_id: aid, p_kind: 'messages', p_latest: true, p_limit: 1 }, member)).body;
+  assert.deepEqual(history.items[0].sharedLocation, appointmentMessages[0].sharedLocation);
+  const row = api.db.prepare('SELECT author,payload FROM entries WHERE id=?').get(currentId);
+  assert.equal(roomEntryDocument({ id: currentId, author: row.author, kind: 'messages', groupId: gid, activityId: '', payload: row.payload }, Date.now()), null);
+
+  await command(outsider, 'delete-message', { id: currentId }, 403);
+  await command(member, 'delete-message', { id: currentId });
+  const deleted = (await readGroup(owner)).messages.find(message => message.id === currentId);
+  assert.equal(deleted.deleted, true);
+  assert.equal(deleted.sharedLocation, undefined);
+  assert.equal(deleted.body, '');
+  await command(owner, 'appointment-status', { activityId: aid, revision: (await readActivity(owner)).activities[0].revision, status: 'CANCELLED' });
+  await command(member, 'send', { id: randomUUID(), activityId: aid, sharedLocation: currentLocation }, 403);
+  assert.equal((await readActivity(owner)).messages[0].sharedLocation.name, place.name);
+  const memberId = api.db.prepare('SELECT id FROM users WHERE email=?').get('member@example.test').id;
+  await request('account/delete', { confirmed: true, password, expectedUserId: memberId }, member);
+  const withdrawn = (await readActivity(owner)).messages.find(message => message.id === placeId);
+  assert.equal(withdrawn.deleted, true);
+  assert.equal(withdrawn.sharedLocation, undefined);
+  assert.equal(JSON.parse(api.db.prepare('SELECT payload FROM entries WHERE id=?').get(placeId).payload).sharedLocation, undefined);
+});
 
 test('local members share place lists, appointments, waitlists and repeated occurrences', async t => {
   const { api, request, session } = await fixture(t);

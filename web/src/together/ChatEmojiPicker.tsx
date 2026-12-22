@@ -23,6 +23,7 @@ export default function ChatEmojiPicker({ onInsertEmoji, onSelectSticker, onClos
   const [mode, setMode] = useState<'stickers' | 'emoji'>('stickers');
   const [categoryId, setCategoryId] = useState(emojiCategories[0].id);
   const [packId, setPackId] = useState<ChatStickerPackId>('redcap');
+  const [allPacks, setAllPacks] = useState(false);
   const [themeFilter, setThemeFilter] = useState<ThemeFilter>('all');
   const [selectedSticker, setSelectedSticker] = useState('');
   const addedHeading = useRef<HTMLHeadingElement>(null);
@@ -43,7 +44,7 @@ export default function ChatEmojiPicker({ onInsertEmoji, onSelectSticker, onClos
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault(); const next = event.key === 'Home' ? 'stickers' : event.key === 'End' ? 'emoji' : mode === 'stickers' ? 'emoji' : 'stickers';
       setMode(next); document.getElementById(`${uid}-${next}`)?.focus();
-    }}><button type="button" id={`${uid}-stickers`} role="tab" aria-selected={mode === 'stickers'} aria-controls={`${uid}-panel`} tabIndex={mode === 'stickers' ? 0 : -1} onClick={() => setMode('stickers')}>스티커</button><button type="button" id={`${uid}-emoji`} role="tab" aria-selected={mode === 'emoji'} aria-controls={`${uid}-panel`} tabIndex={mode === 'emoji' ? 0 : -1} onClick={() => setMode('emoji')}>이모지</button></div><button type="button" className="chat-expression-close" aria-label="이모지 선택 닫기" onClick={onClose}><X size={18} aria-hidden="true" /></button></div>
+    }}><button type="button" id={`${uid}-stickers`} role="tab" aria-selected={mode === 'stickers'} aria-controls={`${uid}-panel`} tabIndex={mode === 'stickers' ? 0 : -1} onClick={() => setMode('stickers')}>스티커</button><button type="button" id={`${uid}-emoji`} role="tab" aria-selected={mode === 'emoji'} aria-controls={`${uid}-panel`} tabIndex={mode === 'emoji' ? 0 : -1} onClick={() => setMode('emoji')}>이모지</button></div>{mode === 'stickers' && <button type="button" className="chat-expression-all-packs" aria-expanded={allPacks} aria-controls={`${uid}-packs`} onClick={() => setAllPacks(value => !value)}>캐릭터 {chatStickerPickerPacks.length}개<ChevronDown size={14}/></button>}<button type="button" className="chat-expression-close" aria-label="이모지 선택 닫기" onClick={onClose}><X size={18} aria-hidden="true" /></button></div>
     <div role="tabpanel" id={`${uid}-panel`} aria-labelledby={`${uid}-${mode}`}>
       {mode === 'emoji' ? <>
         <div key="emoji-categories" className="chat-expression-categories" role="group" aria-label="이모지 분류" tabIndex={0}>
@@ -52,9 +53,10 @@ export default function ChatEmojiPicker({ onInsertEmoji, onSelectSticker, onClos
         <div className="chat-expression-scroll"><div className="chat-expression-emoji-grid" aria-label={`${category.label} 이모지`}>{category.items.map(item => <button type="button" key={item.emoji} aria-label={`${item.label} 이모지 넣기`} title={item.label} onClick={() => onInsertEmoji(item.emoji)}><span aria-hidden="true">{item.emoji}</span></button>)}</div></div>
         <p className="chat-expression-hint">이모지는 작성 중인 메시지에 들어가요.</p>
       </> : <>
-        <div key="sticker-packs" className="chat-expression-categories chat-expression-packs" role="group" aria-label="스티커 묶음" tabIndex={0}>
+        <div key="sticker-packs" id={`${uid}-packs`} className={`chat-expression-categories chat-expression-packs${allPacks ? ' chat-expression-packs--all' : ''}`} role="group" aria-label="스티커 묶음" tabIndex={0}>
           {chatStickerPickerPacks.map(item => <button type="button" key={item.id} aria-pressed={packId === item.id} aria-label={item.id === 'guidebot' ? '길잡이 로봇' : undefined} onClick={() => {
             if (item.id !== packId) { setPackId(item.id); setThemeFilter('all'); }
+            if (allPacks) setAllPacks(false);
           }}><img src={getChatSticker(item.coverId)!.src} alt="" /><span className="chat-expression-pack-label">{item.shortName}</span></button>)}
         </div>
         {hasThemes && <div className="chat-expression-theme-filters" role="group" aria-label="스티커 상황 선택">

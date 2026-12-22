@@ -5,6 +5,11 @@
 .tg .chat-expression-tabs > button { min-width: 60px; padding: 0 2px; border-bottom: 2px solid transparent; }
 .tg .chat-expression-tabs > button[aria-selected=true] { color: var(--ink); border-color: var(--accent); }
 .tg .chat-expression-header > .chat-expression-close { width: 44px; flex: 0 0 44px; display: grid; place-items: center; padding: 0; }
+.tg .chat-expression-header > .chat-expression-all-packs { display:inline-flex;align-items:center;justify-content:center;gap:3px;flex:none;min-width:0;padding:0 2px;color:var(--ink);font-size:12px;white-space:nowrap; }
+.tg .chat-expression-all-packs[aria-expanded=true]>svg { transform:rotate(180deg); }
+.tg .chat-expression-packs.chat-expression-packs--all { display:grid;grid-template-columns:repeat(4,minmax(0,1fr));overflow-x:hidden; }
+.tg .chat-expression-packs.chat-expression-packs--all>button { min-width:0;width:100%; }
+@media(max-width:350px){.tg .chat-expression-tabs{gap:5px}.tg .chat-expression-tabs>button{min-width:48px}.tg .chat-expression-header{padding-inline:8px 4px;gap:3px}.tg .chat-expression-all-packs{font-size:11px}}
 .tg .chat-expression-picker [role=tabpanel] { min-width: 0; }
 .tg .chat-expression-categories { display: flex; flex-wrap: nowrap; gap: 8px; min-width: 0; padding: 8px 10px; border-bottom: 1px solid var(--line); overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scroll-padding-inline: 10px; scrollbar-width: thin; scrollbar-color: #cecec7 transparent; }
 .tg .chat-expression-categories:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }

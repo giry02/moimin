@@ -3,9 +3,10 @@ import { mkdirSync, writeFileSync, unlinkSync, readdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isTogetherState } from '../../src/together/repository.ts';
-import { isSafeTogetherImageUrl, isTogetherPhotoAttachments } from '../../src/together/contentMedia.ts';
+import { isSafeTogetherImageUrl, isTogetherPhotoAttachments, isPublicReviewPreview } from '../../src/together/contentMedia.ts';
 import { isChatMemberMentions } from '../../src/together/chatMentions.ts';
 import { isChatStickerId } from '../../src/together/chatExpressionContract.ts';
+import { chatSharedLocationBody, isChatSharedLocation } from '../../src/together/chatSharedLocation.ts';
 import { ALLOWED_MESSAGE_REACTIONS } from '../../src/together/chatActions.ts';
 import { activityPlaceById, applyActivityPlaceAction } from '../../src/together/activityPlaces.ts';
 import { applyActivityRepeatPreview, selectActivityParticipation, setActivityWaitlist } from '../../src/together/activityParticipation.ts';
@@ -15,6 +16,9 @@ import { isGroupJoinFields, normalizeGroupJoinFields, validateGroupJoinDraft } f
 import { createTemporaryRoom, closeTemporaryRoom, restoreTemporaryRoom, expireTemporaryRooms } from '../../src/together/temporaryRooms.ts';
 import { createSettlements } from './settlements.mjs';
 import { isAlbumMp4 } from './album-video.mjs';
+import { attachmentLabel, isChatAttachmentMime, safeChatAttachmentName, MAX_CHAT_ATTACHMENT_BYTES } from '../../src/together/chatAttachments.ts';
+import { createSharedActivityExtras, activityExtraActions } from './shared-activity-extras.mjs';
+import { isTogetherPlaceFeedback, isTogetherPlaceMenu } from '../../src/together/businessAssessments.ts';
 
 export function check(ok, status = 400, code = '22023') {
   if (!ok) throw Object.assign(new Error(code), { status, code });
@@ -80,6 +84,13 @@ export function createGroups(db, objects, options = {}) {
     CREATE INDEX IF NOT EXISTS entry_room ON entries(gid,kind,aid,seq);
     CREATE INDEX IF NOT EXISTS entry_group ON entries(gid,kind,seq);
     CREATE INDEX IF NOT EXISTS entry_author ON entries(author);
+    CREATE TABLE IF NOT EXISTS public_review_previews(
+      post TEXT PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+      gid TEXT NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
+      author TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      title TEXT NOT NULL, excerpt TEXT NOT NULL, published_at TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS public_review_group ON public_review_previews(gid,published_at DESC);
     CREATE TABLE IF NOT EXISTS chat_reads(
       gid TEXT NOT NULL, aid TEXT NOT NULL, uid TEXT NOT NULL, seq INTEGER NOT NULL,
       PRIMARY KEY(gid,aid,uid), FOREIGN KEY(gid,uid) REFERENCES people(gid,uid) ON DELETE CASCADE
@@ -124,6 +135,7 @@ export function createGroups(db, objects, options = {}) {
   const all = (sql,...args) => db.prepare(sql).all(...args);
   const run = (sql,...args) => db.prepare(sql).run(...args);
   const workspaceTools = createWorkspaceTools(db, {check,allowed,current,id,uuid,text,encode,validate,active,member:(gid,uid)=>member(gid,uid),setVenueCoordinates,catalogPlaces,shareBusinessPlace,photo});
+  const activityExtras = createSharedActivityExtras(db,{check,allowed,current,encode,validate,member:(gid,uid)=>member(gid,uid),catalogPlaces,shareBusinessPlace,participationState,photo});
   function garbage() {
     // An ambiguous remote commit must never delete an object with committed metadata.
     return all('SELECT id FROM garbage WHERE NOT EXISTS (SELECT 1 FROM media WHERE media.id=garbage.id) LIMIT 200');
@@ -312,9 +324,12 @@ export function createGroups(db, objects, options = {}) {
         LIMIT 300
       `,g.id,uid,+owner)
         .map(({payload,...a})=>({...a,id:g.id+':'+a.userId,groupId:g.id,...(payload ? JSON.parse(payload) : {})})):[];
-      return [{...profile,id:g.id,ownerId:g.owner,published:!!g.published,revision:g.revision,createdAt:g.created,
+      const publicReviews=g.published?all(`SELECT r.title,r.excerpt,r.published_at AS publishedAt FROM public_review_previews r
+        JOIN people p ON p.gid=r.gid AND p.uid=r.author AND p.status='APPROVED' WHERE r.gid=? ORDER BY r.published_at DESC LIMIT 6`,g.id):[];
+      return [{...profile,id:g.id,ownerId:g.owner,published:!!g.published,revision:g.revision,createdAt:g.created,publicReviews,
         members,applications,managerIds:joined ? storedManagers.filter(id=>id!==g.owner && members.some(person=>person.id===id)) : [],memberCount:one("SELECT count(*) n FROM people WHERE gid=? AND status='APPROVED'",g.id).n,
         blockedMemberIds:owner?all("SELECT uid FROM people WHERE gid=? AND status='BLOCKED'",g.id).map(x=>x.uid):[],
+        ...(owner?{blockedMembers:all("SELECT p.uid AS id,coalesce(nullif(p.nickname,''),u.display_name) AS name FROM people p JOIN users u ON p.uid=u.id WHERE p.gid=? AND p.status='BLOCKED'",g.id)}:{}),
         messages:joined?page(g.id,'','messages',null,null,gid?30:1).items:[],
         ...(joined ? {interestPlaceIds:interestPlaceIds ?? [], unread:unread(g.id,'',uid)} : {}),
         ...(joined && gid && roomTools ? {roomTools:workspaceTools.feed(gid,'',uid,true)} : {})}];
@@ -430,11 +445,17 @@ export function createGroups(db, objects, options = {}) {
       const media=access?all("SELECT id,payload,author FROM entries WHERE gid=? AND kind='album' "+(aid?'AND aid=? ':'')+'ORDER BY seq DESC LIMIT 60',group,...(aid?[aid]:[]))
         .map(row=>{const {uploadId,uploadDigest,...item}=JSON.parse(row.payload);return {...item,authorId:row.author,comments:comments(row.id)};}).reverse():[];
       const {tasks,polls,games,challenges}=workspaceTools.feed(gid||aid ? group : '',aid,uid,access);
+      const venueRows=(table,valid)=>access&&one('SELECT 1 FROM sqlite_master WHERE type=\'table\' AND name=?',table)?all(`SELECT v.payload FROM ${table} v JOIN people p ON p.gid=v.gid AND p.uid=v.uid WHERE v.gid=? AND p.status='APPROVED' ${aid?'AND v.aid=?':''} ORDER BY v.updated DESC LIMIT 300`,group,...(aid?[aid]:[])).map(row=>JSON.parse(row.payload)).filter(valid):[];
       return {activities:activities.map(a=>({...a,unread:unread(a.groupId,a.id,uid)})),
         ...(tasks.length ? {tasks} : {}), ...(polls.length ? {polls} : {}), ...(games.length ? {games} : {}), ...(challenges.length ? {challenges} : {}),
+        ...(access ? Object.fromEntries(Object.entries(activityExtras.feed(group,aid)).filter(([,rows])=>rows.length)) : {}),
+        ...Object.fromEntries(Object.entries({placeFeedback:venueRows('venue_feedback',isTogetherPlaceFeedback),placeMenus:venueRows('venue_menus',isTogetherPlaceMenu)}).filter(([,rows])=>rows.length)),
         previews,media,posts:access?page(group,aid,'posts').items:[],messages:aid && access?page(group,aid,'messages').items:[]};
     }
     allowed(member(gid,uid));
+    if(name==='moimin_activity_extras'){
+      const g=one('SELECT * FROM clubs WHERE id=?',gid);check(g,404);return activityExtras.read(g,uid,aid);
+    }
     if(name==='moimin_board_photos') {
       check(id(args.p_post_id));
       return all('SELECT id,caption FROM media WHERE gid=? AND ref=? ORDER BY rowid',gid,'post:'+args.p_post_id)
@@ -603,7 +624,7 @@ export function createGroups(db, objects, options = {}) {
       allowed(uid!==g.owner && run('DELETE FROM people WHERE gid=? AND uid=? AND status=?',gid,uid,action==='leave'?'APPROVED':'PENDING').changes);
       // A trashed temporary room hides its approved members from member().
       // Leaving still has to remove their attendance, assignments and votes.
-      if(action==='leave') releaseSeats(gid,uid);
+      if(action==='leave') {releaseSeats(gid,uid);withdrawMemberPublicReviews(gid,uid);}
     } else {
       allowed(manager(g,uid));
       if(action==='unpublish') run('UPDATE clubs SET published=0,revision=revision+1 WHERE id=?',gid);
@@ -630,11 +651,23 @@ export function createGroups(db, objects, options = {}) {
           const steps={approve:['PENDING','APPROVED'],decline:['PENDING','DECLINED'],block:['APPROVED','BLOCKED'],unblock:['BLOCKED','DECLINED']};
           check(Object.hasOwn(steps,action));
           const [from,to]=steps[action];
-          if (action==='block') releaseSeats(gid,d.userId);
+          if (action==='block') {releaseSeats(gid,d.userId);withdrawMemberPublicReviews(gid,d.userId);}
           current(run('UPDATE people SET status=? WHERE gid=? AND uid=? AND status=?',to,gid,d.userId,from).changes);
         }
       }
     }
+  }
+  function withdrawMemberPublicReviews(gid,uid) {
+    run("UPDATE entries SET payload=json_remove(payload,'$.publicPreview') WHERE id IN (SELECT post FROM public_review_previews WHERE gid=? AND author=?)",gid,uid);
+    run('DELETE FROM public_review_previews WHERE gid=? AND author=?',gid,uid);
+  }
+  function withdrawPublicReview(g,uid,postId) {
+    check(id(postId));
+    const entry=one("SELECT id,author,aid FROM entries WHERE gid=? AND kind='posts' AND id=?",g.id,postId);
+    check(entry,404,'P0002');allowed(entry.author===uid || manager(g,uid));
+    run("UPDATE entries SET payload=json_remove(payload,'$.publicPreview') WHERE id=?",entry.id);
+    run('DELETE FROM public_review_previews WHERE post=?',entry.id);
+    return entry.aid;
   }
   function catalogPlaces(uid) {
     const saved=one("SELECT payload FROM sample_catalog WHERE section='places' AND length(payload)<=2000000");
@@ -643,6 +676,18 @@ export function createGroups(db, objects, options = {}) {
   }
   function shareBusinessPlace(uid,gid,placeId) {
     options.businessCatalog?.share(uid,gid,placeId);
+  }
+  function sharedChatLocation(uid, input) {
+    check(isChatSharedLocation(input));
+    if (input.kind==='CURRENT') return {kind:'CURRENT',name:'현재 위치',lat:input.lat,lng:input.lng};
+    const place=catalogPlaces(uid).find(place=>place.id===input.placeId);
+    allowed(place && !place.personal);
+    check(place.locationVerified!==false);
+    const cleanLabel=(value,max)=>typeof value==='string' ? value.replace(/[\u0000-\u001f\u007f]/gu,' ').trim().slice(0,max).replace(/[\ud800-\udbff]$/u,'').trim() : '';
+    const name=cleanLabel(place.name,160), address=cleanLabel(place.address,300);
+    const location={kind:'PLACE',placeId:place.id,name,...(address?{address}:{}),lat:place.lat,lng:place.lng};
+    check(isChatSharedLocation(location));
+    return location;
   }
   function groupPlace(g, uid, d) {
     check(id(d.placeId) && typeof d.selected==='boolean');
@@ -715,7 +760,7 @@ export function createGroups(db, objects, options = {}) {
     }
   }
   function participationState(g, activities) {
-    const approved=all("SELECT uid AS id FROM people WHERE gid=? AND status='APPROVED'",g.id);
+    const approved=all("SELECT p.uid AS id,CASE WHEN json_extract(c.profile,'$.kind') IN ('HOBBY','GUIDE') THEN coalesce(nullif(p.nickname,''),u.display_name) ELSE u.display_name END AS name FROM people p JOIN users u ON u.id=p.uid JOIN clubs c ON c.id=p.gid WHERE p.gid=? AND p.status='APPROVED'",g.id);
     return {...empty, groups:[{id:g.id,ownerId:g.owner,managerIds:profileManagers(g),memberIds:approved.map(row=>row.id),archived:false}],
       members:approved, activities};
   }
@@ -887,21 +932,58 @@ export function createGroups(db, objects, options = {}) {
     if(action==='send'||action==='post') {
       const chat=action==='send';
       check(chat?uuid(d.id):id(d.id));
-      const item={id:d.id,body:text(d.body??'',chat?4000:12000,!chat||!d.stickerId),createdAt:now()};
+      const hasLocation=Object.hasOwn(d,'sharedLocation');
+      const hasAttachment=Object.hasOwn(d,'attachmentUpload');
+      check(!(hasLocation || hasAttachment) || chat && !(hasLocation && hasAttachment) && !d.stickerId && (d.mentions===undefined || Array.isArray(d.mentions) && !d.mentions.length));
+      const item={id:d.id,body:text(d.body??'',chat?4000:12000,!chat||!d.stickerId&&!hasLocation&&!hasAttachment),createdAt:now()};
       if(chat) {
         item.roomId=roomId; item.deleted=false;
+        if(hasLocation) {
+          item.sharedLocation=sharedChatLocation(uid,d.sharedLocation);
+          item.body=chatSharedLocationBody(item.sharedLocation);
+        }
         if(d.replyTo) {
           allowed(uuid(d.replyTo) && one("SELECT 1 FROM entries WHERE gid=? AND aid=? AND id=? AND kind='messages' AND json_extract(payload,'$.deleted')=0",gid,aid,d.replyTo));
           item.replyToMessageId=d.replyTo;
         }
         if(d.stickerId) { check(isChatStickerId(d.stickerId)); item.stickerId=d.stickerId; }
+        if(hasAttachment) {
+          const upload=d.attachmentUpload;
+          check(upload && safeChatAttachmentName(upload.name) && isChatAttachmentMime(upload.mime) && typeof upload.data==='string' && upload.data.length<=Math.ceil(MAX_CHAT_ATTACHMENT_BYTES/3)*4 && /^[A-Za-z0-9+/]+={0,2}$/.test(upload.data));
+          const bytes=Buffer.from(upload.data,'base64');
+          check(bytes.length>0 && bytes.length<=MAX_CHAT_ATTACHMENT_BYTES && bytes.toString('base64')===upload.data);
+          const mime=upload.mime;
+          check(mime.startsWith('image/') ? isSafeTogetherImageUrl(`data:${mime};base64,${upload.data}`) : mime==='video/mp4' ? isAlbumMp4(bytes) : bytes.subarray(0,5).toString()==='%PDF-');
+          const digest=createHash('sha256').update(JSON.stringify({name:upload.name,mime,replyTo:item.replyToMessageId})).update(bytes).digest('hex');
+          const prior=one('SELECT gid,aid,kind,author,payload FROM entries WHERE id=?',d.id);
+          if(prior) { current(prior.gid===gid && prior.aid===aid && prior.kind==='messages' && prior.author===uid && JSON.parse(prior.payload).requestDigest===digest); return; }
+          const url=storePhoto(gid,uid,'message:'+d.id,bytes,mime,upload.name);
+          item.attachment={name:upload.name,mime,size:bytes.length,url};
+          item.body=attachmentLabel(item.attachment);item.requestDigest=digest;
+          validate('messages',{...item,authorId:uid});
+        }
         if(d.mentions?.length) {
           check(isChatMemberMentions(item.body,d.mentions,roomId) && d.mentions.every(m=>m.groupId===gid && member(gid,m.userId)));
           item.mentions=d.mentions;
         }
+        if(hasLocation) {
+          validate('messages',{...item,authorId:uid});
+          const previous=one('SELECT gid,aid,kind,author,payload FROM entries WHERE id=?',d.id);
+          if(previous) {
+            const prior=JSON.parse(previous.payload);
+            current(previous.gid===gid && previous.aid===aid && previous.kind==='messages' && previous.author===uid && !prior.deleted
+              && prior.replyToMessageId===item.replyToMessageId && JSON.stringify(prior.sharedLocation)===JSON.stringify(item.sharedLocation));
+            return;
+          }
+        }
       } else {
         if(d.category==='NOTICE') allowed(manager(g,uid) || appointment?.leadId===uid || appointment?.editorIds?.includes(uid));
         Object.assign(item,{groupId:gid,activityId:aid||undefined,category:d.category,title:text(d.title,180,true),placeRatings:d.placeRatings?.length?d.placeRatings:undefined});
+        if(d.publicExcerpt!==undefined) {
+          allowed(item.category==='REVIEW' && Boolean(g.published) && !JSON.parse(g.profile).archived);
+          const preview={title:item.title,excerpt:text(d.publicExcerpt,240,true).trim(),publishedAt:item.createdAt};
+          check(isPublicReviewPreview(preview)); item.publicPreview=preview;
+        }
         validate('posts',{...item,authorId:uid,likes:[],comments:[]});
         if(item.placeRatings?.length) {
           const catalogue=new Map(catalogPlaces(uid).map(place=>[place.id,place]));
@@ -915,7 +997,7 @@ export function createGroups(db, objects, options = {}) {
         }
         const photos=d.attachments??[];
         check(isTogetherPhotoAttachments(photos));
-        const digest=createHash('sha256').update(JSON.stringify({category:item.category,title:item.title,body:item.body,placeRatings:item.placeRatings,photos})).digest('hex');
+        const digest=createHash('sha256').update(JSON.stringify({category:item.category,title:item.title,body:item.body,placeRatings:item.placeRatings,photos,publicExcerpt:item.publicPreview?.excerpt})).digest('hex');
         const previous=one('SELECT gid,aid,kind,author,payload FROM entries WHERE id=?',d.id);
         if(previous) {
           const prior=JSON.parse(previous.payload);
@@ -929,6 +1011,7 @@ export function createGroups(db, objects, options = {}) {
         }
       }
       run('INSERT INTO entries(id,gid,aid,kind,author,payload) VALUES(?,?,?,?,?,?)',item.id,gid,aid,chat?'messages':'posts',uid,encode(item,64000));
+      if(item.publicPreview)run('INSERT INTO public_review_previews VALUES(?,?,?,?,?,?)',item.id,gid,uid,item.publicPreview.title,item.publicPreview.excerpt,item.publicPreview.publishedAt);
       for(const m of item.mentions??[]) run('INSERT OR IGNORE INTO mention_refs VALUES(?,?)',m.userId,item.id);
       return;
     }
@@ -961,6 +1044,7 @@ export function createGroups(db, objects, options = {}) {
     run('UPDATE entries SET payload=?,author=NULL WHERE seq=?',encode(item),row.seq);
     run('DELETE FROM marks WHERE entry=?',row.id);
     run('DELETE FROM mention_refs WHERE entry=?',row.id);
+    if(row.kind==='messages')run('DELETE FROM media WHERE gid=? AND ref=?',row.gid,'message:'+row.id);
   }
   function report(uid, {groupId:gid,targetType:kind,targetId:target,reason}) {
     check(id(gid) && id(target) && ['욕설·괴롭힘','광고·도배','개인정보 노출','부적절한 사진·내용','기타'].includes(reason));
@@ -984,6 +1068,7 @@ export function createGroups(db, objects, options = {}) {
     else {
       check(g,404,'P0002');
       if(['join','withdraw','leave','approve','decline','block','unblock','unpublish','transfer','set-role'].includes(action)) membership(g,actor,action,d);
+      else if (action==='withdraw-public-review') aid=withdrawPublicReview(g,uid,d.postId);
       else if (['create-invite','accept-invite','revoke-invite'].includes(action)) aid=manageInvite(g,actor,action,d);
       else if (action==='close-temporary' || action==='restore-temporary') return manageTemporary(g,uid,aid,action,d);
       else {
@@ -991,7 +1076,9 @@ export function createGroups(db, objects, options = {}) {
         const profile=JSON.parse(g.profile);
         allowed(profile.spaceType!=='ACTIVITY' || (aid && action!=='create-appointment' && action!=='repeat-appointment'));
         if (profile.archived && !['mark-read','settlement','post','like','comment','album-photo','album-video','album-comment','delete-message'].includes(action)) allowed(false);
-        if (workspaceToolActions.has(action)) {
+        if (activityExtraActions.has(action)) {
+          activityExtras.command(g,uid,action,d);
+        } else if (workspaceToolActions.has(action)) {
           workspaceTools.command(g,uid,action,d);
         } else if (action==='settlement') {
           check(!aid || id(aid));
@@ -1027,6 +1114,7 @@ export function createGroups(db, objects, options = {}) {
     return {groupId:gid,activityId:id(aid)?aid:undefined,kind:action,entryId:action==='send'||action==='post'?d.id:linkedEntryId};
   }
   function onDelete(uid) {
+    activityExtras.onDelete(uid);
     settlements.clearEvidence();
     // Called inside the transaction that invalidates ALL sessions and deletes the account.
     check(!one("SELECT 1 FROM clubs g JOIN people p ON p.gid=g.id WHERE g.owner=? AND p.uid<>? AND p.status='APPROVED' LIMIT 1",uid,uid),409,'transfer-required');
@@ -1123,7 +1211,7 @@ export function createGroups(db, objects, options = {}) {
       throw err;
     } finally { staged=undefined; collect(); }
   }
-  return {read,member,media,collect,reconcileOrphans,onDelete,closeDueTemporary,
+  return {read,member,media,collect,reconcileOrphans,onDelete,closeDueTemporary,publicGuide:activityExtras.publicGuide,
     importSample:load=>transaction(()=>load(storePhoto)),
     activityGroup:aid=>one('SELECT gid FROM appointments WHERE id=?',aid)?.gid,
     wasRelevant:(gid,uid)=>!!one('SELECT 1 FROM people WHERE gid=? AND uid=?',gid,uid),

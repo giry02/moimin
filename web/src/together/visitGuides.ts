@@ -10,7 +10,7 @@ const timestamp = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-
 const day = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && Number.isFinite(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v;
 const time = (v: unknown) => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 const token = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
-const kinds = ['LANDMARK', 'FOOD', 'CAFE', 'STAY', 'SHOP', 'LEISURE'];
+const kinds = ['LANDMARK', 'FOOD', 'CAFE', 'STAY', 'SHOP', 'LEISURE', 'CULTURE'];
 const fieldsKeys = ['title', 'meetingText', 'entry', 'parking', 'preparations', 'selectedStopKeys'];
 function isFields(v: unknown): v is VisitGuideFields {
   return object(v) && keys(v, fieldsKeys) && text(v.title, 100) && Boolean((v.title as string).trim())

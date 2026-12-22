@@ -8,6 +8,7 @@ import type { TogetherDecision } from './decisionTypes';
 import type { TogetherPersonalRoute } from './personalRouteTypes';
 import type { TogetherVisitGuide } from './visitGuideTypes';
 import type { ChatMemberMention } from './chatMentionTypes';
+import type { ChatSharedLocation } from './chatSharedLocation';
 import { resolveRoomIdentity, type RoomProfilePreset } from './roomIdentity.ts';
 
 export type GroupKind = 'FAMILY' | 'FRIENDS' | 'HOBBY' | 'GUIDE';
@@ -35,6 +36,7 @@ export interface TogetherGroup {
   visibility: 'PRIVATE' | 'PUBLIC'; ownerId: string; memberIds: string[]; managerIds: string[];
   archived: boolean; promotionPublished: boolean; promotionActivityIds?: string[]; interestPlaceIds?: string[]; blockedMemberIds?: string[];
   publicMemberCount?: number;
+  publicReviews?: { title: string; excerpt: string; publishedAt: string }[];
   discovery?: GroupDiscoveryProfile; sourceKind?: 'EXAMPLE' | 'LOCAL' | 'SERVER';
   /** Voluntary, group-scoped onboarding. Never changes the account profile. */
   joinFields?: GroupJoinFields;
@@ -65,7 +67,7 @@ export type GroupPublicActivitySnapshot = Pick<TogetherActivity, 'id' | 'groupId
 export interface ChatEntityReference { type: 'POLL' | 'TASK' | 'ACTIVITY' | 'NOTICE' | 'GAME' | 'CHALLENGE'; id: string }
 /** Only public catalogue proposals retain a live place ID. Personal shares keep their reviewed text. */
 export interface ChatPlaceProposalReference { name: string; publicPlaceId?: string }
-export interface TogetherMessage { id: string; roomId: string; authorId: string; body: string; createdAt: string; deleted?: boolean; stickerId?: string; replyToMessageId?: string; reactions?: Record<string, string[]>; entity?: ChatEntityReference; mentions?: ChatMemberMention[]; placeProposal?: ChatPlaceProposalReference }
+export interface TogetherMessage { id: string; roomId: string; authorId: string; body: string; createdAt: string; deleted?: boolean; stickerId?: string; replyToMessageId?: string; reactions?: Record<string, string[]>; entity?: ChatEntityReference; mentions?: ChatMemberMention[]; placeProposal?: ChatPlaceProposalReference; sharedLocation?: ChatSharedLocation; attachment?: import('./chatAttachments').ChatAttachment }
 export interface TogetherNotice { id: string; groupId: string; activityId?: string; title: string; body: string; createdAt: string }
 export interface TogetherTask { id: string; groupId: string; activityId?: string; title: string; assigneeId?: string; dueDate?: string; completed: boolean; sourceMessageIds?: string[] }
 export interface TogetherPoll {

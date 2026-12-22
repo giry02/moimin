@@ -26,10 +26,10 @@ export function canReadChatDigest({ state, userId, groupId, roomId }: ChatDigest
   return state.activities.some(item => item.groupId === groupId && roomId === roomIdForActivity(item.id));
 }
 
-/** Exclude generated venue descriptions from both current and legacy place proposal cards. */
+/** Exclude generated venue descriptions and chat-only location snapshots. */
 export function isChatDigestOriginal(message: TogetherMessage): boolean {
   return Boolean(message.id && message.body.trim()) && !message.deleted && message.entity === undefined
-    && message.placeProposal === undefined && !message.id.startsWith('place-proposal:');
+    && message.placeProposal === undefined && message.sharedLocation === undefined && message.attachment === undefined && !message.id.startsWith('place-proposal:');
 }
 
 export function chatDigestDayKey(instant: number): string { return new Date(instant + kstOffset).toISOString().slice(0, 10); }

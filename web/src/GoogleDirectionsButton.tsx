@@ -60,7 +60,7 @@ function getCurrentPosition(signal: AbortSignal): Promise<{ latitude: number; lo
   });
 }
 
-function DirectionsOptions({ place, en, beforeLaunch }: Pick<Props, 'place' | 'en' | 'beforeLaunch'>) {
+export function DirectionsOptions({ place, en, beforeLaunch }: Pick<Props, 'place' | 'en' | 'beforeLaunch'>) {
   const demo = isSkCRouteDemo(place);
   const [selectedPlace, setSelectedPlace] = useState<DirectionsPlace>();
   const targetPlace = selectedPlace ?? place;

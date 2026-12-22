@@ -50,10 +50,11 @@ final class Community {
     private static final int INK = 0xff202121, MUTED = 0xff696e72, LIGHT = 0xfff3f4f5;
     private static final int ACCENT = 0xffea593e, RUST = 0xffb83926, BLUSH = 0xffffeee9;
     private final MainActivity a;
+    final NativeChatStickers stickers;
     private Consumer<Uri> photoSelection;
     private String requestedRoom = "", requestedTerm = "";
 
-    Community(MainActivity activity) { a = activity; }
+    Community(MainActivity activity) { a = activity; stickers=new NativeChatStickers(a); }
 
     private static JSONObject object(JSONObject obj, String key) {
         return MainActivity.obj(obj,key);
@@ -397,7 +398,32 @@ final class Community {
         LinearLayout composer = box(true); composer.setGravity(Gravity.BOTTOM); composer.setBaselineAligned(false);
         pad(composer, 12, 10);
         input.setMinHeight(dp(60)); input.setBackground(a.border(Color.WHITE,16));
-        body.addView(composer); composer.addView(input, weight(true)); gap(composer, 8);
+        body.addView(composer);
+        Consumer<JSONObject> sendAttachment=attachment->{
+            if(!writable(group,activity)||!composer.isAttachedToWindow())return;
+            JSONObject msg=authored("message",attachment.optString("body"));put(msg,"roomId",roomId);
+            if(attachment.has("stickerId"))put(msg,"stickerId",attachment.optString("stickerId"));
+            if(attachment.has("sharedLocation"))put(msg,"sharedLocation",attachment.optJSONObject("sharedLocation"));
+            if(replyTo[0]!=null)put(msg,"replyToMessageId",replyTo[0].optString("id"));
+            JSONArray stateMessages=array(a.state,"messages");stateMessages.put(msg);put(a.state,"messages",stateMessages);
+            if(time(msg)>time(cursors.optString(roomId)))put(cursors,roomId,msg.optString("createdAt"));
+            messages.add(msg);originals.put(msg.optString("id"),msg);a.save();replyTo[0]=null;replying.clearReply();render.accept("");
+        };
+        Runnable emoji=()->stickers.show(value->{
+            Editable draft=input.getText();int start=input.getSelectionStart(),end=input.getSelectionEnd();
+            if(start<0||end<0)start=end=draft.length();int from=Math.min(start,end),to=Math.max(start,end);
+            if(draft.length()-(to-from)+value.length()>4000){input.setError("메시지가 너무 길어요.");return;}
+            draft.replace(from,to,value);input.setSelection(from+value.length());focus(input);
+        },id->{JSONObject attachment=new JSONObject();put(attachment,"stickerId",id);sendAttachment.accept(attachment);});
+        ImageView add=a.action("plus","대화에 추가",()->new NativeChatLocation(a,groupId,
+            ()->writable(group,activity)&&composer.isAttachedToWindow(),location->{
+                JSONObject attachment=new JSONObject();put(attachment,"sharedLocation",location);
+                put(attachment,"body","CURRENT".equals(location.optString("kind"))?"현재 위치 공유":"장소 공유 · "+location.optString("name"));sendAttachment.accept(attachment);
+            }).show());
+        composer.addView(add,dp(40),dp(48));gap(composer,5);
+        LinearLayout messageField=box(true);messageField.setGravity(Gravity.BOTTOM);
+        messageField.addView(input,weight(true));messageField.addView(a.action("smile","이모티콘 선택",emoji),dp(40),dp(48));
+        composer.addView(messageField,weight(true));gap(composer,8);
         Runnable send = () -> {
             String value = input.getText().toString().trim();
             if (value.isEmpty()) { input.setError("메시지를 입력해 주세요."); return; }
@@ -439,13 +465,17 @@ final class Community {
             a.addChatQuote(bubble, origin == null ? "" : author(group, activity, origin),
                     original, own);
         }
-        String sticker = message.optString("stickerImage");
+        String sticker = message.optString("stickerId");
+        JSONObject location = message.optJSONObject("sharedLocation");
         JSONObject proposal = message.optJSONObject("placeProposal");
         JSONObject place = proposal == null ? null : a.find("places", proposal.optString("publicPlaceId"));
-        if (!sticker.isEmpty()) {
-            ImageView art = a.photo(sticker, 112, 10); art.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            art.setContentDescription("이모티콘"); bubble.addView(art, dp(112), dp(112));
+        if (NativeChatLocation.valid(location)) {
+            bubble.addView(NativeChatLocation.card(a,location),WRAP,WRAP);
+            bubble.setContentDescription(location.optString("name")+" 지도·길찾기");
+            bubble.setOnClickListener(v->NativeChatLocation.open(a,location));
+        } else if (stickers.addMessage(bubble,sticker)) {
             if (replyId.isEmpty()) bubble.setBackground(null);
+            String caption=message.optString("body");if(!caption.isEmpty())bubble.addView(text(caption,15,INK,false),WRAP,WRAP);
         } else if (place != null) {
             LinearLayout card = box(true);
             card.addView(a.photo(place.optString("image"),52,9),dp(52),dp(52)); gap(card,9);
@@ -456,7 +486,7 @@ final class Community {
             bubble.setOnClickListener(v -> a.go("place:" + place.optString("id")));
         } else bubble.addView(text(preview(message),15,INK,false),WRAP,WRAP);
         if (reply != null) {
-            String messageText = sticker.isEmpty() && proposal == null ? message.optString("body") : "";
+            String messageText = sticker.isEmpty() && proposal == null && location == null ? message.optString("body") : "";
             bubble.setOnLongClickListener(v -> {
                 boolean canCopy = !messageText.trim().isEmpty();
                 String[] actions = canCopy ? new String[]{"답장","복사"} : new String[]{"답장"};

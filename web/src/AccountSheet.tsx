@@ -28,6 +28,9 @@ export function AccountSheet({ onClose, adapter: suppliedAdapter, initialView = 
   const [bundle, setBundle] = useState<PolicyBundle>(draftPolicies);
   const [signupMethods, setSignupMethods] = useState<ReadonlySet<AccountProvider> | undefined>();
   const [loginMethods, setLoginMethods] = useState<ReadonlySet<AccountProvider> | undefined>();
+  const [linkedMethods,setLinkedMethods]=useState<ReadonlySet<LoginProvider>>();
+  const [linkProvider,setLinkProvider]=useState<LoginProvider>();
+  const [linkPassword,setLinkPassword]=useState('');
   const [view, setView] = useState<SheetView>(() => initialEntry === 'reset' ? 'reset' : initialEntry === 'email' && account?.session.state !== 'SIGNED_IN' ? 'email-login' : initialEntry === 'delete' && account?.session.state === 'SIGNED_IN' && !reviewAccount ? 'delete' : (initialView === 'manage' || initialEntry === 'logout' || initialEntry === 'delete') && account?.session.state !== 'SIGNED_IN' ? 'login' : initialView);
   const [intent, setIntent] = useState<AccountIntent>(initialView === 'signup' ? 'signup' : 'login');
   const [selected, setSelected] = useState<LoginProvider>('GOOGLE');
@@ -61,11 +64,12 @@ export function AccountSheet({ onClose, adapter: suppliedAdapter, initialView = 
     if (signal.aborted) return;
     updateSession(next);
     if (next.state === 'SIGNED_IN' && initialView !== 'manage' && !['logout', 'delete', 'reset'].includes(initialEntry ?? '')) { onSignedIn?.(next.user); onClose(); return; }
-    const [policies, methods, login, recovery] = await Promise.all([adapter.policies(signal), adapter.signupMethods?.(signal), adapter.loginMethods?.(signal), adapter.passwordResetAvailable?.(signal)]);
+    const [policies, methods, login, recovery, linked] = await Promise.all([adapter.policies(signal), adapter.signupMethods?.(signal), adapter.loginMethods?.(signal), adapter.passwordResetAvailable?.(signal),next.state==='SIGNED_IN'&&next.user.provider==='EMAIL'?adapter.linkedMethods?.(signal):undefined]);
     if (signal.aborted) return;
     setBundle(policies);
     setSignupMethods(methods);
     setLoginMethods(login);
+    setLinkedMethods(linked);
     setResetAvailable(recovery ?? true);
     if (next.state === 'PENDING_SIGNUP') {
       if (isLoginProvider(next.provider)) setSelected(next.provider);
@@ -194,6 +198,7 @@ export function AccountSheet({ onClose, adapter: suppliedAdapter, initialView = 
     {busy && !member && <p role="status">계정을 확인하고 있어요.</p>}
     {member && view !== 'delete' && view !== 'reset' ? <>
       <div className="account-identity"><UserRound size={24} aria-hidden="true" /><div><strong>{member.displayName}</strong><p>{providerName(member.provider)} 계정 · {member.email ?? '이메일 미제공'}</p></div></div>
+      {member.provider==='EMAIL'&&adapter.beginLink&&linkedMethods&&!reviewAccount&&<section className="account-welcome"><strong>소셜 계정 연결</strong>{linkedMethods.size>0?<p>{[...linkedMethods].map(providerName).join(', ')} 계정 연결 완료. 다음 로그인부터 함께 사용할 수 있어요.</p>:<><p>현재 이메일 계정에 소셜 계정 하나를 연결할 수 있어요.</p>{!linkProvider?<div className="account-method-buttons">{(['KAKAO','GOOGLE','NAVER'] as const).filter(provider=>loginMethods?.has(provider)).map(provider=><Button variant="secondary" disabled={busy} key={provider} onClick={()=>{setLinkPassword('');setLinkProvider(provider);}}>{providerName(provider)} 연결</Button>)}</div>:<><p>{providerName(linkProvider)} 연결을 위해 현재 계정의 비밀번호를 확인해요.</p><PasswordField label="현재 비밀번호" autoComplete="current-password" value={linkPassword} maxLength={128} onChange={event=>setLinkPassword(event.target.value)} disabled={busy}/><Button disabled={!linkPassword} loading={busy} onClick={()=>{const provider=linkProvider, secret=linkPassword;void run(async signal=>{try{const url=await adapter.beginLink!(provider,secret,window.location.pathname+'#profile',signal);if(!signal.aborted)navigate(url);}finally{setLinkPassword('');}});}}>인증 연결하기</Button><Button variant="ghost" disabled={busy} onClick={()=>{setLinkProvider(undefined);setLinkPassword('');}}>다른 연결 방식 선택</Button></>}</>}</section>}
       <Button onClick={close}>하던 작업으로 돌아가기</Button>
       <Button variant="secondary" loading={busy} onClick={() => void run(async signal => { await adapter.signOut(signal); if (!signal.aborted) { updateSession({ state: 'GUEST' }); changeView('login'); setNotice('로그아웃했어요. 이 기기의 여행은 유지돼요.'); } })}><LogOut size={16} />로그아웃</Button>
       {!reviewAccount && <Button variant="ghost" size="compact" disabled={busy} onClick={() => { setConfirmDelete(false); setView('delete'); }}><Trash2 size={16} />회원 탈퇴</Button>}

@@ -64,21 +64,25 @@ export default function MemberRecordsPanel({ state, viewerId, groupId, activityI
 }
 
 interface ShareProps {
-  journeys: ReadonlyArray<Journey>; scopeLabel: string; onShare: (journey: Journey) => boolean;
+  journeys: ReadonlyArray<Journey>; scopeLabel: string; onShare: (journey: Journey) => boolean | Promise<boolean>;
+  activityTitle?: string; onShareActivity?: (title: string, story: string) => Promise<boolean>;
   initialJourneyId?: string;
   sharedSourceIds: ReadonlyArray<string>;
   onPost: () => void; onUpload: () => void; onBack: () => void;
 }
-export function MemberRecordSharePanel({ journeys, scopeLabel, sharedSourceIds, initialJourneyId, onShare, onPost, onUpload, onBack }: ShareProps) {
+export function MemberRecordSharePanel({ journeys, scopeLabel, sharedSourceIds, initialJourneyId, onShare, onPost, onUpload, onBack, activityTitle, onShareActivity }: ShareProps) {
   const candidates = ownShareableJournals(journeys);
   const [selectedId, setSelectedId] = useState(() => candidates.some(item => item.id === initialJourneyId) ? initialJourneyId! : '');
   const [confirmation, setConfirmation] = useState<MemberJournalConfirmation | null>(null);
+  const [title, setTitle] = useState(activityTitle ? `${activityTitle} 기록` : '');
+  const [story, setStory] = useState(''), [busy, setBusy] = useState(false);
   const selected = candidates.find(item => item.id === selectedId);
   const confirmed = isMemberJournalConfirmationCurrent(confirmation, selected, scopeLabel);
   const alreadyShared = Boolean(selected && sharedSourceIds.includes(selected.id));
   return <div className="tg-member-records tg-member-records-share">
     <div className="tg-member-records__scope"><strong>{scopeLabel}</strong><small>공유할 공간을 확인해 주세요.</small></div>
     <div className="tg-member-records__create"><button type="button" onClick={onUpload}><ImagePlus size={19}/><span>사진·영상 올리기</span><ChevronRight size={17}/></button><button type="button" onClick={onPost}><PenLine size={19}/><span>게시글 쓰기</span><ChevronRight size={17}/></button></div>
+    {activityTitle && onShareActivity && <form className="tg-stack" onSubmit={async event => { event.preventDefault(); if(busy||!title.trim()||!story.trim())return;setBusy(true);try{await onShareActivity(title.trim(),story.trim());}finally{setBusy(false);} }}><strong>이 일정의 내 여행기 작성</strong><label>제목<input value={title} maxLength={180} onChange={event=>setTitle(event.target.value)}/></label><label>여행 이야기<textarea value={story} maxLength={12000} rows={5} onChange={event=>setStory(event.target.value)}/></label><button className="tg-primary" disabled={busy||!title.trim()||!story.trim()}>{busy?'저장 중…':'일정과 내 여행 이야기 공유'}</button></form>}
     <label className="tg-member-records__person"><span><BookOpen size={17}/>내 여행기 선택</span><select aria-label="공유할 내 여행기" value={selectedId} onChange={event => { setSelectedId(event.target.value); setConfirmation(null); }}><option value="">완료한 여행기를 선택해 주세요</option>{candidates.map(item => <option key={item.id} value={item.id}>{item.title}{sharedSourceIds.includes(item.id) ? ' · 이미 공유됨' : item.visibility === 'PRIVATE' ? ' · 비공개 원본' : ''}</option>)}</select></label>
     {!candidates.length && <p className="tg-muted">아직 완료한 내 여행기가 없어요. 작성한 여행기를 완료하면 선택할 수 있어요.</p>}
     {selected && <><article className="tg-member-records__preview">{selected.cover && <img src={selected.cover} alt=""/>}<div><strong>{selected.title}</strong><small>{selected.region} · {selected.duration}</small><small>원본: {selected.visibility === 'PRIVATE' ? '비공개' : '공개'} 유지</small></div></article>{alreadyShared ? <><p className="tg-muted">이미 공유한 여행기예요. 기존 공유본을 확인해 주세요. 원본을 수정해도 공유본은 자동으로 바뀌지 않아요.</p><button type="button" onClick={onBack}>공유한 여행기 보기</button></> : <><p className="tg-muted">선택한 여행기의 글·사진·동선을 별도 사본으로 공유해요. 개인 메모·예약 정보는 공유하지 않으며 원본 공개 범위는 바뀌지 않아요.</p>{confirmation && !confirmed && <p className="tg-muted" role="status">선택한 여행기나 공유할 공간이 바뀌었어요. 내용을 확인하고 다시 선택해 주세요.</p>}<label className="tg-check"><input type="checkbox" checked={confirmed} onChange={event => setConfirmation(event.target.checked ? captureMemberJournalConfirmation(selected, scopeLabel) : null)}/><span>이 공간의 모임원에게 선택한 버전을 공유할게요.</span></label><button type="button" className="tg-primary" disabled={!confirmed} onClick={() => { if (isMemberJournalConfirmationCurrent(confirmation, selected, scopeLabel)) onShare(selected); }}>확인하고 여행기 공유</button></>}</>}

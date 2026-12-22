@@ -70,7 +70,7 @@ export function createAccountAi(db, auth, groups, { origin, readPlaces, cloud = 
       const entry = saved.get(groupId, aid, source.id, 'messages');
       check(entry?.author && entry.author === source.authorId, 409, 'SOURCE_CHANGED');
       const message = JSON.parse(entry.payload);
-      check(!message.deleted && message.entity === undefined && message.placeProposal === undefined
+      check(!message.deleted && message.entity === undefined && message.placeProposal === undefined && message.sharedLocation === undefined && message.attachment === undefined
         && message.roomId === roomId && message.body === source.body && message.createdAt === source.createdAt, 409, 'SOURCE_CHANGED');
     }
   }
