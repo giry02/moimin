@@ -139,7 +139,7 @@ function modelInput(input, candidates, correction = false) {
   return {
     instruction: correction ? `${tripInstruction} 이전 응답의 JSON 형식 또는 값이 유효하지 않았습니다. title은 문자열이고 days는 객체가 아닌 배열의 배열입니다. days에 정확히 ${input.dayCount}개의 배열을 만들고 각 배열에는 후보 ref 1~${candidates.length} 범위의 정수만 ${input.conditions.purpose === 'TRIP' ? 5 : 3}개 이하로 넣으세요. 장소명이나 placeIds, day 필드를 쓰지 말고 전체 days에서 ref를 중복 사용하지 마세요.` : tripInstruction,
     schema: schemaObject({ title: { type: 'string', maxLength: 80 }, days: {
-      type: 'array', items: { type: 'array', items: refs, minItems: candidates.length >= input.dayCount ? 1 : 0, maxItems: 5 },
+      type: 'array', items: { type: 'array', items: refs, minItems: candidates.length >= input.dayCount ? 1 : 0, maxItems: input.conditions.purpose === 'TRIP' ? 5 : 3 },
       minItems: input.dayCount, maxItems: input.dayCount,
     } }),
     data: { ...common, dayCount: input.dayCount, conditions: input.conditions, places }, outputTokens: 420,
@@ -255,7 +255,13 @@ function validateModelResult(input, candidates, output) {
   if (output.days.length !== input.dayCount) throw invalidModel();
   const title = cleanText(output.title, 80)?.replace(/^[:：]+\s*/u, '');
   const used = new Set();
-  const days = output.days.map((row, index) => ({ day: index + 1, placeIds: resolveRefs(row, candidates, 5, used) }));
+  const days = output.days.map((row, index) => {
+    const placeIds = resolveRefs(row, candidates, 5, used);
+    if (input.conditions?.purpose === 'OUTING') {
+      for (const omitted of placeIds.splice(3)) used.delete(omitted);
+    }
+    return { day: index + 1, placeIds };
+  });
   if (input.conditions?.purpose === 'MEETUP') {
     const byId = new Map(candidates.map(place => [place.id, place]));
     const meetingRequest = `${input.prompt} ${input.conditions.notes}`;

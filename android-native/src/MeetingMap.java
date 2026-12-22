@@ -417,7 +417,9 @@ public final class MeetingMap extends Activity implements LocationListener {
                 runOnUiThread(() -> {
                     if (!isDestroyed() && !isFinishing()) {
                         dayRouteLoading.setVisibility(View.GONE);
-                        dayRouteSummary = "자동차 경로를 불러오지 못해 방문 순서를 직선으로 표시했어요.";
+                        dayRouteSummary = unavailable instanceof RouteFailure && NativeRouteResponse.DAILY_LIMIT.equals(unavailable.getMessage())
+                                ? NativeRouteResponse.DAILY_LIMIT + " 방문 순서는 직선으로 표시했어요."
+                                : "자동차 경로를 불러오지 못해 방문 순서를 직선으로 표시했어요.";
                         summary.setText(dayRouteSummary);
                     }
                 });
@@ -826,17 +828,6 @@ public final class MeetingMap extends Activity implements LocationListener {
         JSONObject mapData;
         JSONArray steps;
     }
-    private static JSONObject read(InputStream stream, int limit) throws IOException, JSONException {
-        try (InputStream in = stream; ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
-            byte[] block = new byte[8192];
-            int count;
-            while ((count = in.read(block)) != -1) {
-                if (bytes.size() + count > limit) throw new IOException("Response too large");
-                bytes.write(block, 0, count);
-            }
-            return new JSONObject(new String(bytes.toByteArray(), StandardCharsets.UTF_8));
-        }
-    }
     private Route[] fetch(int choice, double y, double x) throws IOException, JSONException {
         boolean drive = choice == 1;
         String endpoint = drive ? "/api/routes/day" : "/api/routes/directions";
@@ -875,9 +866,9 @@ public final class MeetingMap extends Activity implements LocationListener {
                 throw new RouteFailure("로그인이 만료됐어요. 다시 로그인해 주세요.");
             }
             if (status == 404) throw new RouteFailure(modeName + " 경로가 없어요. 다른 이동 수단을 선택해 주세요.");
-            if (status == 429) throw new RouteFailure("길찾기 요청이 많아요. 잠시 후 다시 시도해 주세요.");
+            if (status == 429) throw new RouteFailure(NativeRouteResponse.limitMessage(http.getErrorStream()));
             if (status != 200) throw new RouteFailure("길찾기 서비스에 연결할 수 없어요. 잠시 후 다시 시도해 주세요.");
-            result = read(http.getInputStream(), 4 * 1024 * 1024);
+            result = NativeRouteResponse.read(http.getInputStream(), 4 * 1024 * 1024);
         } finally { http.disconnect(); }
         return result;
     }

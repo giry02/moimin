@@ -15,10 +15,40 @@ public final class NativePlanningIntentTest {
         expect("친구와 나들이","MEETUP",1,"OUTING",1);
         expect("회식 약속","MEETUP",1,"MEETUP",1);
         expect("제주 6박 7일 여행","MEETUP",1,"TRIP",7);
+        expect("서울에서 이틀 여행하고 싶어요","MEETUP",1,"TRIP",2);
+        expect("서울에서 이틀간 여행","MEETUP",1,"TRIP",2);
+        expect("서울 여행 2일로 추천해 주세요","MEETUP",1,"TRIP",2);
+        expect("서울 여행 3일 정도 가고 싶어요","MEETUP",1,"TRIP",3);
+        expect("제주 여행 4일","MEETUP",1,"TRIP",4);
+        expect("부산에서 하루 여행","TRIP",3,"TRIP",1);
+        expect("사흘 동안 경주 여행","MEETUP",1,"TRIP",3);
+        expect("나흘간 여행","MEETUP",1,"TRIP",4);
+        expect("닷새 여행","MEETUP",1,"TRIP",5);
+        expect("엿새간 여행","MEETUP",1,"TRIP",6);
+        expect("이레 여행","MEETUP",1,"TRIP",7);
+        expect("일주일 여행","MEETUP",1,"TRIP",7);
+        expect("한 주 여행","MEETUP",1,"TRIP",7);
+        expect("여행 말고 회식 약속","MEETUP",1,"MEETUP",1);
+        expect("2일 여행 말고 회식 약속","MEETUP",1,"MEETUP",1);
+        expect("여행 대신 나들이","MEETUP",1,"OUTING",1);
+        expect("12월 2일로 서울 여행을 추천해 주세요","TRIP",3,"TRIP",3);
+        expect("12월 2일 ~ 3일 여행","TRIP",2,"TRIP",2);
+        expect("이틀 후 서울 여행","TRIP",3,"TRIP",3);
+        expect("사흘 뒤 회식 약속","MEETUP",1,"MEETUP",1);
+        expect("이틀 후 하루 여행","MEETUP",1,"TRIP",1);
         invalid("서울 8일 여행");
         invalid("2박 2일 여행");
         invalid("8박 여행");
-        System.out.println("NativePlanningIntentTest passed (16 cases)");
+        invalid("서울 여행 8일로");
+        invalid("여드레 여행");
+        invalid("열흘간 여행");
+        query("서울에서 이틀 여행하고 싶어요","서울에서 여행하고 싶어요");
+        query("서울에서 이틀간 카페 여행","서울에서 카페 여행");
+        query("서울 여행 2일로 추천해 주세요","서울 여행 추천해");
+        query("서울 이틀 후 하루 여행","서울 여행");
+        query("하루카페를 가고 싶어요","하루카페를 가고 싶어요");
+        expect("하루카페를 가고 싶어요","TRIP",3,"TRIP",3);
+        System.out.println("NativePlanningIntentTest passed (46 cases)");
     }
 
     private static void expect(String prompt,String selectedPurpose,int selectedDays,String purpose,int days) {
@@ -30,5 +60,10 @@ public final class NativePlanningIntentTest {
         try { NativePlanningIntent.resolve(prompt,"MEETUP",1); }
         catch(IllegalArgumentException expected) { return; }
         throw new AssertionError("Invalid duration accepted: "+prompt);
+    }
+
+    private static void query(String prompt,String expected) {
+        String actual=NativePlanningIntent.candidatePrompt(prompt);
+        if(!expected.equals(actual)) throw new AssertionError(prompt+": "+actual+" expected "+expected);
     }
 }

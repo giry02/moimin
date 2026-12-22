@@ -94,6 +94,9 @@ public final class PlaceRecommendationTest {
         expect("subtype bowling excludes golf",PlaceRecommendation.parse("서울 볼링장","",leisure),leisure,"bowling");
         check(!PlaceRecommendation.parse("카페 음식점","",metro).searchQuery().isEmpty(),"multi-kind query without locality retains keywords");
         check(PlaceRecommendation.parse("부산 2박3일 여행","",around).keyword.isEmpty(),"trip duration is not a false place name");
+        String naturalTrip=NativePlanningIntent.candidatePrompt("서울에서 이틀 여행하고 싶어요");
+        PlaceRecommendation.Criteria naturalTripCriteria=PlaceRecommendation.parse(naturalTrip,"",rows(korean,foreign,elsewhere));
+        check(naturalTripCriteria.keyword.isEmpty()&&PlaceRecommendation.rank(naturalTripCriteria,rows(korean,foreign,elsewhere),null).size()==3,"Korean trip duration keeps eligible Seoul places");
         check(PlaceRecommendation.kindOfProvider("CE7","음식점 > 카페").equals("CAFE")&&PlaceRecommendation.kindOfProvider("FD6","음식점 > 회").equals("FOOD")&&PlaceRecommendation.kindOfProvider("","기관").isEmpty(),"provider categories conservative");
         JSONObject museum=place("museum","LEISURE","국립고궁박물관","서울 종로구 세종로","서울 종로구 효자로 12","문화,예술 > 문화시설 > 박물관",37.5768,126.9747).put("categoryCode","CT1");
         JSONObject gallery=place("gallery","LEISURE","국립현대미술관 서울","서울 종로구 소격동","서울 종로구 삼청로 30","문화,예술 > 문화시설 > 미술관",37.5788,126.9811).put("categoryCode","CT1");

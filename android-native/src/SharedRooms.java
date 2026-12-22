@@ -3490,7 +3490,8 @@ final class SharedRooms {
             final NativePlanningIntent intent;
             try{intent=group?null:NativePlanningIntent.resolve(sentence,purpose,dayCount);}
             catch(IllegalArgumentException error){prompt.setError(error.getMessage());return;}
-            PlaceRecommendation.Criteria criteria=a.placeCriteria(sentence,"");
+            String candidatePrompt=group?sentence:NativePlanningIntent.candidatePrompt(sentence);
+            PlaceRecommendation.Criteria criteria=a.placeCriteria(candidatePrompt,"");
             String area=region.getText().toString().trim();
             if(area.isEmpty())area=criteria.regionLabel;
             if(area.isEmpty()){region.setError("활동 지역을 입력해 주세요.");return;}
@@ -3503,7 +3504,7 @@ final class SharedRooms {
             if(group)put(body,"topics",topics);
             final LinkedHashMap<String,JSONObject> candidates=new LinkedHashMap<>();
             final List<JSONObject> ranked=new ArrayList<>();
-            final PlaceRecommendation.Criteria scoped=group?null:a.placeCriteria(selectedRegion+" "+sentence,"");
+            final PlaceRecommendation.Criteria scoped=group?null:a.placeCriteria(selectedRegion+" "+candidatePrompt,"");
             if(!group){
                 if(!scoped.issue.isEmpty()||scoped.needsOrigin()){
                     feedback.removeAllViews();note(feedback,scoped.issue.isEmpty()?"거리 조건은 장소 추천에서 설정할 수 있어요.":scoped.issue);return;

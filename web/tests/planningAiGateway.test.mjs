@@ -185,6 +185,26 @@ test('a single correction retries malformed trip output with the same requested 
   assert.equal(app.calls.length, 2);
 });
 
+test('outing model output respects the three-place native limit and keeps visit order', async t => {
+  const catalog = Array.from({length: 5}, (_, i) => ({id: `outing-${i+1}`, kind: 'LANDMARK', name: `서울 명소 ${i+1}`, area: '서울'}));
+  let turn = 0;
+  const app = await serve(t, body => {
+    assert.equal(body.response_format.json_schema.schema.properties.days.items.maxItems, 3);
+    return response({title: '서울 나들이', days: ++turn === 1 ? [[4, 2, 5, 1]] : [[4, 2, 5, 1], [1, 3]]});
+  }, {catalog});
+  const request = {...tripRequest, prompt: '서울 나들이', region: '서울', dayCount: 1,
+    eligiblePlaceIds: catalog.map(place => place.id), conditions: {purpose: 'OUTING', topics: []}};
+  const oneDay = await app.post(request);
+  assert.equal(oneDay.status, 200);
+  assert.deepEqual((await oneDay.json()).result.days, [{day: 1, placeIds: ['outing-4', 'outing-2', 'outing-5']}]);
+  const twoDays = await app.post({...request, dayCount: 2});
+  assert.equal(twoDays.status, 200);
+  assert.deepEqual((await twoDays.json()).result.days, [
+    {day: 1, placeIds: ['outing-4', 'outing-2', 'outing-5']},
+    {day: 2, placeIds: ['outing-1', 'outing-3']},
+  ]);
+});
+
 test('a repeated travel place is retained once and an empty day asks the model again with only unused public places', async t => {
   let turn = 0;
   const app = await serve(t, body => {
