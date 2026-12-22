@@ -131,7 +131,7 @@ function proposedValues(activity: TogetherState['activities'][number], place: Pl
   if (option) {
     if (activity.date && !validCalendarDay(activity.date) || activity.endDate && (!validCalendarDay(activity.endDate) || !activity.date || activity.endDate < activity.date)) throw new Error('기존 일정의 날짜를 먼저 확인해 주세요.');
     if (activity.journey?.days.some(day => day.places.some(stop => stop.bookingFixed)) && (activity.date !== option.date || activity.journey.days.some((day, index) => day.date !== moveDay(option.date, index)))) throw new Error('예약 고정 방문이 있어 날짜를 바꿀 수 없어요. 예약 상태를 먼저 확인해 주세요.');
-    after.date = option.date; after.startTime = option.time || '';
+    after.date = option.date; after.startTime = option.time ?? before.startTime;
     if (activity.journey) { if (!activity.journey.days.length || activity.journey.days.length > 366) throw new Error('여행 DAY 구성을 먼저 확인해 주세요.'); after.endDate = moveDay(option.date, activity.journey.days.length - 1); }
     else after.endDate = activity.date && activity.endDate ? moveDay(option.date, Math.round((Date.parse(`${activity.endDate}T00:00:00Z`) - Date.parse(`${activity.date}T00:00:00Z`)) / 86400000)) : option.date;
   }
@@ -151,6 +151,7 @@ export function previewMeetingDecisionApplication(state: TogetherState, actorId:
   const values = proposedValues(activity, place, option);
   if (JSON.stringify(values.before) === JSON.stringify(values.after)) throw new Error('이 내용은 이미 현재 일정에 반영되어 있어요.');
   const notes = ['만나는 장소와 선택한 날짜만 반영해요. 참석 선택·예약·방문 장소와 순서는 자동으로 바꾸지 않아요.', '참고 비용과 직선거리는 공식 가격·실제 도로 이동 시간·예약 가능 여부가 아니에요.'];
+  if (option && !option.time && activity.startTime) notes.push('날짜 후보에 시각을 입력하지 않아 기존 시작 시각을 유지해요.');
   if (comparison.missingMemberIds.length) notes.push(`${comparison.missingMemberIds.length}명은 아직 응답하지 않았어요. 미응답을 가능으로 집계하지 않았어요.`);
   if (row.overBudgetCount) notes.push(`입력된 참고 비용이 ${row.overBudgetCount}명의 참고 예산보다 높아요. 실제 금액과 조건은 별도로 확인해 주세요.`);
   if (option && activity.journey) notes.push('여행 기간·방문 순서를 유지하며 DAY 날짜를 함께 옮겨요.');

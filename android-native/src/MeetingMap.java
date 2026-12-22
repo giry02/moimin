@@ -65,6 +65,8 @@ public final class MeetingMap extends Activity implements LocationListener {
     private final LinearLayout[] modes = new LinearLayout[NAMES.length];
     private final Route[][] cache = new Route[3][];
     private Future<?> request;
+    private Route selectedRoute;
+    private boolean routePending, resumeLocationAfterConfiguration;
     private String name;
     private double lat, lng;
     private int mode, generation;
@@ -89,6 +91,9 @@ public final class MeetingMap extends Activity implements LocationListener {
     private LinearLayout routeNoticeRow, transitOptions, steps;
     private NativeAccount.Session account;
     private JSONArray dayStops;
+    private JSONArray dayRoadGeometry;
+    private String dayRouteSummary;
+    private Boolean retainedDayPlayback;
 
     public static void open(Activity source, String name, double lat, double lng) {
         source.startActivity(new Intent(source, MeetingMap.class)
@@ -127,6 +132,19 @@ public final class MeetingMap extends Activity implements LocationListener {
         if (state != null) mode = Math.max(0, Math.min(2, state.getInt("mode")));
         account = NativeAccount.current;
         gps = (LocationManager)getSystemService(LOCATION_SERVICE);
+        MapSession previous = getLastNonConfigurationInstance() instanceof MapSession
+                ? (MapSession)getLastNonConfigurationInstance() : null;
+        // A configuration rebuild must use the same authenticated session and permissions.
+        if (previous != null && previous.account != account) previous = null;
+        if (previous != null && dayStops != null) {
+            dayRoadGeometry = previous.dayRoadGeometry;
+            dayRouteSummary = previous.dayRouteSummary;
+            retainedDayPlayback = previous.dayPlayback;
+        } else if (previous != null && account != null && authorized()) {
+            origin = previous.origin;
+            cachedOrigin = previous.cachedOrigin;
+            System.arraycopy(previous.cache, 0, cache, 0, cache.length);
+        }
         getWindow().setStatusBarColor(PAPER);
         getWindow().setNavigationBarColor(PAPER);
         getWindow().getDecorView().setSystemUiVisibility(
@@ -286,6 +304,7 @@ public final class MeetingMap extends Activity implements LocationListener {
             unavailableMessage.setPadding(dp(18), 0, dp(18), 0);
             frame.addView(unavailableMessage, MATCH, MATCH);
         }
+        if (previous != null && account != null) restoreRouteScreen(previous);
     }
 
     private FrameLayout makeMapFrame(LinearLayout body) {
@@ -314,16 +333,18 @@ public final class MeetingMap extends Activity implements LocationListener {
         FrameLayout frame = makeMapFrame(body);
         loadCanvas(frame);
         canvas.setContentDescription("하루 동선 지도. 장소를 방문 순서대로 번호로 표시");
-        canvas.showDay(dayStops, null);
+        canvas.showDay(dayStops, dayRoadGeometry);
+        if (retainedDayPlayback != null) canvas.setDayPlayback(retainedDayPlayback);
 
         int count = dayStops.length();
-        summary = text(count < 2 ? "방문 장소 1곳" : "카카오 자동차 경로를 찾고 있어요…", 14, INK, true);
+        summary = text(count < 2 ? "방문 장소 1곳" : dayRouteSummary != null ? dayRouteSummary
+                : "카카오 자동차 경로를 찾고 있어요…", 14, INK, true);
         summary.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         LinearLayout dayRouteStatus = box(true);
         dayRouteStatus.setGravity(Gravity.CENTER_VERTICAL);
         dayRouteStatus.setPadding(0, dp(17), 0, dp(11));
         dayRouteLoading = NativeUi.spinner(this, 18);
-        dayRouteLoading.setVisibility(count > 1 && account != null ? View.VISIBLE : View.GONE);
+        dayRouteLoading.setVisibility(count > 1 && account != null && dayRouteSummary == null ? View.VISIBLE : View.GONE);
         LinearLayout.LayoutParams dayRouteLoadingSize = new LinearLayout.LayoutParams(dp(18), dp(18));
         dayRouteLoadingSize.rightMargin = dp(8);
         dayRouteStatus.addView(dayRouteLoading, dayRouteLoadingSize);
@@ -352,7 +373,7 @@ public final class MeetingMap extends Activity implements LocationListener {
             body.addView(separator, MATCH, dp(1));
         }
         if (count > 1) {
-            if (account != null) requestDayRoute();
+            if (account != null) { if (dayRouteSummary == null) requestDayRoute(); }
             else summary.setText("방문 순서를 직선으로 표시했어요. 자동차 경로는 서버 계정으로 로그인 후 볼 수 있어요.");
         }
     }
@@ -386,7 +407,9 @@ public final class MeetingMap extends Activity implements LocationListener {
                 String result = String.format(Locale.KOREA, "카카오 자동차 경로 · %.1fkm · 약 %d분", distance, Math.max(1, (int)Math.ceil(minutes)));
                 runOnUiThread(() -> {
                     if (isDestroyed() || isFinishing()) return;
-                    canvas.showDay(dayStops, geometry);
+                    dayRoadGeometry = geometry;
+                    dayRouteSummary = result;
+                    canvas.showDay(dayStops, dayRoadGeometry);
                     dayRouteLoading.setVisibility(View.GONE);
                     summary.setText(result);
                 });
@@ -394,7 +417,8 @@ public final class MeetingMap extends Activity implements LocationListener {
                 runOnUiThread(() -> {
                     if (!isDestroyed() && !isFinishing()) {
                         dayRouteLoading.setVisibility(View.GONE);
-                        summary.setText("자동차 경로를 불러오지 못해 방문 순서를 직선으로 표시했어요.");
+                        dayRouteSummary = "자동차 경로를 불러오지 못해 방문 순서를 직선으로 표시했어요.";
+                        summary.setText(dayRouteSummary);
                     }
                 });
             }
@@ -755,6 +779,8 @@ public final class MeetingMap extends Activity implements LocationListener {
     private void cancelRoute() {
         generation++;
         if (request != null) request.cancel(true);
+        routePending = false;
+        selectedRoute = null;
         transitOptions.removeAllViews();
         transitOptions.setVisibility(View.GONE);
         steps.removeAllViews();
@@ -768,6 +794,7 @@ public final class MeetingMap extends Activity implements LocationListener {
         final int token = generation, choice = mode;
         final double y = origin.getLatitude(), x = origin.getLongitude();
         showNotice(NAMES[choice] + " 경로를 찾고 있어요…", true);
+        routePending = true;
         request = worker.submit(() -> {
             try {
                 long startedNs = SystemClock.elapsedRealtimeNanos();
@@ -775,13 +802,19 @@ public final class MeetingMap extends Activity implements LocationListener {
                 traceDuration("route[" + choice + "]", startedNs);
                 runOnUiThread(() -> {
                     if (token != generation || isDestroyed()) return;
+                    routePending = false;
                     cache[choice] = found;
                     display(found);
                 });
             } catch (Exception failure) {
                 String message = failure instanceof RouteFailure ? failure.getMessage()
                         : "경로를 불러오지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.";
-                runOnUiThread(() -> { if (token == generation && !isDestroyed()) notice(message); });
+                runOnUiThread(() -> {
+                    if (token == generation && !isDestroyed()) {
+                        routePending = false;
+                        notice(message);
+                    }
+                });
             }
         });
     }
@@ -945,13 +978,18 @@ public final class MeetingMap extends Activity implements LocationListener {
         return label.toString();
     }
     private void display(Route[] results) {
+        display(results, null);
+    }
+    private void display(Route[] results, Route preferred) {
         if (results.length > 1) {
             TextView title = text("대중교통 경로 " + results.length + "개", 14, INK, true);
             title.setPadding(0, dp(10), 0, dp(6));
             transitOptions.addView(title, MATCH, WRAP);
             TextView[] choices = new TextView[results.length];
+            int selected = 0;
             for (int i = 0; i < results.length; i++) {
                 Route route = results[i];
+                if (route == preferred) selected = i;
                 String label = i == 0 ? "추천 경로" : "경로 " + (i + 1);
                 TextView option = action(label + " · " + route.optionTitle + "\n" + route.optionService,
                         13, INK, WHITE, view -> selectTransitRoute(choices, view, route));
@@ -964,7 +1002,7 @@ public final class MeetingMap extends Activity implements LocationListener {
                 transitOptions.addView(option, row);
             }
             transitOptions.setVisibility(View.VISIBLE);
-            selectTransitRoute(choices, choices[0], results[0]);
+            selectTransitRoute(choices, choices[selected], results[selected]);
             return;
         }
         display(results[0]);
@@ -979,6 +1017,7 @@ public final class MeetingMap extends Activity implements LocationListener {
         display(route);
     }
     private void display(Route result) {
+        selectedRoute = result;
         notice("");
         resizeMap(true);
         if (canvas != null) canvas.showRoute(result.mapData);
@@ -1023,10 +1062,58 @@ public final class MeetingMap extends Activity implements LocationListener {
         state.putInt("mode", mode);
         super.onSaveInstanceState(state);
     }
+    /** Android retains this object in memory only across Activity configuration rebuilds. */
+    private static final class MapSession {
+        NativeAccount.Session account;
+        Location origin, cachedOrigin;
+        Route[][] cache;
+        Route selectedRoute;
+        boolean resumeLocation, routePending, settingsNeeded;
+        String notice, locateLabel, dayRouteSummary;
+        JSONArray dayRoadGeometry;
+        Boolean dayPlayback;
+    }
+    @Override public Object onRetainNonConfigurationInstance() {
+        MapSession previous = new MapSession();
+        previous.account = account;
+        previous.origin = origin;
+        previous.cachedOrigin = cachedOrigin;
+        previous.cache = cache.clone();
+        previous.selectedRoute = selectedRoute;
+        previous.resumeLocation = waiting || resumeLocationAfterConfiguration;
+        previous.routePending = routePending;
+        previous.settingsNeeded = settingsNeeded;
+        if (routeNotice != null) previous.notice = routeNotice.getText().toString();
+        if (locate != null) previous.locateLabel = locate.getText().toString();
+        previous.dayRoadGeometry = dayRoadGeometry;
+        previous.dayRouteSummary = dayRouteSummary;
+        if (dayStops != null && canvas != null) previous.dayPlayback = canvas.dayPlaybackRequested();
+        return previous;
+    }
+    private void restoreRouteScreen(MapSession previous) {
+        if (!inKorea(lat, lng) || !authorized()) return;
+        stopLocating();
+        settingsNeeded = previous.settingsNeeded;
+        if (previous.resumeLocation) {
+            locate(false);
+        } else if (origin != null && cache[mode] != null && previous.selectedRoute != null) {
+            // An already displayed route remains useful even if its origin fix is now old.
+            // Only a new query (or external-map URL) requires a fresh origin.
+            display(cache[mode], previous.selectedRoute);
+        } else if (previous.routePending && origin != null && fresh(origin)) {
+            route();
+        } else if (previous.routePending) {
+            locate(false);
+        } else {
+            if (previous.locateLabel != null) locate.setText(previous.locateLabel);
+            if (previous.notice != null) notice(previous.notice);
+        }
+    }
     @Override protected void onStop() {
         if (waiting) {
+            resumeLocationAfterConfiguration = isChangingConfigurations();
             stopLocating();
-            notice("경로를 확인하려면 현재 위치를 다시 조회해 주세요.");
+            if (!resumeLocationAfterConfiguration) notice("경로를 확인하려면 현재 위치를 다시 조회해 주세요.");
         }
         stopWarmGps();
         super.onStop();

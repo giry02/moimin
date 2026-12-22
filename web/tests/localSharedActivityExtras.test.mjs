@@ -26,7 +26,7 @@ test('account members share attachment, visit guide, participation and decisions
   const extra=(cookie,status=200)=>post('rpc/moimin_activity_extras',{p_group_id:gid,p_activity_id:aid},cookie,status).then(x=>x.body);
   await command(owner,'publish',{revision:0,name:'공유 검수 모임',region:'부산',kind:'HOBBY',introduction:'공유 기록 검수',cover:'',publicActivities:[],discovery:{topics:['TRAVEL'],district:'해운대구',style:'DESTINATION',recruitment:'OPEN',welcome:'',joinGuide:'',joinMode:'DIRECT'}});
   await command(member,'join',{revision:1,joinMode:'DIRECT',nickname:'member'});
-  await command(owner,'create-appointment',{id:aid,title:'공유 일정',kind:'MEETUP',date,meetingPoint:place.name,venuePlaceId:place.id});
+  await command(owner,'create-appointment',{id:aid,title:'공유 일정',kind:'MEETUP',date,startTime:'11:00',meetingPoint:place.name,venuePlaceId:place.id});
   await extra(outsider,403);
   const first=await extra(member),route=first.personal.route;
   assert.equal(route.stops.length,1);
@@ -45,7 +45,10 @@ test('account members share attachment, visit guide, participation and decisions
   await respond(member);await respond(owner);
   const comparison=(await extra(owner)).decision.comparison;assert.equal(comparison.responseCount,2);
   await command(owner,'decision-apply',{activityId:aid,id:decision.id,input:{selection:{placeId:second.id,dateOptionId:'date-choice',acknowledgeMissing:false},key:comparison.key}});
-  assert.equal((await extra(member)).personal.activity.venuePlaceId,second.id);
+  const applied=await extra(member);
+  assert.equal(applied.personal.activity.venuePlaceId,second.id);
+  assert.equal(applied.personal.activity.startTime,'11:00');
+  assert.equal((await extra(owner)).personal.activity.startTime,'11:00');
   assert.equal((await fetch(origin+'/api/visit-guide?token='+publication.token)).status,404);
   const journal={id:'my-journal',title:'하루의 기록',purpose:'JOURNAL',region:'부산',dateRange:date,duration:'1일',status:'PUBLISHED',visibility:'PRIVATE',cover:'',summary:'좋은 여행',story:'바다를 걸었어요.',tags:[],saves:0,author:'member',isMine:true,days:[{dayId:'first-day',day:1,date,title:'DAY 1',story:'',places:[{...place,visitId:'visit-one'}],blocks:[{id:'first-block',type:'PLACE',placeId:place.id,visitId:'visit-one'}]}]};
   await command(member,'journal-share',{activityId:aid,input:{journey:journal}});

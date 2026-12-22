@@ -52,7 +52,7 @@ export function previewPollActivityApplication(state: TogetherState, actorId: st
     if (activity.date && !validCalendarDay(activity.date) || activity.endDate && (!validCalendarDay(activity.endDate) || !activity.date || activity.endDate < activity.date)) throw new Error('기존 일정의 날짜를 먼저 확인해 주세요.');
     if (activity.journey?.days.some(day => day.places.some(place => place.bookingFixed))
       && (activity.date !== option.date || activity.journey.days.some((day, index) => day.date !== moveDay(option.date!, index)))) throw new Error('예약 고정된 방문이 있어 날짜를 옮길 수 없어요. 일정 편집에서 예약과 고정 상태를 먼저 확인해 주세요.');
-    after.date = option.date; after.startTime = option.time || '';
+    after.date = option.date; after.startTime = option.time ?? before.startTime;
     if (activity.journey) {
       if (!activity.journey.days.length || activity.journey.days.length > 366) throw new Error('여행 DAY 구성을 먼저 확인해 주세요.');
       after.endDate = moveDay(option.date, activity.journey.days.length - 1);
@@ -61,7 +61,7 @@ export function previewPollActivityApplication(state: TogetherState, actorId: st
       after.endDate = moveDay(option.date, Math.round((Date.parse(`${before.endDate}T00:00:00Z`) - Date.parse(`${before.date}T00:00:00Z`)) / 86400000));
       if (before.endDate !== before.date) notes.push('기존 여행 기간을 유지하고 종료 날짜도 함께 옮겨요.');
     }
-    if (!option.time && before.startTime) notes.push('선택한 후보에 시각이 없어 기존 시작 시각은 미정으로 바뀌어요.');
+    if (!option.time && before.startTime) notes.push('선택한 후보에 시각을 입력하지 않아 기존 시작 시각을 유지해요.');
   } else if (option.placeId && !option.date && !option.time) {
     kind = 'PLACE';
     const place = resolveScopedPollPlace(state, actorId, poll, option.id, places);

@@ -256,7 +256,7 @@ final class SharedRoomTools {
                 }
                 if(days!=null)end=chosen.plusDays(days.length()-1).toString();
                 else if(!date.isEmpty()&&!end.isEmpty())end=chosen.plusDays(java.time.temporal.ChronoUnit.DAYS.between(LocalDate.parse(date),LocalDate.parse(end))).toString();
-                date=chosen.toString();time=option.optString("time");
+                date=chosen.toString();time=option.optString("time",time);
                 String finish=event.optString("endTime");
                 if(!finish.isEmpty()&&(time.isEmpty()||((end.isEmpty()||end.equals(date))&&time.compareTo(finish)>=0))){
                     app.toast("기존 종료 시간을 먼저 수정해 주세요.");return;

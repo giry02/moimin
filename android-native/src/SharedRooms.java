@@ -2271,6 +2271,9 @@ final class SharedRooms {
     private void loadVisiblePhoto(ImageView picture,String path,int target,BooleanSupplier open,boolean showFailure,LruCache<String,Bitmap> cache) {
         final int frame = screen;
         final Rect bounds = new Rect();
+        Object scaleTag = picture.getTag();
+        final ImageView.ScaleType loadedScale = scaleTag instanceof ImageView.ScaleType
+            ? (ImageView.ScaleType) scaleTag : picture.getScaleType();
         class VisiblePhoto implements View.OnAttachStateChangeListener, ViewTreeObserver.OnPreDrawListener {
             private ViewTreeObserver observer;
             private boolean submitted;
@@ -2301,7 +2304,7 @@ final class SharedRooms {
                             if(cache!=null && cached==null)cache.put(cacheKey,bitmap);
                             ui.post(() -> {
                                 if (!current()) return;
-                                picture.setScaleType((ImageView.ScaleType) picture.getTag());
+                                picture.setScaleType(loadedScale);
                                 picture.setImageBitmap(bitmap);
                             });
                         } catch (IOException ex) {
@@ -4791,7 +4794,7 @@ final class SharedRooms {
             if(NativeChatAttachment.valid(attachment)){
                 String mime=attachment.optString("mime"),path=attachment.optString("url"),fileName=attachment.optString("name");
                 if(mime.startsWith("image/")){
-                    ImageView photo=new ImageView(a);photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                    ImageView photo=photoView(ImageView.ScaleType.CENTER_CROP,9,"대화 첨부 사진");
                     content.addView(photo,a.dp(168),a.dp(130));loadVisiblePhoto(photo,path,a.dp(220),this::currentRoom,false);a.gap(content,6);
                 }
                 content.addView(a.limit(a.txt(fileName,14,INK,true),2),WRAP,WRAP);

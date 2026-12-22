@@ -1,6 +1,6 @@
 # 스팟인모임 기능 구현 및 운영 연동 현황
 
-2026년 12월 22일 · Android 1.1.31 · [운영 웹](https://spotinmoim-cloud.vercel.app/) · [APK](https://github.com/giry02/moimin/releases/tag/android-v1.1.31)
+2026년 12월 22일 · Android 1.1.32 · [운영 웹](https://spotinmoim-cloud.vercel.app/) · [APK](https://github.com/giry02/moimin/releases/tag/android-v1.1.32)
 
 ## 주요 기능
 
