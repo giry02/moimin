@@ -125,6 +125,44 @@ function validDraftLanguage(text, input, title, candidates = []) {
   const kana = text.match(/[\p{Script=Hiragana}\p{Script=Katakana}]+/gu) ?? [];
   return kana.every(fragment => source.includes(fragment));
 }
+
+function editableGroupTitle(input) {
+  const prompt = input.prompt.trim();
+  const named = prompt.match(/(?:모임\s*이름|모임명|이름|제목)\s*(?:은|는|을|를|[:：])?\s*["“'‘]([^"”'’\n]+)["”'’]/u)
+    ?? prompt.match(/(?:모임\s*이름|모임명|이름|제목)\s*(?:은|는|을|를|[:：])\s*([^\n.,!?]+?)\s*(?:으)?로\s*(?:해|정해|지어|만들)/u)
+    ?? prompt.match(/["“'‘]([^"”'’\n]+)["”'’]\s*(?:이라는|라는|이란)?\s*모임/u);
+  const explicitName = named && cleanText(named[1], groupLimits.name);
+  if (explicitName && !new RegExp(`^${languageName}$`, 'u').test(explicitName) && validDraftLanguage(explicitName, input, true)) return explicitName;
+  const topic = prompt.replace(/[.!?]+$/u, '')
+    .replace(/(?:을|를)?\s*(?:(?:만들|열|개설하|시작하)고\s*싶(?:어요|습니다|어)|(?:만들어|열어|개설해|시작해)\s*(?:줘|주세요|줄래)|(?:만들기|개설하기))$/u, '')
+    .replace(new RegExp(`\\s*(?:모임\\s*이름|모임명|이름|제목)\\s*(?:은|는|을|를)?\\s*${languageName}\\s*(?:로|으로)$`, 'u'), '').trim();
+  const compact = topic.replace(/\s+/gu, ' ').slice(0, groupLimits.name).replace(/[\ud800-\udbff]$/u, '').trim();
+  if (compact && validDraftLanguage(compact, input, true)) return compact;
+  return `${input.region} 모임`.slice(0, groupLimits.name).trim();
+}
+
+function validateGroupDraft(input, output) {
+  const introduction = cleanText(output.introduction, groupLimits.introduction);
+  if (!introduction || !validDraftLanguage(introduction, input, false)) throw invalidModel();
+  const name = cleanText(output.name, groupLimits.name)?.replace(/^[:：]+\s*/u, '');
+  let needsCorrection = !name || !validDraftLanguage(name, input, true);
+  const result = { name: needsCorrection ? editableGroupTitle(input) : name, introduction };
+  for (const field of ['welcome', 'joinGuide', 'firstActivityIdea']) {
+    if (output[field] === undefined) continue;
+    const value = cleanText(output[field], groupLimits[field], false);
+    if (value === null || (value && !validDraftLanguage(value, input, false))) {
+      needsCorrection = true;
+      continue;
+    }
+    if (value && (field !== 'joinGuide' || !unconfirmedJoinRequirements.test(value))) result[field] = value;
+  }
+  if (needsCorrection) {
+    const error = invalidModel();
+    error.recoverableGroupDraft = result;
+    throw error;
+  }
+  return result;
+}
 const unconfirmedJoinRequirements = /예약|신청|승인|조건|선발|정원|자격|면접|등록|필수|의무|회비|비용|참가비|반드시/;
 const placeInstruction = '요청과 관련 있는 장소 후보의 ref 정수만 적합한 순서대로 최대 12개 골라 refs에 넣으세요. 관련 있는 장소가 없으면 refs는 빈 배열입니다. 후보에 없는 장소와 확인하지 않은 영업시간, 요금, 예약, 접근성은 판단하지 마세요.';
 const tripInstruction = 'days에는 요청한 dayCount와 정확히 같은 수의 배열을 첫 날부터 순서대로 넣으세요. 여행은 하루 2~5곳 정도를 골라 방문 순서대로 ref 정수만 넣으세요. conditions.purpose가 MEETUP 또는 OUTING인 약속·나들이는 요청한 활동마다 한 곳씩, 하루 1~3곳의 간단한 일정으로 만드세요. 식사와 카페만 요청하면 음식점 한 곳과 카페 한 곳으로 충분하며 다른 관광 활동을 덧붙이지 마세요. 가까운 후보를 같은 날에 두고 요청한 관심사와 식사·휴식을 반영하세요. 전체 일정에서 같은 ref는 한 번만 넣으세요. 맞는 장소가 없는 날은 그 날 배열만 비우세요. title은 콜론이나 필드명 없이 자연스러운 한국어 제목으로 짧게 작성하고 고유명사는 원문을 유지하세요. 경로, 소요시간, 가격, 영업시간, 예약은 확정하지 마세요.';
@@ -257,18 +295,7 @@ function validateModelResult(input, candidates, output) {
     return placeIds.length ? { placeIds } : undefined;
   }
   if (input.feature === 'GROUP_DRAFT') {
-    const result = {};
-    for (const [field, limit] of Object.entries(groupLimits)) {
-      const required = field === 'name' || field === 'introduction';
-      if (!required && output[field] === undefined) continue;
-      const text = cleanText(output[field], limit, required);
-      if (text === null) throw invalidModel();
-      const value = field === 'name' ? text.replace(/^[:：]+\s*/u, '') : text;
-      if (required && !value) throw invalidModel();
-      if (value && !validDraftLanguage(value, input, field === 'name')) throw invalidModel();
-      if (value && (field !== 'joinGuide' || !unconfirmedJoinRequirements.test(value))) result[field] = value;
-    }
-    return result;
+    return validateGroupDraft(input, output);
   }
 
   if (!Array.isArray(output.days)) throw invalidModel();
@@ -506,7 +533,12 @@ export function createPlanningAiHandler({
       catch (error) {
         if (!['CHAT_SUMMARY', 'TRIP_DRAFT', 'GROUP_DRAFT'].includes(input.feature) || error?.code !== 'INVALID_MODEL_RESULT' || signal.aborted) throw error;
         if (input.feature === 'CHAT_SUMMARY' && verifyScopedInput) verifyScopedInput(input, request);
-        result = await generate(input, candidates, signal, true);
+        try { result = await generate(input, candidates, signal, true); }
+        catch (correctionError) {
+          const recovered = input.feature === 'GROUP_DRAFT' && (error.recoverableGroupDraft ?? correctionError?.recoverableGroupDraft);
+          if (!recovered) throw correctionError;
+          result = recovered;
+        }
       }
       if (input.feature === 'TRIP_DRAFT' && result) {
         const empty = result.days.filter(day => !day.placeIds.length);

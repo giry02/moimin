@@ -186,7 +186,7 @@ test('Korean draft corrects unexpected English titles and Japanese phrases witho
   assert.equal(app.calls.length, 2);
 });
 
-test('Korean draft preserves a requested foreign title or original proper name but rejects an invented Japanese clause', async t => {
+test('Korean draft preserves a requested foreign title or original proper name and omits an invented Japanese clause', async t => {
   const result = { name: 'Cafe Explorer', introduction: '조용한 카페를 찾아 함께 이야기해요.', firstActivityIdea: '함께 방문할 카페 후보를 정해요.' };
   let mode = 'named';
   const app = await serve(t, () => response(mode === 'mixed' ? { ...result, firstActivityIdea: '서울의隠れた 카페를 찾아요.' } : result));
@@ -198,9 +198,41 @@ test('Korean draft preserves a requested foreign title or original proper name b
   assert.deepEqual((await englishTitle.json()).result, result);
   mode = 'mixed';
   const mixed = await app.post({ ...groupRequest, prompt: 'Cafe Explorer 모임을 만들어줘' });
-  assert.equal(mixed.status, 502);
-  assert.deepEqual(await mixed.json(), { error: 'INVALID_MODEL_RESULT' });
+  assert.equal(mixed.status, 200);
+  assert.deepEqual((await mixed.json()).result, { name: result.name, introduction: result.introduction });
   assert.equal(app.calls.length, 4);
+});
+
+test('group draft keeps a valid Korean introduction and safe fields after a repeated foreign title and mixed optional copy', async t => {
+  const exact = { ...groupRequest, region: '서울', prompt: '서울에서 친구들과 조용한 카페 탐방 모임을 만들고 싶어요', topics: ['SOCIAL'] };
+  const intro = '친구들과 조용한 카페를 함께 탐방해요.';
+  const app = await serve(t, () => response({ name: 'Cafe Explorer', introduction: intro,
+    welcome: '반가워요!', joinGuide: 789, firstActivityIdea: '서울의隠れた 카페를 찾아가는 것입니다.' }));
+  const actual = await app.post(exact);
+  assert.equal(actual.status, 200);
+  assert.deepEqual((await actual.json()).result, { name: '서울에서 친구들과 조용한 카페 탐방 모임', introduction: intro, welcome: '반가워요!' });
+  assert.equal(app.calls.length, 2);
+});
+
+test('group draft salvages the first valid introduction if its single correction has an upstream outage', async t => {
+  const prompt = '모임 이름은 "Cafe Explorer"로 해줘. 조용한 카페를 탐방해요.';
+  const intro = '새로운 카페에서 편안한 시간을 보내요.';
+  let calls = 0;
+  const app = await serve(t, () => ++calls === 1
+    ? response({ name: null, introduction: intro, welcome: { text: '잘못된 형식' }, firstActivityIdea: '다음 카페 후보를 정해요.' })
+    : new Response(null, { status: 503 }));
+  const actual = await app.post({ ...groupRequest, prompt });
+  assert.equal(actual.status, 200);
+  assert.deepEqual((await actual.json()).result, { name: 'Cafe Explorer', introduction: intro, firstActivityIdea: '다음 카페 후보를 정해요.' });
+  assert.equal(app.calls.length, 2);
+});
+
+test('group draft rejects a malformed or foreign introduction even if every other field is usable', async t => {
+  const app = await serve(t, () => response({ name: '카페 모임', introduction: '함께隠れた 카페를 찾아요.', welcome: '반가워요.' }));
+  const actual = await app.post(groupRequest);
+  assert.equal(actual.status, 502);
+  assert.deepEqual(await actual.json(), { error: 'INVALID_MODEL_RESULT' });
+  assert.equal(app.calls.length, 2);
 });
 
 test('Korean appointment and trip title is corrected while the selected real places are preserved', async t => {
