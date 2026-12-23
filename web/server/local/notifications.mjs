@@ -205,6 +205,21 @@ export function createLocalNotifications(db, options = {}) {
     'JOIN entries e ON e.id=t.entry',readableEntry,
     "AND t.id=? AND t.expires>? AND d.uid=p.uid AND d.installation=? AND d.provider='ANDROID'",
   ].join(' '));
+  function lookupAndroidTarget(uid,target,installation) {
+    const lookup=()=>openAndroidTarget.get(uid,target,clock(),installation);
+    const unexpected=error=>![error?.status,error?.statusCode].some(status=>Number.isInteger(status)&&status>=400&&status<500)
+      && !['SQLITE_AUTH','SQLITE_PERM','UNAUTHORIZED','FORBIDDEN'].includes(error?.code);
+    const failure=()=>Object.assign(new Error('Moimin notification open lookup failed.'),{code:'PUSH_OPEN_READ'});
+    try { return lookup(); }
+    catch(error) {
+      if(!options.cloud || !unexpected(error)) throw error;
+      options.onError?.(failure());
+      // A remote read can lose its stream. Retry only the same authorized
+      // lookup once, with a fresh clock so expired targets cannot be reopened.
+      try { return lookup(); }
+      catch(retryError) { if(!unexpected(retryError)) throw retryError; throw failure(); }
+    }
+  }
   let closed = false;
   let pending;
   let signer;
@@ -273,7 +288,7 @@ export function createLocalNotifications(db, options = {}) {
       }
       if (name === 'moimin_android_push_open') {
         check(typeof body.p_target === 'string' && uuid.test(body.p_target));
-        const entry = openAndroidTarget.get(uid,body.p_target,clock(),installation);
+        const entry = lookupAndroidTarget(uid,body.p_target,installation);
         check(entry,404,'push-target-not-found');
         return { groupId:entry.gid,activityId:entry.aid,entryId:entry.id,notice:entry.kind==='posts',
           ...(entry.kind==='posts'?{ title:entry.title,body:entry.body }:{}) };

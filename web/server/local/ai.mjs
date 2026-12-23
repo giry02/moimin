@@ -106,6 +106,7 @@ export function createAccountAi(db, auth, groups, { origin, readPlaces, cloud = 
     fetchImpl: config.fetchImpl, timeoutMs: config.timeoutMs,
     maxConcurrent: 2, enableLocalChatSummary: chatEnabled,
     verifyScopedInput: verify, prepareGroupCandidates: publicCandidates,
+    onDiagnostic: cloud ? diagnostic => console.warn('[planning-ai]', JSON.stringify(diagnostic)) : undefined,
   });
   return { handle, provider, chatEnabled, roomGenerate: roomEnabled ? structuredGenerate : undefined, timeoutMs: config.timeoutMs };
 }

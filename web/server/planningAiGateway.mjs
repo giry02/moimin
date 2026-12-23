@@ -158,7 +158,7 @@ function validateGroupDraft(input, output) {
   }
   if (needsCorrection) {
     const error = invalidModel();
-    error.recoverableGroupDraft = result;
+    error.recoverableDraft = result;
     throw error;
   }
   return result;
@@ -323,8 +323,17 @@ function validateModelResult(input, candidates, output) {
       day.placeIds = completeSingleMeeting(input, candidates, day.placeIds);
     }
   }
-  if (!title || !validDraftLanguage(title, input, true, candidates)) throw invalidModel();
-  return days.some(day => day.placeIds.length) ? { title, days } : undefined;
+  const hasPlaces = days.some(day => day.placeIds.length);
+  if (!title || !validDraftLanguage(title, input, true, candidates)) {
+    if (!hasPlaces) throw invalidModel();
+    const purpose = input.conditions.purpose;
+    const label = purpose === 'TRIP' ? `${input.dayCount}일 여행` : purpose === 'OUTING' ? '나들이' : '약속';
+    const region = input.region.slice(0, 79 - label.length).replace(/[\ud800-\udbff]$/u, '').trim();
+    const error = invalidModel();
+    error.recoverableDraft = { title: `${region} ${label}`.trim(), days };
+    throw error;
+  }
+  return hasPlaces ? { title, days } : undefined;
 }
 
 async function readRequest(request, maximum = requestLimit) {
@@ -440,7 +449,10 @@ export function createStructuredModelClient({
       if (!upstream.ok) {
         if (upstream.body) void upstream.body.cancel().catch(() => {});
         if (cloudflare && upstream.status === 429) throw new PlanningError(429, 'MODEL_BUSY');
-        throw new PlanningError(502, 'MODEL_UNAVAILABLE');
+        const error = new PlanningError(502, 'MODEL_UNAVAILABLE');
+        error.upstreamStatus = upstream.status;
+        error.retryableProvider = cloudflare && [500, 502, 503, 504].includes(upstream.status);
+        throw error;
       }
       completion = await readModelJson(upstream);
     } catch (error) {
@@ -468,7 +480,7 @@ export function createStructuredModelClient({
 export function createPlanningAiHandler({
   catalog, modelUrl, model = 'spotlog-local', apiKey, allowedOrigin, timeoutMs = 40_000, maxConcurrent = 1, fetchImpl = fetch,
   enableLocalChatSummary = false, verifyScopedInput, prepareGroupCandidates, provider = 'openai-compatible',
-  allowGeminiDevelopment = false, structuredGenerate,
+  allowGeminiDevelopment = false, structuredGenerate, onDiagnostic,
 }) {
   const index = catalogIndex(catalog);
   const origin = allowedOrigin ? new URL(allowedOrigin).origin : undefined;
@@ -494,7 +506,7 @@ export function createPlanningAiHandler({
     const path = new URL(request.url, 'http://localhost').pathname;
     const chat = enableLocalChatSummary && path === '/api/chat-ai';
     if (path !== apiRoute && !chat) return false;
-    let started = false;
+    let started = false, feature;
     const disconnected = new AbortController();
     const cancel = () => { if (!response.writableEnded) disconnected.abort(); };
     response.once('close', cancel);
@@ -512,6 +524,7 @@ export function createPlanningAiHandler({
         catch (error) { throw new PlanningError(error.status || 400, error.message || 'INVALID_CHAT_REQUEST'); }
         if (verifyScopedInput) verifyScopedInput(input, request);
       } else input = normalizeRequest(body);
+      feature = input.feature;
       if (input.groups && prepareGroupCandidates) {
         input.groups = prepareGroupCandidates(input.groups, request);
         if (!input.groups.length) throw new PlanningError(422, 'NO_CURRENT_PUBLIC_GROUPS');
@@ -531,12 +544,16 @@ export function createPlanningAiHandler({
       let result;
       try { result = await generate(input, candidates, signal); }
       catch (error) {
-        if (!['CHAT_SUMMARY', 'TRIP_DRAFT', 'GROUP_DRAFT'].includes(input.feature) || error?.code !== 'INVALID_MODEL_RESULT' || signal.aborted) throw error;
+        const correction = error?.code === 'INVALID_MODEL_RESULT' && ['CHAT_SUMMARY', 'TRIP_DRAFT', 'GROUP_DRAFT'].includes(feature);
+        const retryProvider = error?.retryableProvider && ['TRIP_DRAFT', 'GROUP_DRAFT'].includes(feature);
+        if ((!correction && !retryProvider) || signal.aborted) throw error;
+        onDiagnostic?.({ feature, stage: 'retry', code: error.code, upstreamStatus: error.upstreamStatus });
         if (input.feature === 'CHAT_SUMMARY' && verifyScopedInput) verifyScopedInput(input, request);
-        try { result = await generate(input, candidates, signal, true); }
+        try { result = await generate(input, candidates, signal, correction); }
         catch (correctionError) {
-          const recovered = input.feature === 'GROUP_DRAFT' && (error.recoverableGroupDraft ?? correctionError?.recoverableGroupDraft);
+          const recovered = ['GROUP_DRAFT', 'TRIP_DRAFT'].includes(feature) && (error.recoverableDraft ?? correctionError?.recoverableDraft);
           if (!recovered) throw correctionError;
+          onDiagnostic?.({ feature, stage: 'recovered', code: correctionError?.code, upstreamStatus: correctionError?.upstreamStatus });
           result = recovered;
         }
       }
@@ -546,7 +563,7 @@ export function createPlanningAiHandler({
         const unused = candidates.filter(place => !used.has(place.id));
         if (empty.length && unused.length) {
           // Ask for additional real suggestions with a disjoint catalog, preserving existing DAY choices.
-          const extra = await generate({ ...input, dayCount: empty.length, skipMeetingCompletion: true }, unused, signal).catch(() => undefined);
+          const extra = await generate({ ...input, dayCount: empty.length, skipMeetingCompletion: true }, unused, signal).catch(error => error?.recoverableDraft);
           if (extra) empty.forEach((day, i) => { day.placeIds = extra.days[i].placeIds; });
         }
       }
@@ -556,6 +573,7 @@ export function createPlanningAiHandler({
         status: result ? 'READY' : 'INSUFFICIENT_DATA', ...(result && { result }) });
     } catch (error) {
       const known = error instanceof PlanningError || error?.status === 401 || error?.status === 403 || error?.status === 409;
+      if (feature && (!known || error.status >= 500)) onDiagnostic?.({ feature, stage: 'failed', code: known ? error.code : 'INTERNAL_ERROR', upstreamStatus: error?.upstreamStatus });
       reply(response, known ? error.status : 500, { error: known ? error.code : 'INTERNAL_ERROR' });
     } finally {
       response.off('close', cancel);

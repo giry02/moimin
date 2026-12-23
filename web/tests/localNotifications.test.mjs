@@ -398,3 +398,53 @@ test('cloud FCM recovers an unavailable target row and a failed target read with
     groupId:gid,activityId:aid,entryId:entry,notice:false,
   });
 });
+
+test('cloud FCM open retries one unexpected target read, retaining installation, expiry and authorization checks',async t=>{
+  let now=Date.now(),reads=0,failures=0,authFailure=false,advanceClock=false;
+  const errors=[];
+  const {db,notifications,owner,member,action}=await setup(t,{cloud:true,now:()=>now,onError:error=>errors.push({code:error.code,message:error.message})},database=>({
+    exec:sql=>database.exec(sql),
+    prepare(sql){
+      const statement=database.prepare(sql);
+      if(!sql.includes('FROM moimin_android_push_targets t JOIN moimin_push_devices')) return statement;
+      return {get(...args){
+        reads++;
+        if(authFailure) throw Object.assign(new Error('Fixture authorization error'),{status:403});
+        if(failures>0){failures--;if(advanceClock)now+=2;throw new Error('Private database fault detail');}
+        return statement.get(...args);
+      }};
+    },
+  }));
+  const entry=randomUUID(),device=randomUUID(),pointer=randomUUID(),installation=randomUUID();
+  action(owner,'send',{id:entry,activityId:aid,body:'푸시 비공개 원문'});
+  db.prepare('INSERT INTO moimin_push_devices(id,uid,endpoint,public_key,muted,updated,provider,installation) VALUES(?,?,?,?,?,?,?,?)')
+    .run(device,member.id,'fixture-private-device','fixture-project','[]',now,'ANDROID',installation);
+  db.prepare('INSERT INTO moimin_android_push_targets VALUES(?,?,?,?)').run(pointer,device,entry,now+60_000);
+  const open={p_installation_id:installation,p_target:pointer};
+  failures=1;
+  assert.deepEqual(notifications.request('moimin_android_push_open',open,member.id),{groupId:gid,activityId:aid,entryId:entry,notice:false});
+  assert.equal(reads,2);
+  assert.deepEqual(errors,[{code:'PUSH_OPEN_READ',message:'Moimin notification open lookup failed.'}]);
+  for(const [input,actor] of [[{...open,p_target:randomUUID()},member.id],[{...open,p_installation_id:randomUUID()},member.id],[open,owner.id]]){
+    const before=reads;
+    assert.throws(()=>notifications.request('moimin_android_push_open',input,actor),{status:404});
+    assert.equal(reads,before+1,'normal missing/unauthorized target has no retry');
+  }
+  const before=reads;
+  assert.throws(()=>notifications.request('moimin_android_push_open',open,''),{status:401});
+  assert.throws(()=>notifications.request('moimin_android_push_open',{...open,p_target:'invalid'},member.id),{status:400});
+  assert.equal(reads,before);
+  authFailure=true;
+  assert.throws(()=>notifications.request('moimin_android_push_open',open,member.id),{status:403});
+  assert.equal(reads,before+1);
+  authFailure=false;failures=2;
+  assert.throws(()=>notifications.request('moimin_android_push_open',open,member.id),{code:'PUSH_OPEN_READ',message:'Moimin notification open lookup failed.'});
+  assert.equal(reads,before+3,'repeated failures make at most two reads');
+  assert.equal(errors.length,2);
+  db.prepare('UPDATE moimin_android_push_targets SET expires=? WHERE id=?').run(now+1,pointer);
+  advanceClock=true;failures=1;
+  assert.throws(()=>notifications.request('moimin_android_push_open',open,member.id),{status:404});
+  assert.equal(reads,before+5,'expiry is checked again at the retry clock');
+  assert.equal(errors.length,3);
+  assert.ok(errors.every(row=>row.code==='PUSH_OPEN_READ'&&!row.message.includes('Private database fault detail')));
+});

@@ -244,6 +244,56 @@ test('Korean appointment and trip title is corrected while the selected real pla
   assert.equal(app.calls.length, 2);
 });
 
+test('a nearby appointment preserves validated meal and cafe IDs after repeated foreign titles', async t => {
+  const catalog = [
+    { id: 'meal', kind: 'FOOD', name: '기후', area: '서울 성동구' },
+    { id: 'coffee', kind: 'CAFE', name: '텍스쳐성수', area: '서울 성동구' },
+  ];
+  const app = await serve(t, () => response({ title: 'When in Seoul', days: [[1, 2]] }), { catalog });
+  const actual = await app.post({ ...tripRequest, prompt: '서울숲 근처 저녁 식사하고 카페에 갈 약속을 만들어줘', region: '서울 성동구',
+    dayCount: 1, eligiblePlaceIds: ['meal', 'coffee'], conditions: { purpose: 'MEETUP', topics: ['FOOD', 'CAFE'] } });
+  assert.equal(actual.status, 200);
+  assert.deepEqual((await actual.json()).result, { title: '서울 성동구 약속', days: [{ day: 1, placeIds: ['meal', 'coffee'] }] });
+  assert.equal(app.calls.length, 2);
+});
+
+test('trip correction preserves already validated distinct DAY places when the second model call fails', async t => {
+  let calls = 0;
+  const app = await serve(t, () => ++calls === 1 ? response({ title: '', days: [[1], [2]] }) : new Response(null, { status: 503 }));
+  const actual = await app.post(tripRequest);
+  assert.equal(actual.status, 200);
+  assert.deepEqual((await actual.json()).result, { title: '부산 2일 여행', days: [{ day: 1, placeIds: ['busan-coffee'] }, { day: 2, placeIds: ['busan-park'] }] });
+  assert.equal(app.calls.length, 2);
+});
+
+test('Workers AI draft retries a transient upstream server error once without exposing the prompt in diagnostics', async t => {
+  const diagnostics = [];
+  let calls = 0;
+  const app = await serve(t, () => ++calls === 1 ? new Response(null, { status: 502 })
+    : Response.json({ success: true, result: { finish_reason: 'stop', response: { title: '부산 바다 여행', days: [[1], [2]] } } }),
+  { provider: 'cloudflare-workers-ai', model: cloudflareWorkersAiModel, modelUrl: cloudflareWorkersAiEndpoint('a'.repeat(32)), onDiagnostic: row => diagnostics.push(row) });
+  const actual = await app.post(tripRequest);
+  assert.equal(actual.status, 200);
+  assert.deepEqual((await actual.json()).result, { title: '부산 바다 여행', days: [{ day: 1, placeIds: ['busan-coffee'] }, { day: 2, placeIds: ['busan-park'] }] });
+  assert.equal(app.calls.length, 2);
+  assert.deepEqual(app.calls[0].body, app.calls[1].body);
+  assert.deepEqual(diagnostics, [{ feature: 'TRIP_DRAFT', stage: 'retry', code: 'MODEL_UNAVAILABLE', upstreamStatus: 502 }]);
+});
+
+test('Workers AI draft retry remains bounded and does not retry rate limits or authentication failures', async t => {
+  let providerStatus = 503;
+  const app = await serve(t, () => new Response(null, { status: providerStatus }),
+    { provider: 'cloudflare-workers-ai', model: cloudflareWorkersAiModel, modelUrl: cloudflareWorkersAiEndpoint('a'.repeat(32)) });
+  assert.equal((await app.post(groupRequest)).status, 502);
+  assert.equal(app.calls.length, 2);
+  providerStatus = 429;
+  assert.equal((await app.post(tripRequest)).status, 429);
+  assert.equal(app.calls.length, 3);
+  providerStatus = 401;
+  assert.equal((await app.post(groupRequest)).status, 502);
+  assert.equal(app.calls.length, 4);
+});
+
 test('trip returns exact numbered days with current place IDs and preserves model visit order', async t => {
   const app = await serve(t, ({ messages }) => {
     const data = JSON.parse(messages[1].content);
