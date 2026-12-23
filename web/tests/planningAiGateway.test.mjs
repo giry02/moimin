@@ -244,6 +244,22 @@ test('Korean appointment and trip title is corrected while the selected real pla
   assert.equal(app.calls.length, 2);
 });
 
+test('a multi-day travel title describes the whole journey and preserves an explicitly requested name', async t => {
+  let modelTitle = '부산 여행 2일차';
+  const app = await serve(t, () => response({ title: modelTitle, days: [[1], [2]] }));
+  const expectedDays = [{ day: 1, placeIds: ['busan-coffee'] }, { day: 2, placeIds: ['busan-park'] }];
+  for (modelTitle of ['부산 여행 2일차', '부산 여행2일차!']) {
+    const generated = await app.post(tripRequest);
+    assert.equal(generated.status, 200);
+    assert.deepEqual((await generated.json()).result, { title: '부산 여행 2일', days: expectedDays });
+  }
+  modelTitle = '부산 여행 2일차';
+  const named = await app.post({ ...tripRequest, prompt: `${prompt} 이름은 "부산 여행 2일차"로 해줘.` });
+  assert.equal(named.status, 200);
+  assert.deepEqual((await named.json()).result, { title: '부산 여행 2일차', days: expectedDays });
+  assert.equal(app.calls.length, 3);
+});
+
 test('a nearby appointment preserves validated meal and cafe IDs after repeated foreign titles', async t => {
   const catalog = [
     { id: 'meal', kind: 'FOOD', name: '기후', area: '서울 성동구' },

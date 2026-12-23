@@ -200,7 +200,12 @@ export function createLocalNotifications(db, options = {}) {
   ].join(' '));
   const pruneTargets = db.prepare('DELETE FROM moimin_android_push_targets WHERE expires<=?');
   const openAndroidTarget = db.prepare([
-    "SELECT e.id,e.gid,e.aid,e.kind,json_extract(e.payload,'$.title') title,json_extract(e.payload,'$.body') body",
+    "SELECT e.id,e.gid,e.aid,e.kind,json_extract(e.payload,'$.title') title,json_extract(e.payload,'$.body') body,",
+    "json_extract(e.payload,'$.createdAt') createdAt, CASE WHEN NOT EXISTS(SELECT 1 FROM people sender WHERE sender.gid=e.gid AND sender.uid=e.author AND sender.status='BLOCKED')",
+    "AND (e.kind='posts' AND json_extract(e.payload,'$.category')='NOTICE' OR e.kind='messages' AND (",
+    'EXISTS(SELECT 1 FROM mention_refs m WHERE m.entry=e.id AND m.uid=p.uid)',
+    "OR EXISTS(SELECT 1 FROM entries original WHERE original.id=json_extract(e.payload,'$.replyToMessageId') AND original.author=p.uid AND original.kind='messages' AND original.gid=e.gid AND original.aid=e.aid)))",
+    'THEN 1 ELSE 0 END AS alertEligible',
     'FROM moimin_android_push_targets t JOIN moimin_push_devices d ON d.id=t.device',
     'JOIN entries e ON e.id=t.entry',readableEntry,
     "AND t.id=? AND t.expires>? AND d.uid=p.uid AND d.installation=? AND d.provider='ANDROID'",
@@ -234,6 +239,26 @@ export function createLocalNotifications(db, options = {}) {
     } catch (error) {
       db.exec('ROLLBACK');
       throw error;
+    }
+  }
+
+  function markOpenedAlert(entry,uid,target,installation) {
+    if(!entry.alertEligible) return false;
+    try {
+      return transaction(()=>{
+        const at=clock();
+        const current=openAndroidTarget.get(uid,target,at,installation);
+        if(!current?.alertEligible || typeof current.createdAt!=='string' || current.createdAt<new Date(at-alertWindow).toISOString() || current.createdAt>new Date(at).toISOString()) return false;
+        const room=current.aid?'activity:'+current.aid:'group:'+current.gid;
+        const source=current.kind==='posts'?'notice':'message';
+        const {changes}=insertRead.run(at,uid,current.id,room,source);
+        if(changes) trimReads.run(uid,uid);
+        return changes>0;
+      });
+    } catch {
+      // Marking a read is optional for opening the already authorized target.
+      options.onError?.(Object.assign(new Error('Moimin notification open read marking failed.'),{code:'PUSH_OPEN_MARK'}));
+      return false;
     }
   }
 
@@ -290,7 +315,9 @@ export function createLocalNotifications(db, options = {}) {
         check(typeof body.p_target === 'string' && uuid.test(body.p_target));
         const entry = lookupAndroidTarget(uid,body.p_target,installation);
         check(entry,404,'push-target-not-found');
+        const alertRead=markOpenedAlert(entry,uid,body.p_target,installation);
         return { groupId:entry.gid,activityId:entry.aid,entryId:entry.id,notice:entry.kind==='posts',
+          ...(alertRead?{alertRead:true}:{}),
           ...(entry.kind==='posts'?{ title:entry.title,body:entry.body }:{}) };
       }
       check(android,503,'FCM_NOT_CONFIGURED');

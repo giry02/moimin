@@ -536,17 +536,24 @@ export function createLocalApi(options={}) {
     check((auth.actor(req)?.id||'')===uid,401,'ACCOUNT_CHANGED');
     if (handlesNotification) {
       const result=notifications.request(name,data,uid);
-      if (name === 'moimin_alert_mark_read') {
-        if(cloud)runtime.record({kind:'alert-read'},uid);
-        else for (const stream of streams) {
-          if (stream.uid === uid && auth.actor(stream.req)?.id === uid) {
-            if (!stream.res.write('data: {"kind":"alert-read"}\n\n')) {
-              stream.res.end();
-              streams.delete(stream);
+      const markedPushAlert=name==='moimin_android_push_open' && result.alertRead===true;
+      if (name === 'moimin_alert_mark_read' || markedPushAlert) {
+        try {
+          if(cloud)runtime.record({kind:'alert-read'},uid);
+          else for (const stream of streams) {
+            if (stream.uid === uid && auth.actor(stream.req)?.id === uid) {
+              if (!stream.res.write('data: {"kind":"alert-read"}\n\n')) {
+                stream.res.end();
+                streams.delete(stream);
+              }
             }
           }
+        } catch(error) {
+          if(!markedPushAlert) throw error;
+          options.onError?.(Object.assign(new Error('Moimin notification open read event failed.'),{code:'PUSH_OPEN_EVENT'}));
         }
       }
+      if(markedPushAlert) delete result.alertRead;
       res.end(JSON.stringify(result));
       return;
     }

@@ -220,6 +220,11 @@ test('local notification RPCs require matching sessions and signal only the read
   command(owner,'approve',{ userId:member.id });
   const message=randomUUID();
   command(owner,'send',{ id:message,body:'모임에서 만나기로 했어요.' });
+  const notice='push-read-notice',device=randomUUID(),pointer=randomUUID(),installation=randomUUID();
+  command(owner,'post',{id:notice,category:'NOTICE',title:'모임 공지',body:'확인해 주세요.'});
+  api.db.prepare('INSERT INTO moimin_push_devices(id,uid,endpoint,public_key,muted,updated,provider,installation) VALUES(?,?,?,?,?,?,?,?)')
+    .run(device,member.id,'fixture-push-endpoint','fixture-project','[]',Date.now(),'ANDROID',installation);
+  api.db.prepare('INSERT INTO moimin_android_push_targets VALUES(?,?,?,?)').run(pointer,device,notice,Date.now()+60_000);
   const marker=alertId(member.id,'message',room,message);
   const mark={ p_alert_ids:[marker] };
   assert.equal((await send('rpc/moimin_alert_mark_read',mark)).status,401);
@@ -234,10 +239,16 @@ test('local notification RPCs require matching sessions and signal only the read
     const marked=await send('rpc/moimin_alert_mark_read',mark,reader.cookie,reader.id);
     assert.equal(marked.status,200);
     assert.match(new TextDecoder().decode((await sameAccount.read()).value),/"kind":"alert-read"/);
-    const denied=await Promise.race([otherAccount.read().then(()=>false),new Promise(resolve=>setTimeout(()=>resolve(true),30))]);
-    assert.equal(denied,true);
     const listed=await send('rpc/moimin_alert_reads',{},otherDevice.cookie,reader.id);
     assert.deepEqual(await listed.json(),[marker]);
+    const opened=await send('rpc/moimin_android_push_open',{p_installation_id:installation,p_target:pointer},reader.cookie,reader.id);
+    assert.equal(opened.status,200);
+    assert.deepEqual(await opened.json(),{groupId:gid,activityId:'',entryId:notice,notice:true,title:'모임 공지',body:'확인해 주세요.'});
+    assert.match(new TextDecoder().decode((await sameAccount.read()).value),/"kind":"alert-read"/);
+    const denied=await Promise.race([otherAccount.read().then(()=>false),new Promise(resolve=>setTimeout(()=>resolve(true),30))]);
+    assert.equal(denied,true);
+    const afterPush=await send('rpc/moimin_alert_reads',{},otherDevice.cookie,reader.id);
+    assert.deepEqual(new Set(await afterPush.json()),new Set([marker,alertId(member.id,'notice',room,notice)]));
   } finally {
     await Promise.all([sameAccount.cancel(),otherAccount.cancel()]);
   }
@@ -306,6 +317,7 @@ test('FCM sends per-install generic data, ACL checks the opaque exact-room targe
   assert.deepEqual(notifications.request('moimin_android_push_open',open,member.id),{
     groupId:gid,activityId:aid,entryId:first,notice:false,
   });
+  assert.deepEqual(notifications.request('moimin_alert_reads',{},member.id),[]);
   assert.throws(()=>notifications.request('moimin_android_push_open',open,owner.id),{status:404});
   assert.throws(()=>notifications.request('moimin_android_push_open',{...open,p_installation_id:randomUUID()},member.id),{status:404});
   const notice={id:'private-fcm-notice',activityId:aid,title:'독서실',body:'비공개 공지예요.',category:'NOTICE'};
@@ -313,8 +325,9 @@ test('FCM sends per-install generic data, ACL checks the opaque exact-room targe
   await notifications.kick();
   assert.deepEqual(calls,['authorize','send','send']);
   assert.deepEqual(notifications.request('moimin_android_push_open',{...open,p_target:responses[1].data.target},member.id),{
-    groupId:gid,activityId:aid,entryId:notice.id,notice:true,title:notice.title,body:notice.body,
+    groupId:gid,activityId:aid,entryId:notice.id,notice:true,title:notice.title,body:notice.body,alertRead:true,
   });
+  assert.deepEqual(notifications.request('moimin_alert_reads',{},member.id),[alertId(member.id,'notice',noticeRoom,notice.id)]);
   const discarded=randomUUID();
   action(owner,'send',{id:discarded,activityId:aid,body:'휴지통 이동 후에는 전달 금지'});
   db.prepare("UPDATE clubs SET profile=json_set(profile,'$.temporaryRoom.disposition','TRASH') WHERE id=?").run(gid);
@@ -447,4 +460,97 @@ test('cloud FCM open retries one unexpected target read, retaining installation,
   assert.equal(reads,before+5,'expiry is checked again at the retry clock');
   assert.equal(errors.length,3);
   assert.ok(errors.every(row=>row.code==='PUSH_OPEN_READ'&&!row.message.includes('Private database fault detail')));
+});
+
+test('Android push open marks only feed-eligible notice, mention and same-room reply, atomically and without blocking navigation',async t=>{
+  let failTrim=false;
+  const errors=[];
+  const {db,notifications,owner,member,pending,action}=await setup(t,{onError:error=>errors.push({code:error.code,message:error.message})},database=>({
+    exec:sql=>database.exec(sql),
+    prepare(sql){
+      const statement=database.prepare(sql);
+      if(!sql.startsWith('DELETE FROM moimin_alert_reads WHERE uid=? AND entry IN(')) return statement;
+      return {run(...args){if(failTrim)throw new Error('private read-write failure');return statement.run(...args);}};
+    },
+  }));
+  const normal=randomUUID(),mention=randomUUID(),original=randomUUID(),reply=randomUUID(),crossOriginal=randomUUID(),crossReply=randomUUID(),blocked=randomUUID(),old=randomUUID(),notice='read-notice';
+  const tag='@member';
+  const tagged=(id,activityId)=>({id,body:tag+' 확인',...(activityId?{activityId}:{}),mentions:[{groupId:gid,roomId:activityId?noticeRoom:room,userId:member.id,text:tag,start:0,end:tag.length}]});
+  await action(owner,'send',{id:normal,body:'일반 모임 대화'});
+  await action(owner,'send',tagged(mention));
+  await action(member,'send',{id:original,activityId:aid,body:'약속 원문'});
+  await action(owner,'send',{id:reply,activityId:aid,body:'약속 답장',replyTo:original});
+  await action(owner,'post',{id:notice,category:'NOTICE',title:'공지',body:'준비물 확인',activityId:aid});
+  await action(member,'send',{id:crossOriginal,body:'모임 원문'});
+  await action(owner,'send',{id:crossReply,activityId:aid,body:'다른 방의 일반 대화'});
+  db.prepare("UPDATE entries SET payload=json_set(payload,'$.replyToMessageId',?) WHERE id=?").run(crossOriginal,crossReply);
+  await action(owner,'approve',{userId:pending.id});
+  await action(pending,'send',tagged(blocked));
+  await action(owner,'block',{userId:pending.id});
+  await action(owner,'send',tagged(old));
+  db.prepare("UPDATE entries SET payload=json_set(payload,'$.createdAt',?) WHERE id=?").run(new Date(Date.now()-91*86400000).toISOString(),old);
+  const device=randomUUID(),installation=randomUUID(),pointers=new Map();
+  db.prepare('INSERT INTO moimin_push_devices(id,uid,endpoint,public_key,muted,updated,provider,installation) VALUES(?,?,?,?,?,?,?,?)')
+    .run(device,member.id,'fixture-private-device','fixture-project','[]',Date.now(),'ANDROID',installation);
+  for(const id of [normal,mention,reply,notice,crossReply,blocked,old]){
+    const pointer=randomUUID();pointers.set(id,pointer);
+    db.prepare('INSERT INTO moimin_android_push_targets VALUES(?,?,?,?)').run(pointer,device,id,Date.now()+60_000);
+  }
+  const open=(id,actor=member.id,install=installation)=>notifications.request('moimin_android_push_open',{p_installation_id:install,p_target:pointers.get(id)},actor);
+  const reads=()=>notifications.request('moimin_alert_reads',{},member.id);
+  assert.throws(()=>open(mention,owner.id),{status:404});assert.throws(()=>open(mention,member.id,randomUUID()),{status:404});
+  const present=new Set(notifications.request('moimin_alert_feed',{},member.id).map(item=>item.messageId||item.noticeId));
+  assert.ok([mention,reply,notice].every(id=>present.has(id)));assert.ok([normal,crossReply,blocked,old].every(id=>!present.has(id)));
+  assert.deepEqual(reads(),[]);
+  for(const id of [normal,crossReply,blocked,old]){assert.equal(open(id).entryId,id);assert.equal(open(id).alertRead,undefined);}
+  assert.deepEqual(reads(),[]);
+  failTrim=true;
+  assert.deepEqual(open(mention),{groupId:gid,activityId:'',entryId:mention,notice:false});
+  assert.deepEqual(reads(),[],'mark and trim commit atomically');
+  assert.deepEqual(errors,[{code:'PUSH_OPEN_MARK',message:'Moimin notification open read marking failed.'}]);
+  failTrim=false;
+  assert.equal(open(mention).alertRead,true);assert.equal(open(mention).alertRead,true);
+  assert.equal(open(reply).alertRead,true);assert.equal(open(notice).alertRead,true);
+  assert.deepEqual(new Set(reads()),new Set([alertId(member.id,'message',room,mention),alertId(member.id,'message',noticeRoom,reply),alertId(member.id,'notice',noticeRoom,notice)]));
+  assert.equal(db.prepare('SELECT count(*) n FROM moimin_alert_reads WHERE uid=?').get(member.id).n,3);
+});
+
+test('cloud push open preserves a successful destination if publishing its read event temporarily fails',async t=>{
+  const root=realpathSync(tmpdir()),directory=mkdtempSync(join(root,'moimin-notify-'));
+  const db=new DatabaseSync(join(directory,'data.sqlite'));
+  const prepare=db.prepare.bind(db);let failEvent=false;
+  db.prepare=sql=>{
+    const statement=prepare(sql);
+    if(!sql.startsWith('INSERT INTO cloud_change_journal(')) return statement;
+    const run=statement.run.bind(statement);
+    statement.run=(...args)=>{if(failEvent)throw new Error('private event fault');return run(...args);};
+    return statement;
+  };
+  const errors=[],assets=new Map();
+  const api=createLocalApi({cloud:true,db,directory,mediaStorage:{async put(id,bytes){assets.set(id,Buffer.from(bytes));},async read(id){return assets.get(id)??null;},async remove(id){assets.delete(id);}},onError:error=>errors.push({code:error.code,message:error.message})});
+  await listenLoopback(api.server);
+  t.after(async()=>{await api.close();assert.equal(dirname(realpathSync(directory)),root);rmSync(directory,{recursive:true});});
+  const origin='http://127.0.0.1:'+api.server.address().port,password='sample-'+randomUUID();
+  async function provision(name){return api.auth.provision({email:name+'@example.test',password,displayName:name});}
+  const [owner,member]=await Promise.all(['event-owner','event-member'].map(provision));
+  const action=(actor,p_action,p_data)=>api.groups.command(actor,{p_group_id:gid,p_action,p_data});
+  await action(owner,'publish',group);await action(member,'join',{revision:1,joinMode:'APPROVAL'});await action(owner,'approve',{userId:member.id});
+  const notice='event-read-notice',device=randomUUID(),installation=randomUUID(),pointer=randomUUID();
+  await action(owner,'post',{id:notice,category:'NOTICE',title:'공지',body:'읽어 주세요.'});
+  db.prepare('INSERT INTO moimin_push_devices(id,uid,endpoint,public_key,muted,updated,provider,installation) VALUES(?,?,?,?,?,?,?,?)').run(device,member.id,'fixture-event-device','fixture-project','[]',Date.now(),'ANDROID',installation);
+  db.prepare('INSERT INTO moimin_android_push_targets VALUES(?,?,?,?)').run(pointer,device,notice,Date.now()+60_000);
+  const basic={Origin:origin,'Content-Type':'application/json','X-Requested-With':'Spotlog'};
+  const login=await fetch(origin+'/api/account/email/sign-in',{method:'POST',headers:basic,body:JSON.stringify({email:'event-member@example.test',password})});
+  assert.equal(login.status,200);
+  const headers={...basic,Cookie:login.headers.get('set-cookie').split(';')[0]};
+  const open=()=>fetch(origin+'/api/rpc/moimin_android_push_open',{method:'POST',headers,body:JSON.stringify({p_installation_id:installation,p_target:pointer})});
+  failEvent=true;
+  const first=await open();assert.equal(first.status,200);assert.deepEqual(await first.json(),{groupId:gid,activityId:'',entryId:notice,notice:true,title:'공지',body:'읽어 주세요.'});
+  assert.ok(db.prepare('SELECT 1 FROM moimin_alert_reads WHERE uid=? AND entry=?').get(member.id,notice));
+  assert.deepEqual(errors,[{code:'PUSH_OPEN_EVENT',message:'Moimin notification open read event failed.'}]);
+  failEvent=false;
+  const second=await open();assert.equal(second.status,200);await second.json();
+  const event=db.prepare("SELECT recipient FROM cloud_change_journal WHERE json_extract(payload,'$.kind')='alert-read' ORDER BY seq DESC LIMIT 1").get();
+  assert.equal(event.recipient,member.id);
+  assert.equal(db.prepare('SELECT count(*) n FROM moimin_alert_reads WHERE uid=? AND entry=?').get(member.id,notice).n,1);
 });
