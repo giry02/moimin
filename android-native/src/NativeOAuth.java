@@ -71,7 +71,10 @@ final class NativeOAuth {
             checking=false;hidePending();
             if(NativeAccount.current!=null)return;
             LinearLayout form=app.col();app.pad(form,20,10);
-            form.addView(app.txt("가입 방법을 선택해 주세요.",14,GRAY,false),MATCH,WRAP);
+            String signupGuide=methods.length()==0
+                    ?"가입 약관과 인증 서비스 설정이 완료되면 회원가입할 수 있어요."
+                    :"가입 방법을 선택해 주세요.";
+            form.addView(app.txt(signupGuide,14,GRAY,false),MATCH,WRAP);
             AlertDialog dialog=NativeDialogs.builder(app).setTitle("회원가입").setView(form).setPositiveButton("닫기",null).create();
             for(int i=0;i<PROVIDERS.length;i++){
                 final int selected=i;boolean available=MainActivity.has(methods,PROVIDERS[i]);
@@ -83,7 +86,6 @@ final class NativeOAuth {
             app.gap(form,8);
             TextView email=app.btn("이메일로 회원가입"+(emailReady?"":" · 준비 중"),true,()->{dialog.dismiss();loadEmailSignup();});
             email.setEnabled(emailReady);form.addView(email,MATCH,WRAP);
-            if(methods.length()==0){app.gap(form,10);form.addView(app.txt("가입 약관과 인증 서비스 설정이 완료되면 회원가입할 수 있어요.",13,GRAY,false),MATCH,WRAP);}
             dialog.show();
         },error->{checking=false;hidePending();app.toast("가입 방법을 확인하지 못했어요. 연결 후 다시 시도해 주세요.");});
     }

@@ -48,6 +48,37 @@ test('place answer never describes a nonexistent place using a budget-only sourc
   assert.equal((await service.answer(ranked,new AbortController().signal)).ai.reason, 'INSUFFICIENT_EVIDENCE');
 });
 
+test('venue AI qualifies unverified dining capacity while preserving ranked evidence and references', async () => {
+  const observed = '장소 후보 1과 2는 서울 성동구에서 4명이 식사할 수 있는 장소입니다. 그러나 두 장소 모두 모임 후기 별점, 4명 예약 및 좌석 가능 여부, 1인 이용 금액이 확인되지 않았습니다. 따라서 이 정보들을 확인한 후에 최종 결정하는 것이 좋을 것입니다.';
+  const ranked = {
+    criteria:{issues:[],question:'서울 성동구에서 4명 식사',people:4},
+    candidates:['venue-1','venue-2'].map(id => ({place:{id,name:id},evidence:[],unknowns:['4명 예약·좌석 가능 여부']})),
+    budget:[],
+  };
+  const calls = [];
+  const service = createVenueAnswer({generate:async input => { calls.push(input); return {answer:observed,refs:[1,2]}; }});
+  const signal = new AbortController().signal;
+  const result = await service.answer(ranked,signal);
+  assert.equal(calls.length,1);
+  assert.match(calls[0].instruction,/criteria.people은 검색에 입력한 인원수/);
+  assert.match(calls[0].instruction,/예약과 좌석은 확인이 필요해요/);
+  assert.equal(result.ai.mode,'generated');
+  assert.equal(result.ai.answer,observed.replace('4명이 식사할 수 있는 장소입니다','4명 식사 모임 후보로 볼 수 있습니다'));
+  assert.deepEqual(result.ai.references.map(ref => ref.placeId),['venue-1','venue-2']);
+  assert.strictEqual(result.candidates,ranked.candidates);
+  const verified = {...ranked,candidates:ranked.candidates.map(candidate => ({...candidate,unknowns:[]}))};
+  assert.equal((await service.answer(verified,signal)).ai.answer,observed);
+});
+
+test('venue AI preserves explicit capacity uncertainty', async () => {
+  const answer = '장소 후보 1이 4명이 식사할 수 있는 장소인지 확인해야 합니다. 예약·좌석은 미확인 상태입니다.';
+  const ranked = {criteria:{issues:[],question:'4명 식사',people:4},candidates:[{place:{id:'venue',name:'venue'},evidence:[],unknowns:['4명 예약·좌석 가능 여부']}],budget:[]};
+  const service = createVenueAnswer({generate:async () => ({answer,refs:[1]})});
+  const result = await service.answer(ranked,new AbortController().signal);
+  assert.equal(result.ai.mode,'generated');
+  assert.equal(result.ai.answer,answer);
+});
+
 test('district-scoped appointment drafts include eligible cafes without treating generic meeting verbs as names', () => {
   const cafe = { id:'haeundae-cafe', name:'비비비당', kind:'CAFE', area:'부산 해운대', address:'부산 해운대구 달맞이길 239-16',
     locationVerified:true, lat:35.16249, lng:129.18504, description:'가볼 찻집' };
