@@ -2012,7 +2012,7 @@ final class SharedRooms {
                 }
                 if(tab[0]==1||tab[0]==2)for(JSONObject photo:MainActivity.rows(feed.optJSONArray("media"))){
                     boolean video=photo.optString("kind").equals("VIDEO");
-                    Runnable open=()->{if(video)albumVideoViewer=NativeAlbumVideo.show(a,user,requests,photo.optString("url"),photo.optString("caption"),null);else showPhotos("앨범 사진",new JSONArray().put(photo),null);};
+                    Runnable open=()->{if(video)albumVideoViewer=NativeAlbumVideo.show(a,user,requests,"앨범 영상",photo.optString("url"),photo.optString("caption"),null);else showPhotos("앨범 사진",new JSONArray().put(photo),null);};
                     if(tab[0]==1&&authorId.equals(photo.optString("authorId"))){a.option(records,video?"video":"image",photo.optString("caption",video?"공유 영상":"공유 사진"),stamp(photo),open);count++;}
                     if(tab[0]==2)for(JSONObject comment:MainActivity.rows(photo.optJSONArray("comments")))if(authorId.equals(comment.optString("authorId"))&&!comment.optBoolean("deleted")){a.option(records,"messagecircle",photo.optString("caption","앨범"),comment.optString("body"),open);count++;}
                 }
@@ -2084,7 +2084,7 @@ final class SharedRooms {
                     marker.setMargins(0,0,a.dp(5),a.dp(5));tile.addView(comments,marker);
                     Runnable openComments=()->comments(club,groupId,photo,"album-comment",this::changed,writable);
                     a.tappable(tile,()->{
-                        if(video)albumVideoViewer=NativeAlbumVideo.show(a,user,requests,path,caption,openComments);
+                        if(video)albumVideoViewer=NativeAlbumVideo.show(a,user,requests,"앨범 영상",path,caption,openComments);
                         else showPhotos("앨범 사진",new JSONArray().put(photo),openComments);
                     });
                     row.addView(tile,new LinearLayout.LayoutParams(0,height,1));
@@ -4439,7 +4439,7 @@ final class SharedRooms {
                     records.removeAllViews();int selected=category.getSelectedItemPosition(),count=0;
                     if(selected==0)for(JSONObject media:MainActivity.rows(feed.optJSONArray("media"))){
                         if(!activity.equals(media.optString("activityId")))continue;
-                        boolean video=media.optString("kind").equals("VIDEO");a.option(records,video?"video":"image",media.optString("caption",video?"공유 영상":"공유 사진"),name(club,media.optString("authorId")),()->{dialog.dismiss();if(video)albumVideoViewer=NativeAlbumVideo.show(a,user,requests,media.optString("url"),media.optString("caption"),null);else showPhotos("공유 사진",new JSONArray().put(media),null);});count++;
+                        boolean video=media.optString("kind").equals("VIDEO");a.option(records,video?"video":"image",media.optString("caption",video?"공유 영상":"공유 사진"),name(club,media.optString("authorId")),()->{dialog.dismiss();if(video)albumVideoViewer=NativeAlbumVideo.show(a,user,requests,"공유 영상",media.optString("url"),media.optString("caption"),null);else showPhotos("공유 사진",new JSONArray().put(media),null);});count++;
                     }
                     if(selected==0||selected==1||selected==3)for(JSONObject post:MainActivity.rows(feed.optJSONArray("posts"))){
                         if(!activity.equals(post.optString("activityId"))||post.optBoolean("deleted"))continue;
@@ -4916,7 +4916,7 @@ final class SharedRooms {
                 content.addView(a.limit(a.txt(fileName,14,INK,true),2),WRAP,WRAP);
                 content.addView(a.txt(((attachment.optInt("size")+1023)/1024)+"KB · "+(mime.startsWith("image/")?"사진":mime.equals("video/mp4")?"영상":"PDF 문서"),12,GRAY,false),WRAP,WRAP);
                 content.setOnClickListener(v->{if(mime.startsWith("image/"))showPhotos(fileName,new JSONArray().put(object("url",path,"caption",fileName)),null);
-                    else if(mime.equals("video/mp4"))albumVideoViewer=NativeAlbumVideo.show(a,user,requests,path,fileName,null);
+                    else if(mime.equals("video/mp4"))albumVideoViewer=NativeAlbumVideo.show(a,user,requests,"대화 첨부 영상",path,fileName,null);
                     else NativeChatAttachment.showPdf(a,user,requests,attachment);});
             }else if(NativeChatLocation.valid(location)){
                 content.addView(NativeChatLocation.card(a,location),WRAP,WRAP);

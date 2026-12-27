@@ -66,13 +66,13 @@ final class NativeAlbumVideo {
         }
     }
 
-    static AlertDialog show(MainActivity app,NativeAccount.Session user,Executor executor,String path,String caption,Runnable comments){
+    static AlertDialog show(MainActivity app,NativeAccount.Session user,Executor executor,String title,String path,String caption,Runnable comments){
         LinearLayout page=app.col();app.pad(page,16,8);
         TextView status=app.txt("영상을 불러오는 중…",14,GRAY,false);page.addView(status,MATCH,WRAP);
-        VideoView video=new VideoView(app);video.setContentDescription("앨범 영상");
+        VideoView video=new VideoView(app);video.setContentDescription(title);
         page.addView(video,MATCH,app.dp(260));video.setVisibility(View.GONE);
         if(!caption.isEmpty()){app.gap(page,8);page.addView(app.txt(caption,14,INK,false),MATCH,WRAP);}
-        AlertDialog.Builder builder=NativeDialogs.builder(app).setTitle("앨범 영상").setView(page).setPositiveButton("닫기",null);
+        AlertDialog.Builder builder=NativeDialogs.builder(app).setTitle(title).setView(page).setPositiveButton("닫기",null);
         if(comments!=null)builder.setNeutralButton("댓글",(dialog,which)->comments.run());
         AlertDialog viewer=builder.show();
         File[] active={null};

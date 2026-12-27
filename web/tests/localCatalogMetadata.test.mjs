@@ -79,6 +79,32 @@ test('venue AI preserves explicit capacity uncertainty', async () => {
   assert.equal(result.ai.answer,answer);
 });
 
+test('venue AI identifies registered evidence without implying an external website lookup', async () => {
+  const observed = 'Website에서 확인한 장소 후보 1과 2는 서울 성동구에서 식사 모임 후보로 참고할 수 있어요. 입력한 인원에 대한 예약과 좌석은 확인이 필요해요. 일반 식사 비용 참고자료에 따르면, 4명이서 식사하는 경우 1인당 9,000원에서 24,000원 사이의 비용이 예상되며, 총 비용은 36,000원에서 96,000원 사이로 예상돼요. 이 장소의 1인 이용 금액은 확인이 필요해요.';
+  const ranked = {
+    criteria:{issues:[],question:'서울 성동구에서 4명 식사',people:4},
+    candidates:['venue-1','venue-2'].map(id => ({place:{id,name:id},evidence:[],unknowns:['4명 예약·좌석 가능 여부']})),
+    budget:[{category:'MEAL',label:'일반 식사',perPerson:{low:9000,high:24000},total:{low:36000,high:96000}}],
+  };
+  let modelAnswer = observed;
+  const service = createVenueAnswer({generate:async ({instruction}) => {
+    assert.match(instruction,/앱에 등록된 장소 정보/);
+    assert.match(instruction,/외부 웹사이트를 직접 조회하거나 확인했다고 표현하지 마세요/);
+    return {answer:modelAnswer,refs:[1,2,3]};
+  }});
+  const signal = new AbortController().signal;
+  const corrected = observed.replace('Website에서 확인한','등록 정보에서 찾은');
+  const result = await service.answer(ranked,signal);
+  assert.equal(result.ai.mode,'generated');
+  assert.equal(result.ai.answer,corrected);
+  assert.deepEqual(result.ai.references.map(ref => ref.placeId ?? ref.category),['venue-1','venue-2','MEAL']);
+  assert.strictEqual(result.candidates,ranked.candidates);
+  modelAnswer = observed.replace('Website','웹사이트');
+  assert.equal((await service.answer(ranked,signal)).ai.answer,corrected);
+  modelAnswer = '장소 후보 1과 2를 참고할 수 있어요. 입력한 인원에 대한 예약과 좌석은 확인이 필요해요.';
+  assert.equal((await service.answer(ranked,signal)).ai.answer,modelAnswer);
+});
+
 test('district-scoped appointment drafts include eligible cafes without treating generic meeting verbs as names', () => {
   const cafe = { id:'haeundae-cafe', name:'비비비당', kind:'CAFE', area:'부산 해운대', address:'부산 해운대구 달맞이길 239-16',
     locationVerified:true, lat:35.16249, lng:129.18504, description:'가볼 찻집' };

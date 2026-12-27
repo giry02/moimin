@@ -63,7 +63,7 @@ export function createVenueAnswer({ generate, timeoutMs = 25_000 } = {}) {
       const rows = sources(result);
       const output = await generate({
         name: 'venue_knowledge', privateData: true,
-        instruction: '한국어로 장소 추천과 비용 비교에 도움이 되는 짧은 설명을 작성하세요. 제공한 후보와 근거만 사용하세요. 후보를 추가하거나 실제 업체 가격·예약을 확정하지 마세요. criteria.people은 검색에 입력한 인원수입니다. sources의 unknowns에 예약·좌석 가능 여부가 있으면 해당 인원 수용 여부와 예약 가능성을 단정하지 마세요. 예: "식사 모임 후보로 참고할 수 있어요. 입력한 인원에 대한 예약과 좌석은 확인이 필요해요." 점수·별점·금액은 서버가 계산한 별도 결과에 표시되므로 새 숫자를 만들거나 숫자를 반복하지 말고, 확인된 장점과 확인할 조건을 설명하세요. kind=place 자료는 장소 후보, kind=budget 자료는 업종별 비용 참고자료입니다. 비용 자료를 장소 후보로 세지 마세요. 장소 후보는 해당 자료의 후보 번호로 지칭하세요. 확인된 장점과 아직 확인할 조건을 두세 문장으로 설명하세요. answer 300자 이하, refs는 답변을 직접 뒷받침하는 자료의 ref 번호 1~5개입니다.',
+        instruction: '한국어로 장소 추천과 비용 비교에 도움이 되는 짧은 설명을 작성하세요. 제공한 후보와 근거만 사용하세요. 출처는 앱에 등록된 장소 정보, 이용 기록, 업종별 비용 참고자료입니다. 외부 웹사이트를 직접 조회하거나 확인했다고 표현하지 마세요. 후보를 추가하거나 실제 업체 가격·예약을 확정하지 마세요. criteria.people은 검색에 입력한 인원수입니다. sources의 unknowns에 예약·좌석 가능 여부가 있으면 해당 인원 수용 여부와 예약 가능성을 단정하지 마세요. 예: "식사 모임 후보로 참고할 수 있어요. 입력한 인원에 대한 예약과 좌석은 확인이 필요해요." 점수·별점·금액은 서버가 계산한 별도 결과에 표시되므로 새 숫자를 만들거나 숫자를 반복하지 말고, 확인된 장점과 확인할 조건을 설명하세요. kind=place 자료는 장소 후보, kind=budget 자료는 업종별 비용 참고자료입니다. 비용 자료를 장소 후보로 세지 마세요. 장소 후보는 해당 자료의 후보 번호로 지칭하세요. 확인된 장점과 아직 확인할 조건을 두세 문장으로 설명하세요. answer 300자 이하, refs는 답변을 직접 뒷받침하는 자료의 ref 번호 1~5개입니다.',
         schema: { type: 'object', additionalProperties: false, required: ['answer','refs'], properties: {
           answer: { type: 'string', minLength: 1, maxLength: 300 },
           refs: { type: 'array', minItems: 1, maxItems: 5, items: { type: 'integer', minimum: 1, maximum: rows.length } },
@@ -78,7 +78,8 @@ export function createVenueAnswer({ generate, timeoutMs = 25_000 } = {}) {
       });
       const amounts=[result.criteria.budgetPerPerson,...result.candidates.map(item=>item.menuPrice?.amount),...result.budget.flatMap(item=>[...Object.values(item.perPerson||{}),...Object.values(item.total||{}),...Object.values(item.unitPrice||{})])];
       const placeCount = rows.filter(row => row.kind === 'place').length;
-      let answer = clean(output?.answer).replace(/^[:：]+\s*/u, '');
+      let answer = clean(output?.answer).replace(/^[:：]+\s*/u, '')
+        .replace(/^(?:website|웹사이트)에서\s+확인한(?=\s|$)/iu, '등록 정보에서 찾은');
       const people = result.criteria.people;
       const capacityUnverified = Number.isInteger(people) && people > 1
         && rows.some(row => row.kind === 'place' && row.unknowns?.includes(`${people}명 예약·좌석 가능 여부`));
