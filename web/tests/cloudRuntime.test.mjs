@@ -23,6 +23,7 @@ test('cloud rate window, event cursor and maintenance lease are durable across c
   const cursor=one.cursor();
   two.record({kind:'alert-read'},'u1');
   assert.deepEqual(one.read(cursor),{cursor:cursor+1,missed:false,events:[{recipient:'u1',change:{kind:'alert-read'}}]});
+  assert.deepEqual(one.read(cursor+100),{cursor:cursor+1,missed:true,events:[]});
   assert.equal(one.acquireMaintenance(),true);
   assert.equal(two.acquireMaintenance(),false);
   time+=60_000;
@@ -36,7 +37,7 @@ test('cloud rate window, event cursor and maintenance lease are durable across c
   assert.equal(behind.cursor,two.cursor());
 });
 
-test('separate cloud API instances deliver permission-filtered events and session revocation', async t => {
+test('separate cloud API instances finish event pages, resume checkpoints, and revoke access', async t => {
   const directory=mkdtempSync(join(tmpdir(),'moimin-cloud-api-'));
   const file=join(directory,'moimin.sqlite');
   const assets=new Map();
@@ -53,9 +54,7 @@ test('separate cloud API instances deliver permission-filtered events and sessio
   const apis=[makeApi(),makeApi()];
   await Promise.all(apis.map(api=>listenLoopback(api.server)));
   const urls=apis.map(api=>'http://127.0.0.1:'+api.server.address().port);
-  const abort=new AbortController();
   t.after(async()=>{
-    abort.abort();
     await Promise.all(apis.map(api=>api.close()));
     rmSync(directory,{recursive:true,force:true});
     assert.deepEqual(errors,[]);
@@ -87,31 +86,55 @@ test('separate cloud API instances deliver permission-filtered events and sessio
   await command(1,member,'join',{revision:1,joinMode:'APPROVAL',nickname:'회원'});
   await command(0,owner,'approve',{userId:member.id});
 
-  async function stream(session) {
-    const response=await fetch(urls[1]+'/api/events?'+new URLSearchParams({actorId:session.id,groupId}),{
-      headers:{Cookie:session.cookie},signal:abort.signal,
-    });
-    assert.equal(response.status,200);
-    return response.body.getReader();
-  }
-  async function until(reader,pattern) {
-    let text='';
-    while (!pattern.test(text)) {
-      const {done,value}=await reader.read();
-      assert.equal(done,false,'unexpected stream end');
-      text+=Buffer.from(value).toString('utf8');
-    }
-    return text;
-  }
-  const ownReader=await stream(member),otherReader=await stream(stranger);
-  const initial=await Promise.all([until(ownReader,/"kind":"connected"/),until(otherReader,/"kind":"connected"/)]);
-  assert.equal(initial.length,2);
+  const eventPage=(headers,actorId=member.id)=>fetch(urls[1]+'/api/events?'+new URLSearchParams({actorId,groupId}),{
+    headers,signal:AbortSignal.timeout(4000),
+  });
+  const checkpoint=page=>{
+    const cursor=/^id: (\d+)\nevent: checkpoint\ndata: \{\}$/m.exec(page)?.[1];
+    assert.ok(cursor);
+    return cursor;
+  };
+  const initial=await eventPage({Cookie:member.cookie});
+  assert.equal(initial.status,200);
+  assert.match(initial.headers.get('content-type'),/^text\/event-stream/);
+  const baseline=await initial.text();
+  assert.match(baseline,/^retry: 12000/m);
+  const cursor=checkpoint(baseline);
   await command(0,owner,'send',{id:randomUUID(),body:'비공개 대화'});
-  const [received,unrelated]=await Promise.all([until(ownReader,/"kind":"send"/),until(otherReader,/: alive/)]);
+  const [received,unrelated]=await Promise.all([
+    eventPage({Cookie:member.cookie,'Last-Event-ID':cursor}).then(response=>response.text()),
+    eventPage({Cookie:stranger.cookie,'Last-Event-ID':cursor},stranger.id).then(response=>response.text()),
+  ]);
+  assert.match(received,/"kind":"send"/);
   assert.match(received,/"groupId":"cloud-check"/);
   assert.doesNotMatch(received,/비공개 대화/);
   assert.doesNotMatch(unrelated,/"kind":"send"|cloud-check|비공개 대화/);
+  const next=checkpoint(received);
+  assert.ok(Number(next)>Number(cursor));
+  assert.equal(checkpoint(unrelated),next);
+  const quiet=await eventPage({Cookie:member.cookie,'Last-Event-ID':next});
+  const noChanges=await quiet.text();
+  assert.equal(checkpoint(noChanges),next);
+  assert.doesNotMatch(noChanges,/"kind"/u);
+  const future=await eventPage({Cookie:member.cookie,'Last-Event-ID':String(Number(next)+1000)});
+  const refreshed=await future.text();
+  assert.match(refreshed,/"kind":"refresh"/);
+  assert.equal(checkpoint(refreshed),next);
+  const wrongActor=await eventPage({Cookie:member.cookie},stranger.id);
+  assert.equal(wrongActor.status,403);
+
+  const nativeSignIn=await fetch(urls[0]+'/api/account/email/sign-in',{
+    method:'POST',headers:{'X-Moimin-Client':'android','Content-Type':'application/json'},
+    body:JSON.stringify({email:'member@example.test',password}),
+  });
+  assert.equal(nativeSignIn.status,200);
+  const {token}=await nativeSignIn.json();
+  assert.equal(typeof token,'string');
+  const legacy=await eventPage({'X-Moimin-Client':'android',Authorization:'Bearer '+token});
+  assert.equal(legacy.status,200);
+  assert.match(legacy.headers.get('content-type'),/^text\/event-stream/);
+  assert.equal(await legacy.text(),'retry: 12000\n: connected\n\n');
   await call(0,'account/sign-out',{},member);
-  assert.match(await until(ownReader,/"kind":"signed-out"/),/"kind":"signed-out"/);
-  await Promise.allSettled([ownReader.cancel(),otherReader.cancel()]);
+  const revoked=await eventPage({Cookie:member.cookie,'Last-Event-ID':next});
+  assert.equal(revoked.status,401);
 });

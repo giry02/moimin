@@ -231,9 +231,11 @@ export default function GroupSite() {
       if (groupId) params.set('groupId', groupId);
       if (activityId) params.set('activityId', activityId);
       stream = new EventSource('/api/events?' + params);
+      let resumable = false;
+      stream.addEventListener('checkpoint', () => { resumable = true; });
       stream.onmessage = onMessage;
-      // A reconnect can miss a delete or a permission change. Fetch a fresh page.
-      stream.onopen = refresh;
+      // The cloud checkpoint covers reconnect gaps. Local streams need a fresh snapshot.
+      stream.onopen = () => { if (!resumable) refresh(); };
       stream.onerror = () => {
         if (stream?.readyState === EventSource.CLOSED) refresh();
       };

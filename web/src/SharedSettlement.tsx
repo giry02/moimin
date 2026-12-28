@@ -54,24 +54,39 @@ export default function SharedSettlement({ actorId, groupId, activityId, title }
     scope.current = new AbortController();
     const params = new URLSearchParams({actorId, groupId});
     if (activityId) params.set('activityId', activityId);
-    const stream = new EventSource('/api/events?' + params);
-    stream.onopen = () => void refresh();
-    stream.onmessage = event => {
-      const change = JSON.parse(event.data) as {kind?: string};
-      if (change.kind === 'signed-out') {
-        reading.current?.abort();
-        setSnapshot(undefined);
-        setError('로그인하고 비용 정산을 다시 열어 주세요.');
-        stream.close();
-      } else if (change.kind && updateKinds.has(change.kind)) void refresh();
+    let stream: EventSource | undefined;
+    const connect = () => {
+      if (document.visibilityState !== 'visible' || (stream && stream.readyState !== EventSource.CLOSED)) return;
+      stream = new EventSource('/api/events?' + params);
+      let resumable = false;
+      stream.addEventListener('checkpoint', () => { resumable = true; });
+      stream.onopen = () => { if (!resumable) void refresh(); };
+      stream.onerror = () => { if (stream?.readyState === EventSource.CLOSED) void refresh(); };
+      stream.onmessage = event => {
+        let change: {kind?: string};
+        try { change = JSON.parse(event.data); } catch { return; }
+        if (change.kind === 'signed-out') {
+          reading.current?.abort();
+          setSnapshot(undefined);
+          setError('로그인하고 비용 정산을 다시 열어 주세요.');
+          stream?.close();
+        } else if (change.kind && updateKinds.has(change.kind)) void refresh();
+      };
     };
-    window.addEventListener('focus', refresh);
+    const visibility = () => {
+      if (document.visibilityState === 'visible') connect();
+      else { stream?.close(); stream = undefined; }
+    };
+    document.addEventListener('visibilitychange', visibility);
+    window.addEventListener('focus', connect);
+    connect();
     void refresh();
     return () => {
       scope.current?.abort();
       reading.current?.abort();
-      stream.close();
-      window.removeEventListener('focus', refresh);
+      stream?.close();
+      document.removeEventListener('visibilitychange', visibility);
+      window.removeEventListener('focus', connect);
     };
   }, [actorId, groupId, activityId, refresh]);
   const save = async (_: SettlementLedger, change?: SettlementChange, revision?: number) => {

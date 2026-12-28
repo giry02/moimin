@@ -57,7 +57,7 @@ export function createCloudRuntimeState(db, now = Date.now) {
       const latest = rows.length ? Number(rows.at(-1).seq) : headSequence();
       return {
         cursor:latest,
-        missed:!rows.length && latest>cursor,
+        missed:!rows.length && latest!==cursor,
         events:rows.map(row=>({ recipient:row.recipient, change:JSON.parse(row.payload) })),
       };
     },

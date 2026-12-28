@@ -143,7 +143,7 @@ export function createLocalApi(options={}) {
     WHERE business_search_global_daily.day<>excluded.day OR business_search_global_daily.requests<5000`);
   const streams=new Set(), counters=new Map();
   // Cloud photo commits and request handlers may await I/O while holding a transaction.
-  // Serialize DB work on each function instance, releasing the gate between event-stream polls.
+  // Serialize DB work on each function instance.
   let queue=Promise.resolve();
   const serial = task => {
     const result=queue.then(task);
@@ -157,8 +157,7 @@ export function createLocalApi(options={}) {
     if (!bucket || bucket.until<=now) counters.set(key,{until:now+60000,count:0});
     check(++counters.get(key).count<=limit,429,'RATE_LIMITED');
   }
-  function sendChange(s,change,recipient='') {
-    if (!change) { s.res.write(': alive\n\n'); return; }
+  function visibleChange(s,change,recipient='') {
     if (recipient) {
       if (recipient!==s.uid) return;
     } else if (change.groupId) {
@@ -172,7 +171,13 @@ export function createLocalApi(options={}) {
       if(!allowed && !groups.wasRelevant(groupId,s.uid) && s.groupId!==groupId && !['publish','unpublish','account-deleted'].includes(kind)) return;
       if(!allowed) change={kind:'refresh'};
     }
-    if(!s.res.write('data: '+JSON.stringify(change)+'\n\n')) { s.res.end(); streams.delete(s); }
+    return change;
+  }
+  const changeFrame=change=>'data: '+JSON.stringify(change)+'\n\n';
+  function sendChange(s,change,recipient='') {
+    if (!change) { s.res.write(': alive\n\n'); return; }
+    const visible=visibleChange(s,change,recipient);
+    if(visible && !s.res.write(changeFrame(visible))) { s.res.end(); streams.delete(s); }
   }
   function broadcast(change) {
     for(const s of streams) {
@@ -215,46 +220,21 @@ export function createLocalApi(options={}) {
     notifications.kick();
   },25000);
   heartbeat?.unref();
-  function cloudStream(s) {
-    let cursor=runtime.cursor(), timer, ended=false;
-    const deadline=Date.now()+50_000;
-    let resolve;
-    const done=new Promise(finish=>{resolve=finish;});
-    const stop=()=>{
-      if(ended)return;
-      ended=true; clearTimeout(timer); streams.delete(s);
-      if(!s.res.writableEnded)s.res.end();
-      resolve();
-    };
-    s.res.once('close',stop);
-    s.res.once('finish',stop);
-    s.res.write('data: {"kind":"connected"}\n\n');
-    async function poll() {
-      try {
-        await serial(async()=>{
-          if(ended)return;
-          if(auth.actor(s.req)?.id!==s.uid) {
-            s.res.write('data: {"kind":"signed-out"}\n\n');
-            stop(); return;
-          }
-          const result=runtime.read(cursor); cursor=result.cursor;
-          if(result.missed)sendChange(s,{kind:'refresh'});
-          for(const {change,recipient} of result.events) {
-            if(ended)break;
-            sendChange(s,change,recipient);
-          }
-          if(!ended)sendChange(s,null);
-          // Expiry is demand-driven and guarded by a shared DB lease.
-          await maintain();
-        });
-      }catch(error){options.onError?.(error);stop();}
-      if(!ended) {
-        if(Date.now()>=deadline)stop();
-        else timer=setTimeout(poll,5000);
-      }
+  function sendCloudEventPage(s, native) {
+    const preamble='retry: 12000\n: connected\n\n';
+    // The distributed Android APK refreshes on connect and backs off on a quiet EOF.
+    // An artificial data frame would reset its retry delay on every request.
+    if (native) { s.res.end(preamble); return; }
+    const raw=s.req.headers['last-event-id'];
+    const cursor=typeof raw==='string' && /^\d{1,16}$/.test(raw) ? Number(raw) : NaN;
+    const result=Number.isSafeInteger(cursor) ? runtime.read(cursor)
+      : {cursor:runtime.cursor(),missed:raw!==undefined,events:[]};
+    const frames=result.missed ? [changeFrame({kind:'refresh'})] : [];
+    for(const {change,recipient} of result.events) {
+      const visible=visibleChange(s,change,recipient);
+      if(visible) frames.push(changeFrame(visible));
     }
-    timer=setTimeout(poll,5000);
-    return done;
+    s.res.end(preamble+frames.join('')+`id: ${result.cursor}\nevent: checkpoint\ndata: {}\n\n`);
   }
   // Private grounding calls share the existing durable per-account/global limit.
   function reserveGroundedAnswer(uid) {
@@ -406,17 +386,17 @@ export function createLocalApi(options={}) {
     if(path==='/api/events' && !post) {
       if(cloud) { consume('events:'+uid,20); consume('events-ip:'+peer,60); }
       check(url.searchParams.get('actorId')===uid,403);
-      check(streams.size<512 && [...streams].filter(s=>s.uid===uid).length<12,429);
+      if(!cloud) check(streams.size<512 && [...streams].filter(s=>s.uid===uid).length<12,429);
       const s={req,res,uid,groupId:url.searchParams.get('groupId'),activityId:url.searchParams.get('activityId')};
       if (s.activityId) {
         const group=groups.activityGroup(s.activityId);
         if(group) { check(groups.member(group,uid) && (!s.groupId || s.groupId===group),403); s.groupId=group; }
       }
       res.writeHead(200,{'Content-Type':'text/event-stream','X-Accel-Buffering':'no','Cache-Control':'no-store, no-transform'});
+      if(cloud) { sendCloudEventPage(s,native); return; }
       res.write('retry: 3000\n: connected\n\n');
       streams.add(s);
-      if(cloud)res.localsCloudStreamDone=cloudStream(s);
-      else res.once('close',()=>streams.delete(s));
+      res.once('close',()=>streams.delete(s));
       return;
     }
     if(path==='/api/rag/preferences') {
@@ -576,7 +556,6 @@ export function createLocalApi(options={}) {
     try {
       const continuation=cloud ? await serial(()=>serve(req,res)) : await serve(req,res);
       if(typeof continuation==='function') await continuation();
-      await res.localsCloudStreamDone;
     }catch(err){
       if(res.headersSent) { res.end(); return; }
       const status=Number.isInteger(err.status)?err.status:500;
