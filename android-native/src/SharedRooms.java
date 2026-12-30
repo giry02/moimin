@@ -4198,7 +4198,13 @@ final class SharedRooms {
                 quickBar.addView(actions,MATCH,WRAP);a.line(quickBar);
             }else{
                 heading.setTextSize(16);a.limit(heading,2);
-                composeAction=a.action("plus","글쓰기",this::compose);a.header.addView(composeAction);
+                composeAction=a.action("plus","글쓰기",this::compose);
+                composeAction.setVisibility(View.GONE);
+                a.header.addView(composeAction);
+                readOnly=a.txt("계정 이용이 제한되어 게시글을 읽을 수만 있어요.",13,GRAY,false);
+                a.pad(readOnly,14,12);
+                readOnly.setVisibility(View.GONE);
+                body.addView(readOnly,MATCH,WRAP);
                 boardFilters=a.col();a.pad(boardFilters,12,8);boardFilters.setVisibility(View.GONE);body.addView(boardFilters,MATCH,WRAP);
                 showPostFilters();
             }
@@ -4666,6 +4672,7 @@ final class SharedRooms {
                 else{
                     boardFilters.setVisibility(View.VISIBLE);
                     composeAction.setVisibility(canWriteBoard()?View.VISIBLE:View.GONE);
+                    readOnly.setVisibility(accountRestricted(club)?View.VISIBLE:View.GONE);
                 }
                 JSONArray next=out.optJSONArray("entries");
                 if(next.length()==0 && !cursor.isEmpty()){
