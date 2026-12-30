@@ -17,6 +17,8 @@ function fixture(t) {
     CREATE TABLE users(id TEXT PRIMARY KEY, hash BLOB NOT NULL) STRICT;
     CREATE TABLE sessions(id TEXT PRIMARY KEY, uid TEXT REFERENCES users(id) ON DELETE CASCADE) STRICT;
     CREATE TABLE oauth_recent_auth(id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE) STRICT;
+    CREATE TABLE moimin_operator_push_devices(device TEXT PRIMARY KEY, session_digest TEXT REFERENCES sessions(id) ON DELETE CASCADE) STRICT;
+    CREATE TABLE moimin_operator_push_jobs(device TEXT PRIMARY KEY REFERENCES moimin_operator_push_devices(device) ON DELETE CASCADE) STRICT;
     CREATE TABLE appointments(seq INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT REFERENCES users(id), payload TEXT NOT NULL) STRICT;
     CREATE TABLE media(id TEXT PRIMARY KEY, mime TEXT NOT NULL) STRICT;
     CREATE TABLE log(seq INTEGER PRIMARY KEY, count INTEGER NOT NULL) STRICT;
@@ -25,6 +27,8 @@ function fixture(t) {
     INSERT INTO users VALUES('u',X'0001FF');
     INSERT INTO sessions VALUES('session','u');
     INSERT INTO oauth_recent_auth VALUES('session');
+    INSERT INTO moimin_operator_push_devices VALUES('device','session');
+    INSERT INTO moimin_operator_push_jobs VALUES('device');
     INSERT INTO appointments(seq,owner,payload) VALUES(3,'u','{"title":"가족 여행"}'),(7,'u','{"title":"삭제 기록"}');
     DELETE FROM appointments WHERE seq=7;
     DELETE FROM log WHERE seq=7;
@@ -69,6 +73,8 @@ test('migration preserves rows, IDs, JSON, file metadata, triggers and autoincre
   assert.equal(report.find(row=>row.table==='appointments').rows,1);
   assert.equal(report.find(row=>row.table==='sessions').excluded,1);
   assert.equal(report.find(row=>row.table==='oauth_recent_auth').excluded,1);
+  assert.equal(report.find(row=>row.table==='moimin_operator_push_devices').excluded,1);
+  assert.equal(report.find(row=>row.table==='moimin_operator_push_jobs').excluded,1);
   assert.deepEqual(migrateSqlite(path,destination,{verifyOnly:true}),report);
   assert.equal(destination.prepare('SELECT seq FROM appointments').get().seq,3);
   assert.equal(destination.prepare('SELECT payload FROM appointments').get().payload,'{"title":"가족 여행"}');

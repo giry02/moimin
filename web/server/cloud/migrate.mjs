@@ -11,7 +11,7 @@ const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const rowidColumn = '__moimin_migration_rowid__';
 const batchLimit = 80;
 const byteLimit = 500_000;
-const authEphemeralTables = new Set(['sessions','oauth_recent_auth']);
+const authEphemeralTables = new Set(['sessions','oauth_recent_auth','moimin_operator_push_devices','moimin_operator_push_jobs']);
 
 function columnsFor(db, tableName) {
   return db.prepare('PRAGMA table_xinfo(' + quote(tableName) + ')').all();

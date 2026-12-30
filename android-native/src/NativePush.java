@@ -12,6 +12,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
+import android.service.notification.StatusBarNotification;
 import org.json.JSONObject;
 import org.json.JSONArray;
 import java.util.UUID;
@@ -35,6 +36,8 @@ final class NativePush {
     private static final String RPC="/api/rpc/moimin_android_push_";
     private static final String OPEN="kr.moimin.android.action.PUSH_OPEN";
     private static final String CHANNEL="moimin-inbox";
+    private static final String OPERATOR_CHANNEL="moimin-operator-alerts";
+    private static final String OPERATOR_ALERTS="operator-alerts";
     private static final int PERMISSION=4291;
     private static final Pattern UUID_PATTERN=Pattern.compile("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}");
     private static final ExecutorService IO=Executors.newSingleThreadExecutor();
@@ -43,6 +46,7 @@ final class NativePush {
     private static String pendingTarget;
     private static String registeredToken;
     private static String registeredMuteState="";
+    private static boolean registeredOperatorAlerts;
 
     private NativePush() {}
 
@@ -78,6 +82,10 @@ final class NativePush {
             && session.id.equals(state.getString("actor","")) && session.origin.equals(state.getString("origin",""));
     }
 
+    private static boolean operatorAlertsEnabled(Context context, NativeAccount.Session session) {
+        return enabled(context,session) && prefs(context).getBoolean(OPERATOR_ALERTS,false);
+    }
+
     private static JSONObject rpc(Context context, NativeAccount.Session session, String action, JSONObject fields) throws Exception {
         fields.put("p_installation_id",installation(context));
         return (JSONObject)session.request(RPC+action,fields);
@@ -101,28 +109,38 @@ final class NativePush {
                     }
                     project=sdk.project(activity);
                 }
-                JSONObject status=rpc(activity,session,"status",new JSONObject().put("p_project",project));
+                JSONObject status=pushStatus(activity,session,project);
                 if (!status.optBoolean("available")) {
                     message(activity,"서버의 Android 푸시 설정이 필요해요.");
                     return;
                 }
                 String configuredProject=project;
+                boolean operatorAlertsAvailable=status.optBoolean("operatorAlertsAvailable") && session.origin.startsWith("https://");
                 activity.runOnUiThread(()->{
                     if (NativeAccount.current==session && !activity.isDestroyed()) {
-                        showControls(activity,session,sdk,configuredProject);
+                        if (!operatorAlertsAvailable && operatorAlertsEnabled(activity,session)) clearOperatorAlerts(activity);
+                        showControls(activity,session,sdk,configuredProject,operatorAlertsAvailable);
                     }
                 });
             } catch(Exception unavailable) { message(activity,"서버 알림 설정을 불러오지 못했어요."); }
         });
     }
 
-    private static void showControls(MainActivity activity,NativeAccount.Session session,Provider sdk,String project) {
+    private static JSONObject pushStatus(Context context,NativeAccount.Session session,String project) throws Exception {
+        return rpc(context,session,"status",new JSONObject().put("p_project",project));
+    }
+
+    private static void showControls(MainActivity activity,NativeAccount.Session session,Provider sdk,String project,boolean operatorAlertsAvailable) {
         boolean optedIn=enabled(activity,session);
-        NativeDialogs.builder(activity).setTitle("시스템 알림")
-            .setMessage(optedIn ? "이 기기는 앱을 닫은 뒤에도 새 대화와 공지를 받을 수 있어요."
-                : "앱이 닫혀 있을 때도 새 대화와 공지를 받으려면 이 기기의 알림을 켜 주세요.")
+        boolean operatorOptedIn=operatorAlertsEnabled(activity,session);
+        String description=optedIn ? "이 기기는 앱을 닫은 뒤에도 새 대화와 공지를 받을 수 있어요."
+            : "앱이 닫혀 있을 때도 새 대화와 공지를 받으려면 이 기기의 알림을 켜 주세요.";
+        if (operatorAlertsAvailable && optedIn) description+=operatorOptedIn
+            ? "\n\n공개 모임 대화의 자동 감지 알림을 받고 있어요."
+            : "\n\n공개 모임 대화의 자동 감지 알림도 켤 수 있어요.";
+        AlertDialog.Builder dialog=NativeDialogs.builder(activity).setTitle("시스템 알림").setMessage(description)
             .setNegativeButton("닫기",null)
-            .setPositiveButton(optedIn?"끄기":"켜기",(dialog,which)->{
+            .setPositiveButton(optedIn?"끄기":"켜기",(control,which)->{
                 if (optedIn) IO.execute(()->{
                     if (NativeAccount.current!=session) return;
                     boolean removed=disable(activity,session,sdk);
@@ -131,7 +149,10 @@ final class NativePush {
                 else if (Build.VERSION.SDK_INT>=33 && activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) {
                     activity.requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},PERMISSION);
                 } else register(activity,session,sdk,project,true);
-            }).show();
+            });
+        if (operatorAlertsAvailable && optedIn) dialog.setNeutralButton(operatorOptedIn?"관리자 감지 알림 끄기":"관리자 감지 알림 켜기",
+            (control,which)->register(activity,session,sdk,project,true,!operatorOptedIn));
+        dialog.show();
     }
 
     static boolean permissionResult(MainActivity activity,int requestCode) {
@@ -179,11 +200,21 @@ final class NativePush {
     }
 
     private static void register(MainActivity activity,NativeAccount.Session session,Provider sdk,String project,boolean explicit) {
-        if (project.isEmpty() || !syncing.compareAndSet(false,true)) return;
+        register(activity,session,sdk,project,explicit,null);
+    }
+
+    private static void register(MainActivity activity,NativeAccount.Session session,Provider sdk,String project,boolean explicit,
+                                 Boolean requestedOperatorAlerts) {
+        if (project.isEmpty()) return;
+        if (!syncing.compareAndSet(false,true)) {
+            if (requestedOperatorAlerts!=null) message(activity,"알림 설정을 확인하는 중이에요. 잠시 후 다시 시도해 주세요.");
+            return;
+        }
         int revision=registrationRevision.get();
         Context context=activity.getApplicationContext();
         NotificationManager manager=context.getSystemService(NotificationManager.class);
-        if (manager==null || !manager.areNotificationsEnabled()) {
+        if (Boolean.FALSE.equals(requestedOperatorAlerts)) clearOperatorAlerts(context);
+        if (!Boolean.FALSE.equals(requestedOperatorAlerts) && (manager==null || !manager.areNotificationsEnabled())) {
             syncing.set(false);
             if (explicit) message(activity,"휴대폰 설정에서 앱의 알림을 허용해 주세요.");
             return;
@@ -194,22 +225,48 @@ final class NativePush {
                 if (token==null || token.isEmpty()) throw new IllegalStateException();
                 JSONArray muted=NativeChatPreferences.mutedJson(context,session);
                 String muteState=muted.toString();
-                if (!explicit && (!enabled(context,session) || token.equals(registeredToken)&&muteState.equals(registeredMuteState))) return;
-                JSONObject fields=new JSONObject().put("p_project",project).put("p_token",token).put("p_muted_rooms",muted);
-                if (!rpc(context,session,"register",fields).optBoolean("ok")) throw new IllegalStateException();
+                boolean operatorOptedIn=requestedOperatorAlerts!=null ? requestedOperatorAlerts : operatorAlertsEnabled(context,session);
+                if (!explicit && (!enabled(context,session) || token.equals(registeredToken)&&muteState.equals(registeredMuteState)
+                        && operatorOptedIn==registeredOperatorAlerts)) return;
+                boolean operatorRegistered=registerDevice(context,session,project,token,muted,operatorOptedIn,requestedOperatorAlerts);
                 if (NativeAccount.current!=session || registrationRevision.get()!=revision) {
                     if (NativeAccount.current==session) rpc(context,session,"remove",new JSONObject());
                     return;
                 }
                 registeredToken=token;
                 registeredMuteState=muteState;
-                prefs(context).edit().putBoolean("enabled",true).putString("actor",session.id).putString("origin",session.origin).apply();
+                registeredOperatorAlerts=operatorRegistered;
+                prefs(context).edit().putBoolean("enabled",true).putString("actor",session.id).putString("origin",session.origin)
+                    .putBoolean(OPERATOR_ALERTS,operatorRegistered).apply();
                 sdk.enableAutoInit(context);
-                if (explicit) message(activity,"이 기기의 시스템 알림을 켰어요.");
+                if (requestedOperatorAlerts!=null) message(activity,operatorRegistered?"관리자 감지 알림을 켰어요.":"관리자 감지 알림을 껐어요.");
+                else if (explicit) message(activity,"이 기기의 시스템 알림을 켰어요.");
             } catch(Exception unavailable) {
-                if (explicit) message(activity,"서버 알림을 연결하지 못했어요. 연결 상태를 확인해 주세요.");
+                if (requestedOperatorAlerts!=null) message(activity,"관리자 감지 알림 설정을 서버에 저장하지 못했어요.");
+                else if (explicit) message(activity,"서버 알림을 연결하지 못했어요. 연결 상태를 확인해 주세요.");
             } finally { syncing.set(false); }
         }));
+    }
+
+    private static boolean registerDevice(Context context,NativeAccount.Session session,String project,String token,JSONArray muted,
+                                          boolean operatorOptedIn,Boolean requestedOperatorAlerts) throws Exception {
+        boolean operatorAllowed=operatorOptedIn && session.origin.startsWith("https://")
+            && pushStatus(context,session,project).optBoolean("operatorAlertsAvailable");
+        if (Boolean.TRUE.equals(requestedOperatorAlerts) && !operatorAllowed) throw new IllegalStateException();
+        if (operatorOptedIn && !operatorAllowed) clearOperatorAlerts(context);
+        JSONObject fields=new JSONObject().put("p_project",project).put("p_token",token).put("p_muted_rooms",muted)
+            .put("p_operator_alerts",operatorAllowed);
+        JSONObject result;
+        try { result=rpc(context,session,"register",fields); }
+        catch (NativeAccount.Failure failure) {
+            if (!operatorAllowed || requestedOperatorAlerts!=null || failure.status!=403) throw failure;
+            // Authorization can change between the status response and token renewal.
+            clearOperatorAlerts(context);
+            result=rpc(context,session,"register",fields.put("p_operator_alerts",false));
+        }
+        boolean registered=result.optBoolean("operatorAlertsEnabled");
+        if (!result.optBoolean("ok") || Boolean.TRUE.equals(requestedOperatorAlerts) && !registered) throw new IllegalStateException();
+        return registered;
     }
 
     static void onToken(Context context,String token) {
@@ -217,25 +274,41 @@ final class NativePush {
         Provider sdk=provider();
         if (token==null || sdk==null || !enabled(context,session)) return;
         String project=sdk.project(context);
+        int revision=registrationRevision.get();
         IO.execute(()->{
-            if (NativeAccount.current!=session || !enabled(context,session) || project.isEmpty()) return;
+            if (NativeAccount.current!=session || registrationRevision.get()!=revision || !enabled(context,session) || project.isEmpty()) return;
             try {
-                JSONObject fields=new JSONObject().put("p_project",project).put("p_token",token).put("p_muted_rooms",NativeChatPreferences.mutedJson(context,session));
-                if (rpc(context,session,"register",fields).optBoolean("ok")) {registeredToken=token;registeredMuteState=fields.getJSONArray("p_muted_rooms").toString();}
+                JSONArray muted=NativeChatPreferences.mutedJson(context,session);
+                boolean operatorRegistered=registerDevice(context,session,project,token,muted,operatorAlertsEnabled(context,session),null);
+                if (NativeAccount.current!=session || registrationRevision.get()!=revision) return;
+                registeredToken=token;
+                registeredMuteState=muted.toString();
+                registeredOperatorAlerts=operatorRegistered;
+                prefs(context).edit().putBoolean(OPERATOR_ALERTS,operatorRegistered).apply();
             } catch(Exception unavailable) { /* The next active app session checks registration again. */ }
         });
     }
 
     private static boolean disable(Context context,NativeAccount.Session session,Provider sdk) {
         registrationRevision.incrementAndGet();
-        prefs(context).edit().remove("actor").remove("origin").putBoolean("enabled",false).apply();
+        prefs(context).edit().remove("actor").remove("origin").remove(OPERATOR_ALERTS).putBoolean("enabled",false).apply();
         registeredToken=null;
         registeredMuteState="";
+        registeredOperatorAlerts=false;
         NotificationManager manager=context.getSystemService(NotificationManager.class);
         if (manager!=null) manager.cancelAll();
         sdk.deleteToken(context);
         try { return rpc(context,session,"remove",new JSONObject()).optBoolean("ok"); }
         catch(Exception unavailable) { return false; }
+    }
+
+    private static void clearOperatorAlerts(Context context) {
+        prefs(context).edit().remove(OPERATOR_ALERTS).apply();
+        NotificationManager manager=context.getSystemService(NotificationManager.class);
+        if (manager==null) return;
+        for (StatusBarNotification alert:manager.getActiveNotifications()) {
+            if (OPERATOR_CHANNEL.equals(alert.getNotification().getChannelId())) manager.cancel(alert.getTag(),alert.getId());
+        }
     }
 
     static void signOut(Context context,NativeAccount.Session session) {
@@ -262,5 +335,39 @@ final class NativePush {
             .setContentIntent(tap).setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE)
             .setCategory(Notification.CATEGORY_MESSAGE).build();
         manager.notify(CHANNEL,1,notification);
+    }
+
+    static void receiveOperatorReport(Context context,String reportId) {
+        if (reportId==null || !UUID_PATTERN.matcher(reportId).matches()) return;
+        String origin=NativeAccount.origin(context);
+        if (!origin.startsWith("https://") || !eligibleOperatorDevice(context,origin)) return;
+        NotificationManager manager=context.getSystemService(NotificationManager.class);
+        if (manager==null || !manager.areNotificationsEnabled()) return;
+        NotificationChannel channel=new NotificationChannel(OPERATOR_CHANNEL,"관리자 감지 알림",NotificationManager.IMPORTANCE_HIGH);
+        channel.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
+        manager.createNotificationChannel(channel);
+        Intent browser=new Intent(Intent.ACTION_VIEW,Uri.parse(origin+"/admin.html#report="+reportId))
+            .addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        PendingIntent tap=PendingIntent.getActivity(context,0,browser,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+        int icon=context.getResources().getIdentifier("ic_bell","drawable",context.getPackageName());
+        Notification alert=new Notification.Builder(context,OPERATOR_CHANNEL)
+            .setSmallIcon(icon==0?android.R.drawable.ic_dialog_info:icon)
+            .setContentTitle("공개 채팅 자동 감지").setContentText("운영자 검토가 필요한 신고가 있어요.")
+            .setContentIntent(tap).setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setCategory(Notification.CATEGORY_REMINDER).build();
+        if (eligibleOperatorDevice(context,origin)) manager.notify(OPERATOR_CHANNEL+":"+reportId,1,alert);
+    }
+
+    private static boolean eligibleOperatorDevice(Context context,String origin) {
+        SharedPreferences state=prefs(context);
+        if (!state.getBoolean("enabled",false) || !state.getBoolean(OPERATOR_ALERTS,false)
+                || !origin.equals(state.getString("origin",""))) return false;
+        String actor=state.getString("actor","");
+        NativeAccount.Session current=NativeAccount.current;
+        if (current!=null) return actor.equals(current.id) && origin.equals(current.origin);
+        try {
+            NativeSessionStore.Credential saved=NativeSessionStore.read(context,origin);
+            return saved!=null && actor.equals(saved.id);
+        } catch (Exception unavailable) { return false; }
     }
 }

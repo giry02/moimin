@@ -433,6 +433,10 @@ export function createAuth(db, options = {}) {
       res.end(JSON.stringify({ code: status < 500 && /^[a-z-]+$/.test(error.code) ? error.code : 'request-failed' }));
     }
   }
-  return { actor, handle, provision, prepareProvision, verifyOperatorPassword, oauthCallback: oauth.callback,
+  function androidSessionDigest(req) {
+    const token = native(req) && credential(req);
+    return token ? hash(token) : null;
+  }
+  return { actor, handle, provision, prepareProvision, verifyOperatorPassword, androidSessionDigest, oauthCallback: oauth.callback,
     readiness: () => ({ policyPublished:policy.status==='PUBLISHED', emailDeliveryConfigured:typeof sendCode==='function', emailSignupAvailable:accepting }) };
 }

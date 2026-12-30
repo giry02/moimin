@@ -8,6 +8,7 @@ public final class MoiminFirebaseMessagingService extends FirebaseMessagingServi
     @Override public void onMessageReceived(RemoteMessage message) {
         Map<String,String> data=message.getData();
         if ("MOIMIN_INBOX".equals(data.get("type"))) NativePush.receive(this,data.get("target"));
+        else if ("MOIMIN_OPERATOR_CHAT".equals(data.get("type"))) NativePush.receiveOperatorReport(this,data.get("target"));
     }
 
     @Override public void onNewToken(String token) {

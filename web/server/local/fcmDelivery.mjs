@@ -85,16 +85,17 @@ export function createFcmDelivery(options = {}) {
 
   return {
     project,
-    async send(token,target,stillEligible) {
-      if (!validFcmToken(token) || typeof target !== 'string' || !openTargetPattern.test(target)) return 'discard';
+    async send(token,target,stillEligible,type='MOIMIN_INBOX') {
+      if (!validFcmToken(token) || typeof target !== 'string' || !openTargetPattern.test(target)
+        || !['MOIMIN_INBOX','MOIMIN_OPERATOR_CHAT'].includes(type)) return 'discard';
       try {
         if (!stillEligible()) return 'discard';
         const accessToken = await authorize();
         if (!stillEligible()) return 'discard';
         const response = await fetcher(apiUrl,{ method:'POST',redirect:'error',signal:AbortSignal.timeout(6500),
           headers:{ Authorization:'Bearer '+accessToken,'Content-Type':'application/json' },
-          body:JSON.stringify({ message:{ token, data:{ type:'MOIMIN_INBOX',target },
-            android:{ priority:'HIGH',ttl:'120s',collapse_key:'moimin-inbox' } } }) });
+          body:JSON.stringify({ message:{ token, data:{ type,target },
+            android:{ priority:'HIGH',ttl:'120s',...(type==='MOIMIN_INBOX'?{collapse_key:'moimin-inbox'}:{}) } } }) });
         if (response.ok) { await response.body?.cancel(); return 'delivered'; }
         let fcmCode;
         try {

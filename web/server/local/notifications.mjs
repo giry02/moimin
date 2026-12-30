@@ -2,6 +2,7 @@ import { createPrivateKey, randomUUID } from 'node:crypto';
 import { createFcmDelivery, publicAndroidConfig, validFcmToken } from './fcmDelivery.mjs';
 import { allowedPushEndpoint, deliverPush, vapidSigner } from '../../../supabase/functions/moimin-web-push/index.ts';
 import { visibleEntry, visibleMessageAttachment } from './operator-visibility.mjs';
+import { createOperatorChatPush } from './operator-chat-push.mjs';
 
 const names = new Set([
   'moimin_push_register', 'moimin_push_remove', 'moimin_push_sync_muted', 'moimin_alert_reads', 'moimin_alert_mark_read', 'moimin_alert_feed',
@@ -230,6 +231,9 @@ export function createLocalNotifications(db, options = {}) {
     }
   }
   let closed = false;
+  const operatorChat = typeof options.operatorRole === 'function' ? createOperatorChatPush(db,{
+    android, clock, operatorRole:options.operatorRole, closed:()=>closed, onError:options.onError,onMetric:options.onMetric,
+  }) : null;
   let pending;
   let signer;
   let signerUntil = 0;
@@ -266,7 +270,7 @@ export function createLocalNotifications(db, options = {}) {
     }
   }
 
-  function request(name, body, uid) {
+  function request(name, body, uid, androidSessionDigest = null) {
     check(Boolean(uid),401,'ACCOUNT_CHANGED');
     if (name === 'moimin_alert_feed') {
       const at = clock();
@@ -308,8 +312,10 @@ export function createLocalNotifications(db, options = {}) {
       const installation = body.p_installation_id;
       check(typeof installation === 'string' && uuid.test(installation));
       if (name === 'moimin_android_push_status') {
-        return { available: !!android && body.p_project === android.project,
-          enabled: !!android && !!installed.get(uid,installation,android.project) };
+        const available=!!android && body.p_project === android.project;
+        const canReceive=available && androidSessionDigest && operatorChat?.canReceive(uid);
+        return { available, enabled: !!android && !!installed.get(uid,installation,android.project),
+          ...(canReceive ? {operatorAlertsAvailable:true,operatorAlertsEnabled:operatorChat.enabled(uid,installation,androidSessionDigest)} : {}) };
       }
       if (name === 'moimin_android_push_remove') {
         removeInstallation.run(uid,installation);
@@ -327,12 +333,17 @@ export function createLocalNotifications(db, options = {}) {
       check(android,503,'FCM_NOT_CONFIGURED');
       check(body.p_project === android.project && validFcmToken(body.p_token));
       const muted = subscriptionRooms(body.p_muted_rooms ?? []);
+      const operatorAlerts=body.p_operator_alerts;
+      check(!Object.hasOwn(body,'p_operator_alerts') || typeof operatorAlerts === 'boolean');
       return transaction(() => {
+        const canReceive=androidSessionDigest && operatorChat?.canReceive(uid);
+        check(operatorAlerts!==true || canReceive,403,'OPERATOR_PUSH_FORBIDDEN');
         const item = upsertDevice.get(randomUUID(),uid,body.p_token,android.project,muted,clock(),'ANDROID',installation);
         check(item,403,'push-endpoint-already-registered');
         trimInstallation.run(uid,installation,item.id);
         trimDevices.run(uid,item.id,uid,item.id);
-        return { ok:true };
+        operatorChat?.configure(item.id,installation,operatorAlerts,androidSessionDigest);
+        return { ok:true,...(operatorAlerts!==undefined ? {operatorAlertsEnabled:operatorAlerts} : {}) };
       });
     }
     if (name === 'moimin_push_register') {
@@ -432,7 +443,9 @@ export function createLocalNotifications(db, options = {}) {
     revokeAccount: uid => removeAccountDevices.run(uid),
     kick() {
       if (closed) return;
-      pending ??= drain().catch(() => options.onError?.(new Error('Moimin notification delivery failed.'))).finally(() => { pending = undefined; });
+      pending ??= Promise.allSettled([drain(),operatorChat?.drain()]).then(results=>{
+        if (results.some(result=>result.status==='rejected')) options.onError?.(new Error('Moimin notification delivery failed.'));
+      }).finally(() => { pending = undefined; });
       return pending;
     },
     close() { closed = true; },

@@ -101,7 +101,8 @@ export function createLocalApi(options={}) {
   const support=createOperatorSupport(db,{moderation,now:options.now});
   const businessCatalog=createBusinessCatalog(db);
   groupOptions.businessCatalog=businessCatalog;
-  const notifications=createLocalNotifications(db,{onError:options.onError, cloud, ...options.notifications,onMetric:metric});
+  const notifications=createLocalNotifications(db,{onError:options.onError, cloud, ...options.notifications,
+    operatorRole:moderation.roleFor,onMetric:metric});
   db.exec(`CREATE TABLE IF NOT EXISTS route_daily(
     uid TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     day INTEGER NOT NULL, requests INTEGER NOT NULL
@@ -779,7 +780,7 @@ export function createLocalApi(options={}) {
     const data=await bodyOf(req,write?3100000:handlesNotification?65536:4096);
     check((auth.actor(req)?.id||'')===uid,401,'ACCOUNT_CHANGED');
     if (handlesNotification) {
-      const result=notifications.request(name,data,uid);
+      const result=notifications.request(name,data,uid,auth.androidSessionDigest(req));
       const markedPushAlert=name==='moimin_android_push_open' && result.alertRead===true;
       if (name === 'moimin_alert_mark_read' || markedPushAlert) {
         try {

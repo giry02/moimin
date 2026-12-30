@@ -11,6 +11,7 @@ import { CatalogDesk } from './admin-catalog';
 import { CommerceDesk } from './admin-commerce';
 import { OperatorWorkbench } from './admin-workbench';
 import { ChatAlertBanner, ChatContext, chatRiskLabel, decodeChatContext, isChatRisk, useChatAlerts, type ChatContextData, type ChatRisk } from './admin-chat-moderation';
+import { reportIdFromHash } from './admin-report-link';
 import './admin.css';
 
 const statuses = ['OPEN', 'RESOLVED', 'DISMISSED'] as const;
@@ -245,6 +246,7 @@ function AdminReports() {
   const writeRequest = useRef<AbortController | null>(null);
   const authRequest = useRef<AbortController | null>(null);
   const accessRequest = useRef<AbortController | null>(null);
+  const openedReportLink = useRef<string | null>(null);
   const details = useRef<HTMLElement>(null);
   const listTitle = useRef<HTMLHeadingElement>(null);
   const pageTitle = useRef<HTMLHeadingElement>(null);
@@ -258,6 +260,7 @@ function AdminReports() {
 
   const clearSensitive = useCallback(() => {
     cancelRequests();
+    openedReportLink.current = null;
     setQueue(emptyQueue); setSelection(null); setNote(''); setOperator(null); setDirectoryInitial({ id: '', query: '' });
     setSubmitting(null); setFeedback(null); setAuthError(''); setAuthBusy(false);
   }, [cancelRequests]);
@@ -317,7 +320,7 @@ function AdminReports() {
 
   const initialize = useCallback(() => {
     clearSensitive();
-    setStatus('OPEN'); setSource(''); setView('overview'); setGate('checking');
+    setStatus('OPEN'); setSource(''); setView(reportIdFromHash(window.location.hash) ? 'reports' : 'overview'); setGate('checking');
     const request = replaceRequest(accessRequest);
     void getOperator(request.signal).then(next => {
       if (request.signal.aborted) return;
@@ -401,15 +404,22 @@ function AdminReports() {
     }
   }
 
-  function closeDetail() {
+  const closeDetail = useCallback(() => {
     detailRequest.current?.abort(); detailRequest.current = null;
     setSelection(null); setNote('');
+  }, []);
+
+  function clearReportLink() {
+    openedReportLink.current = null;
+    if (reportIdFromHash(window.location.hash)) {
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+    }
   }
 
   function switchView(next: View, entry?: { id: string; displayName: string }) {
     if (writeRequest.current || (next === view && !entry)) return;
     listRequest.current?.abort(); listRequest.current = null;
-    closeDetail(); setFeedback(null); setView(next);
+    clearReportLink(); closeDetail(); setFeedback(null); setView(next);
     setDirectoryInitial({ id: entry?.id || '', query: entry?.displayName || '' });
     if(next==='workbench') {setDesk(operator?.role==='SUPPORT'?'settlement':'reportGroups');setSettlementTicket('');}
     if (next === 'reports') { setStatus('OPEN'); setSource(''); void loadQueue('OPEN', ''); }
@@ -419,29 +429,31 @@ function AdminReports() {
 
   function switchStatus(next: Status) {
     if (next === status || writeRequest.current) return;
-    closeDetail(); setFeedback(null); setStatus(next);
+    clearReportLink(); closeDetail(); setFeedback(null); setStatus(next);
     void loadQueue(next, source);
   }
 
   function switchSource(next: ReportSource) {
     if (next === source || writeRequest.current) return;
-    closeDetail(); setFeedback(null); setSource(next);
+    clearReportLink(); closeDetail(); setFeedback(null); setSource(next);
     void loadQueue(status, next);
   }
 
   function selectReport(id: string) {
     if (writeRequest.current || selection?.id === id) return;
-    setFeedback(null);
+    clearReportLink(); setFeedback(null);
     void loadDetail(id);
     details.current?.focus({ preventScroll: true });
     if (window.matchMedia('(max-width: 760px)').matches) details.current?.scrollIntoView({ block: 'start' });
   }
 
   function openSupportReport(id: string) {
+    if (writeRequest.current) return;
+    clearReportLink();
     openReport(id, '');
   }
 
-  function openReport(id: string | undefined, reportSource: ReportSource) {
+  const openReport = useCallback((id: string | undefined, reportSource: ReportSource) => {
     if (operator?.role === 'SUPPORT' || writeRequest.current) return;
     closeDetail(); setFeedback(null); setView('reports'); setStatus('OPEN'); setSource(reportSource);
     void loadQueue('OPEN', reportSource);
@@ -450,16 +462,34 @@ function AdminReports() {
       return;
     }
     void loadDetail(id).then(result => {
-      if (result && result.report.status !== 'OPEN') {
-        setStatus(result.report.status);
-        void loadQueue(result.report.status, reportSource);
-      }
+      if (!result) return;
+      const nextSource = result.report.riskLevel ? reportSource : '';
+      if (result.report.status === 'OPEN' && nextSource === reportSource) return;
+      setStatus(result.report.status); setSource(nextSource);
+      void loadQueue(result.report.status, nextSource);
     });
     requestAnimationFrame(() => {
       details.current?.focus({ preventScroll: true });
       if (window.matchMedia('(max-width: 760px)').matches) details.current?.scrollIntoView({ block: 'start' });
     });
-  }
+  }, [closeDetail, loadDetail, loadQueue, operator?.role]);
+
+  useEffect(() => {
+    if (gate !== 'ready' || !operator || operator.role === 'SUPPORT') return;
+    const followReportLink = () => {
+      const id = reportIdFromHash(window.location.hash);
+      if (!id) {
+        if (openedReportLink.current && !writeRequest.current) { openedReportLink.current = null; closeDetail(); }
+        return;
+      }
+      if (openedReportLink.current === id || writeRequest.current) return;
+      openedReportLink.current = id;
+      openReport(id, 'AUTOMATIC_CHAT');
+    };
+    followReportLink();
+    window.addEventListener('hashchange', followReportLink);
+    return () => window.removeEventListener('hashchange', followReportLink);
+  }, [gate, operator, openReport, closeDetail, submitting]);
 
   function refresh() {
     if (writeRequest.current) return;
@@ -518,7 +548,11 @@ function AdminReports() {
         <h1 id="admin-title" ref={pageTitle} tabIndex={-1}>{current.title}</h1>
         <div className="admin-account"><span>{operator.displayName || '관리자'} <span className="admin-state">{roleLabel[operator.role]}</span></span><button type="button" className="admin-button" onClick={() => void logout()}><LogOut size={16} aria-hidden="true" />로그아웃</button></div>
       </header>
-      {operator.role !== 'SUPPORT' && <ChatAlertBanner alerts={alerts} disabled={!!submitting} open={id => openReport(id, 'AUTOMATIC_CHAT')} />}
+      {operator.role !== 'SUPPORT' && <ChatAlertBanner alerts={alerts} disabled={!!submitting} open={id => {
+        if (writeRequest.current) return;
+        clearReportLink();
+        openReport(id, 'AUTOMATIC_CHAT');
+      }} />}
       {current.id === 'overview' && <OperationsHome checkAccess={checkAccessError} navigate={switchView} />}
       {current.id === 'support' && <SupportInbox key={operator.id} operator={operator} checkAccess={checkAccessError} onOpenReport={openSupportReport}
         onOpenSettlement={operator.role!=='MODERATOR'?id=>{switchView('workbench');setDesk('settlement');setSettlementTicket(id);}:undefined}/>}
@@ -571,7 +605,7 @@ function AdminReports() {
           <ReportDetails key={selection?.id || ''} selection={selection} note={note} setNote={setNote} submitting={submitting} operator={operator} checkAccess={checkAccessError}
             onAction={() => { if (selection) { void loadQueue(status, source); void loadDetail(selection.id, true); void refreshAlerts(); } }}
             onReview={decision => void review(decision)} onRetry={() => { if (selection) void loadDetail(selection.id); }}
-            onBack={() => { closeDetail(); listTitle.current?.focus({ preventScroll: true }); listTitle.current?.scrollIntoView({ block: 'start' }); }} />
+            onBack={() => { clearReportLink(); closeDetail(); listTitle.current?.focus({ preventScroll: true }); listTitle.current?.scrollIntoView({ block: 'start' }); }} />
         </section>
         </div>
       </>}
