@@ -10,6 +10,7 @@ import { AdminSecurity } from './admin-security';
 import { CatalogDesk } from './admin-catalog';
 import { CommerceDesk } from './admin-commerce';
 import { OperatorWorkbench } from './admin-workbench';
+import { ChatAlertBanner, ChatContext, chatRiskLabel, decodeChatContext, isChatRisk, useChatAlerts, type ChatContextData, type ChatRisk } from './admin-chat-moderation';
 import './admin.css';
 
 const statuses = ['OPEN', 'RESOLVED', 'DISMISSED'] as const;
@@ -18,12 +19,15 @@ type Decision = Exclude<Status, 'OPEN'>;
 type Counts = Record<Status, number>;
 type Gate = 'checking' | 'signedOut' | 'denied' | 'ready' | 'error' | 'security';
 type Desk = 'reportGroups' | 'diagnostics' | 'settlement';
+type ReportSource = '' | 'AUTOMATIC_CHAT';
 type Report = {
   id: string; groupId: string; groupName: string; kind: string; targetId: string;
   reason: string; createdAt: string; status: Status; reviewedAt: string | null;
+  riskLevel: ChatRisk | null; relatedCount: number;
 };
 type ReportDetail = {
   report: Report;
+  chatContext: ChatContextData | null;
   target: { available: boolean; title: string; body: string; account: { id: string; displayName: string } | null };
   review: { note: string; reviewedAt: string } | null;
   actions: CaseAction[];
@@ -56,12 +60,15 @@ const views = [
 
 function decodeReport(value: unknown): Report {
   if (!isRecord(value)) return invalidResponse();
-  const { id, groupId, groupName, kind, targetId, reason, createdAt, status, reviewedAt } = value;
+  const { id, groupId, groupName, kind, targetId, reason, createdAt, status, reviewedAt, source, riskLevel, relatedCount } = value;
   if (typeof id !== 'string' || !id || typeof groupId !== 'string' || typeof groupName !== 'string'
     || typeof kind !== 'string' || typeof targetId !== 'string' || typeof reason !== 'string'
     || typeof createdAt !== 'string' || !statuses.includes(status as Status)
     || !(reviewedAt === null || typeof reviewedAt === 'string')) return invalidResponse();
-  return { id, groupId, groupName, kind, targetId, reason, createdAt, status: status as Status, reviewedAt };
+  if (source === 'AUTOMATIC_CHAT' && !isChatRisk(riskLevel)) return invalidResponse();
+  return { id, groupId, groupName, kind, targetId, reason, createdAt, status: status as Status, reviewedAt,
+    riskLevel: source === 'AUTOMATIC_CHAT' && isChatRisk(riskLevel) ? riskLevel : null,
+    relatedCount: typeof relatedCount === 'number' && Number.isSafeInteger(relatedCount) && relatedCount > 0 ? relatedCount : 0 };
 }
 
 function decodeQueue(value: unknown, status: Status) {
@@ -81,7 +88,7 @@ function decodeQueue(value: unknown, status: Status) {
 }
 
 function decodeDetail(value: unknown, id: string): ReportDetail {
-  if (!isRecord(value) || !isRecord(value.target)) return invalidResponse();
+  if (!isRecord(value) || !isRecord(value.target) || !isRecord(value.report)) return invalidResponse();
   const report = decodeReport(value.report);
   const { available, title, body, account } = value.target;
   if (report.id !== id || typeof available !== 'boolean' || typeof title !== 'string' || typeof body !== 'string') {
@@ -98,7 +105,8 @@ function decodeDetail(value: unknown, id: string): ReportDetail {
   if (!Array.isArray(value.actions)) return invalidResponse();
   const assignee = value.assignee == null ? null : decodeAssignee(value.assignee);
   const assignees = Array.isArray(value.assignees) ? value.assignees.map(decodeAssignee) : [];
-  return { report, target: { available, title, body, account: account ? { id: String(account.id), displayName: String(account.displayName) } : null },
+  return { report, chatContext: decodeChatContext(value.report.chatContext),
+    target: { available, title, body, account: account ? { id: String(account.id), displayName: String(account.displayName) } : null },
     review, actions: value.actions.map(decodeAction), assignee, assignees };
 }
 
@@ -161,7 +169,7 @@ function ReportDetails({ selection, note, setNote, submitting, onReview, onRetry
     <h2>신고 상세</h2><p className="admin-error" role="alert">{selection.error || '신고 상세를 불러오지 못했습니다.'}</p>
     <button type="button" className="admin-button" onClick={onRetry}>다시 불러오기</button>
   </div>;
-  const { report, target, review, actions, assignee, assignees } = selection.data;
+  const { report, chatContext, target, review, actions, assignee, assignees } = selection.data;
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const button = (event.nativeEvent as SubmitEvent).submitter;
@@ -175,9 +183,15 @@ function ReportDetails({ selection, note, setNote, submitting, onReview, onRetry
       <div><dt>대상 유형</dt><dd>{kindLabel[report.kind] || '기타'}</dd></div>
       <div><dt>접수 시각</dt><dd><time dateTime={report.createdAt}>{formatDate(report.createdAt)}</time></dd></div>
       <div><dt>신고 ID</dt><dd className="admin-id">{report.id}</dd></div>
+      {report.riskLevel && <div><dt>접수 유형</dt><dd>자동 감지 · <span className="admin-chat-risk" data-risk={report.riskLevel}>{chatRiskLabel[report.riskLevel]}</span></dd></div>}
     </dl>
-    <section className="admin-detail-section" aria-labelledby="admin-reason-title"><h3 id="admin-reason-title">신고 사유</h3><p className="admin-prewrap">{report.reason || '등록된 사유 없음'}</p></section>
-    <section className="admin-detail-section" aria-labelledby="admin-target-title">
+    <section className="admin-detail-section" aria-labelledby="admin-reason-title">
+      <h3 id="admin-reason-title">{report.riskLevel ? '감지 사유' : '신고 사유'}</h3>
+      <p className="admin-prewrap">{report.reason || '등록된 사유 없음'}</p>
+      {report.relatedCount > 1 && <p className="admin-chat-room">같은 방의 검토 대기 {formatCount.format(report.relatedCount)}건</p>}
+    </section>
+    {chatContext && <ChatContext data={chatContext} automatic={!!report.riskLevel} />}
+    {!chatContext?.messages.some(message => message.isTarget) && <section className="admin-detail-section" aria-labelledby="admin-target-title">
       <h3 id="admin-target-title">대상 미리보기</h3>
       <div className="admin-preview">
         {target.available ? <>
@@ -185,7 +199,7 @@ function ReportDetails({ selection, note, setNote, submitting, onReview, onRetry
           {target.body ? <p className="admin-prewrap">{target.body}</p> : <p className="admin-muted">{report.kind === 'MEDIA' ? '첨부 자료의 존재만 확인할 수 있습니다.' : '표시할 텍스트가 없습니다.'}</p>}
         </> : <p className="admin-muted">신고 대상을 현재 확인할 수 없습니다.</p>}
       </div>
-    </section>
+    </section>}
     <ReportAssignment reportId={report.id} assignee={assignee} assignees={assignees} editable={report.status === 'OPEN' && !submitting} checkAccess={checkAccess} onChanged={onAction} />
     <ActionPanel actions={actions} options={report.status === 'DISMISSED' ? [] : [
       ...(target.available ? [{ kind: 'HIDE_CONTENT' as const, reportId: report.id }] : []),
@@ -213,6 +227,7 @@ function ReportDetails({ selection, note, setNote, submitting, onReview, onRetry
 function AdminReports() {
   const [gate, setGate] = useState<Gate>('checking');
   const [status, setStatus] = useState<Status>('OPEN');
+  const [source, setSource] = useState<ReportSource>('');
   const [operator, setOperator] = useState<Operator | null>(null);
   const [view, setView] = useState<View>('overview');
   const [desk,setDesk]=useState<Desk>('reportGroups');
@@ -256,11 +271,14 @@ function AdminReports() {
     return true;
   }, [clearSensitive]);
 
-  const loadQueue = useCallback(async (filter: Status, cursor?: string) => {
+  const { alerts, refreshAlerts } = useChatAlerts(gate === 'ready' && !!operator && operator.role !== 'SUPPORT', checkAccessError);
+
+  const loadQueue = useCallback(async (filter: Status, reportSource: ReportSource, cursor?: string) => {
     const request = replaceRequest(listRequest);
     setQueue(current => cursor ? { ...current, appending: true, error: '' }
       : { ...emptyQueue, counts: current.counts, loading: true });
     const params = new URLSearchParams({ status: filter });
+    if (reportSource) params.set('source', reportSource);
     if (cursor) params.set('cursor', cursor);
     try {
       const result = decodeQueue(await requestJson(`${reportPath}?${params}`, { signal: request.signal }), filter);
@@ -299,7 +317,7 @@ function AdminReports() {
 
   const initialize = useCallback(() => {
     clearSensitive();
-    setStatus('OPEN'); setView('overview'); setGate('checking');
+    setStatus('OPEN'); setSource(''); setView('overview'); setGate('checking');
     const request = replaceRequest(accessRequest);
     void getOperator(request.signal).then(next => {
       if (request.signal.aborted) return;
@@ -394,7 +412,7 @@ function AdminReports() {
     closeDetail(); setFeedback(null); setView(next);
     setDirectoryInitial({ id: entry?.id || '', query: entry?.displayName || '' });
     if(next==='workbench') {setDesk(operator?.role==='SUPPORT'?'settlement':'reportGroups');setSettlementTicket('');}
-    if (next === 'reports') { setStatus('OPEN'); void loadQueue('OPEN'); }
+    if (next === 'reports') { setStatus('OPEN'); setSource(''); void loadQueue('OPEN', ''); }
     if (window.scrollY > 0) window.scrollTo(0, 0);
     pageTitle.current?.focus({ preventScroll: true });
   }
@@ -402,7 +420,13 @@ function AdminReports() {
   function switchStatus(next: Status) {
     if (next === status || writeRequest.current) return;
     closeDetail(); setFeedback(null); setStatus(next);
-    void loadQueue(next);
+    void loadQueue(next, source);
+  }
+
+  function switchSource(next: ReportSource) {
+    if (next === source || writeRequest.current) return;
+    closeDetail(); setFeedback(null); setSource(next);
+    void loadQueue(status, next);
   }
 
   function selectReport(id: string) {
@@ -414,12 +438,21 @@ function AdminReports() {
   }
 
   function openSupportReport(id: string) {
-    if (operator?.role === 'SUPPORT') return;
-    switchView('reports');
+    openReport(id, '');
+  }
+
+  function openReport(id: string | undefined, reportSource: ReportSource) {
+    if (operator?.role === 'SUPPORT' || writeRequest.current) return;
+    closeDetail(); setFeedback(null); setView('reports'); setStatus('OPEN'); setSource(reportSource);
+    void loadQueue('OPEN', reportSource);
+    if (!id) {
+      requestAnimationFrame(() => listTitle.current?.focus({ preventScroll: true }));
+      return;
+    }
     void loadDetail(id).then(result => {
       if (result && result.report.status !== 'OPEN') {
         setStatus(result.report.status);
-        void loadQueue(result.report.status);
+        void loadQueue(result.report.status, reportSource);
       }
     });
     requestAnimationFrame(() => {
@@ -431,7 +464,8 @@ function AdminReports() {
   function refresh() {
     if (writeRequest.current) return;
     setFeedback(null);
-    void loadQueue(status);
+    void loadQueue(status, source);
+    void refreshAlerts();
     if (selection?.id) void loadDetail(selection.id, true);
   }
 
@@ -446,12 +480,12 @@ function AdminReports() {
       if (request.signal.aborted) return;
       if (!isRecord(saved) || saved.id !== id || saved.status !== decision || typeof saved.reviewedAt !== 'string') return invalidResponse();
       setFeedback({ text: decision === 'RESOLVED' ? '신고를 처리 완료로 기록했습니다.' : '신고를 기각으로 기록했습니다.', error: false });
-      void loadQueue(status); void loadDetail(id);
+      void loadQueue(status, source); void loadDetail(id); void refreshAlerts();
     } catch (error) {
       if (request.signal.aborted || checkAccessError(error)) return;
       if (error instanceof ServiceError && error.status === 409) {
         setFeedback({ text: '신고 상태가 바뀌었습니다. 최신 처리 기록을 확인해 주세요.', error: true });
-        void loadQueue(status); void loadDetail(id);
+        void loadQueue(status, source); void loadDetail(id); void refreshAlerts();
       } else {
         setFeedback({ text: operationError(error, '처리 결과를 확인하지 못했습니다. 다시 제출하기 전에 신고 상태를 새로고침해 주세요.'), error: true });
       }
@@ -484,6 +518,7 @@ function AdminReports() {
         <h1 id="admin-title" ref={pageTitle} tabIndex={-1}>{current.title}</h1>
         <div className="admin-account"><span>{operator.displayName || '관리자'} <span className="admin-state">{roleLabel[operator.role]}</span></span><button type="button" className="admin-button" onClick={() => void logout()}><LogOut size={16} aria-hidden="true" />로그아웃</button></div>
       </header>
+      {operator.role !== 'SUPPORT' && <ChatAlertBanner alerts={alerts} disabled={!!submitting} open={id => openReport(id, 'AUTOMATIC_CHAT')} />}
       {current.id === 'overview' && <OperationsHome checkAccess={checkAccessError} navigate={switchView} />}
       {current.id === 'support' && <SupportInbox key={operator.id} operator={operator} checkAccess={checkAccessError} onOpenReport={openSupportReport}
         onOpenSettlement={operator.role!=='MODERATOR'?id=>{switchView('workbench');setDesk('settlement');setSettlementTicket(id);}:undefined}/>}
@@ -503,6 +538,10 @@ function AdminReports() {
           {statuses.map(item => <button key={item} type="button" className="admin-status-button" aria-pressed={status === item} disabled={!!submitting} onClick={() => switchStatus(item)}>
             <span>{statusLabel[item]}</span>{queue.counts && <span className="admin-count">{formatCount.format(queue.counts[item])}</span>}
           </button>)}
+          <label className="admin-report-source">접수 유형 <select className="admin-button" value={source} disabled={!!submitting}
+            onChange={event => switchSource(event.target.value === 'AUTOMATIC_CHAT' ? 'AUTOMATIC_CHAT' : '')}>
+            <option value="">전체</option><option value="AUTOMATIC_CHAT">자동 감지</option>
+          </select></label>
         </nav>
         {feedback && <p className="admin-feedback" data-error={feedback.error} role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
         <div className="admin-workspace">
@@ -515,20 +554,22 @@ function AdminReports() {
           {!queue.loading && queue.items.length > 0 && <ul className="admin-report-list">
             {queue.items.map(item => <li key={item.id}><button type="button" className="admin-report-row" aria-current={selection?.id === item.id ? 'true' : undefined}
               disabled={!!submitting} onClick={() => selectReport(item.id)}>
-              <span><span className="admin-row-meta"><span>{kindLabel[item.kind] || '기타'}</span><time dateTime={item.createdAt}>{formatDate(item.createdAt)}</time></span>
+              <span><span className="admin-row-meta">
+                {item.riskLevel ? <span className="admin-chat-risk" data-risk={item.riskLevel}>자동 감지 · {chatRiskLabel[item.riskLevel]}</span> : <span>{kindLabel[item.kind] || '기타'}</span>}
+                <time dateTime={item.createdAt}>{formatDate(item.createdAt)}</time></span>
                 <strong>{item.groupName || '모임 정보 없음'}</strong><span className="admin-row-reason">{item.reason || '등록된 사유 없음'}</span></span>
               <ChevronRight size={17} aria-hidden="true" />
             </button></li>)}
           </ul>}
           {queue.error && <div className="admin-queue-state"><p className="admin-error" role="alert">{queue.error}</p>
-            <button type="button" className="admin-button" onClick={() => void loadQueue(status, queue.nextCursor || undefined)}>다시 불러오기</button></div>}
+            <button type="button" className="admin-button" onClick={() => void loadQueue(status, source, queue.nextCursor || undefined)}>다시 불러오기</button></div>}
           {!queue.loading && !queue.error && !queue.items.length && <div className="admin-queue-state"><p className="admin-muted">{status === 'OPEN' ? '검토할 신고가 없습니다.' : status === 'RESOLVED' ? '처리 완료된 신고가 없습니다.' : '기각된 신고가 없습니다.'}</p></div>}
           {queue.nextCursor && !queue.error && <div className="admin-load-more"><button type="button" className="admin-button" disabled={queue.appending || !!submitting}
-            onClick={() => void loadQueue(status, queue.nextCursor!)}>{queue.appending ? '불러오는 중' : '더 보기'}</button></div>}
+            onClick={() => void loadQueue(status, source, queue.nextCursor!)}>{queue.appending ? '불러오는 중' : '더 보기'}</button></div>}
         </section>
         <section className="admin-detail" ref={details} tabIndex={-1} aria-label="신고 상세" aria-busy={selection?.loading || !!submitting}>
           <ReportDetails key={selection?.id || ''} selection={selection} note={note} setNote={setNote} submitting={submitting} operator={operator} checkAccess={checkAccessError}
-            onAction={() => { if (selection) { void loadQueue(status); void loadDetail(selection.id, true); } }}
+            onAction={() => { if (selection) { void loadQueue(status, source); void loadDetail(selection.id, true); void refreshAlerts(); } }}
             onReview={decision => void review(decision)} onRetry={() => { if (selection) void loadDetail(selection.id); }}
             onBack={() => { closeDetail(); listTitle.current?.focus({ preventScroll: true }); listTitle.current?.scrollIntoView({ block: 'start' }); }} />
         </section>

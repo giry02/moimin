@@ -408,6 +408,7 @@ export function createLocalApi(options={}) {
       }
     } else if(section==='reports' && !verb) {
       if(!id) { readOnly(); result=operatorReports.list(params,operator); }
+      else if(id==='alerts') { readOnly(); check(!url.search,400,'INVALID_REPORT_FILTER'); result=operatorReports.alerts(operator); }
       else if(!post) { check(!url.search,400,'INVALID_REPORT_FILTER'); result=operatorReports.detail(id,operator); }
       else {
         const {input,current}=await mutation();

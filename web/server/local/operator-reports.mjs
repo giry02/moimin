@@ -1,5 +1,6 @@
 import { createOperatorModeration, operatorObjectId as immutableId, operatorPreview as previewText,
   operatorUuid as reportId, requireOperator as require } from './operator-moderation.mjs';
+import { publicChatPreview, readPublicChatContext } from './operator-chat-reports.mjs';
 
 // Private target previews are scoped to a report. The moderation record is
 // separate from the source and from the decision stored on the report.
@@ -7,8 +8,9 @@ const statuses = new Set(['OPEN', 'RESOLVED', 'DISMISSED']);
 const decisions = new Set(['RESOLVED', 'DISMISSED']);
 const fail = (status, code) => { throw Object.assign(new Error(code), { status, code }); };
 const pageSize = 25;
+const automaticSource = 'AUTOMATIC_CHAT';
 
-function readCursor(value, status) {
+function readCursor(value, status, source) {
   if (value === null || value === '') return null;
   require(typeof value === 'string' && value.length <= 512 && /^[A-Za-z0-9_-]+$/.test(value), 400, 'INVALID_REPORT_CURSOR');
   let cursor;
@@ -17,26 +19,39 @@ function readCursor(value, status) {
     if (decoded.toString('base64url') !== value) throw new Error();
     cursor = JSON.parse(decoded.toString('utf8'));
   } catch { fail(400, 'INVALID_REPORT_CURSOR'); }
-  require(cursor && !Array.isArray(cursor) && Object.keys(cursor).sort().join(',') === 'createdAt,id,status,v'
-    && cursor.v === 1 && cursor.status === status && reportId(cursor.id)
+  const keys = source ? 'createdAt,id,source,status,v' : 'createdAt,id,status,v';
+  require(cursor && !Array.isArray(cursor) && Object.keys(cursor).sort().join(',') === keys
+    && cursor.v === 1 && cursor.status === status && cursor.source === (source || undefined) && reportId(cursor.id)
     && typeof cursor.createdAt === 'string' && cursor.createdAt.length <= 40
     && Number.isFinite(Date.parse(cursor.createdAt)), 400, 'INVALID_REPORT_CURSOR');
   return cursor;
 }
 
-function pageCursor(item, status) {
-  return Buffer.from(JSON.stringify({ v: 1, status, createdAt: item.createdAt, id: item.id })).toString('base64url');
+function pageCursor(item, status, source) {
+  return Buffer.from(JSON.stringify({ v: 1, status, createdAt: item.createdAt, id: item.id, source: source || undefined })).toString('base64url');
 }
 
 const selection = `SELECT r.id, r.gid, r.kind, r.target, r.reason, r.created, r.status,
   CASE WHEN json_valid(g.profile) THEN json_extract(g.profile,'$.name') ELSE '' END AS group_name,
-  v.reviewed_at FROM reports r JOIN clubs g ON g.id=r.gid
-  LEFT JOIN operator_report_reviews v ON v.report_id=r.id`;
+  v.reviewed_at, c.risk_level, c.categories,
+  CASE WHEN c.report_id IS NOT NULL THEN (SELECT count(*) FROM operator_public_chat_entries related
+    JOIN reports pending ON pending.id=related.report_id WHERE related.gid=r.gid AND pending.status='OPEN') END AS related_count
+  FROM reports r JOIN clubs g ON g.id=r.gid
+  LEFT JOIN operator_report_reviews v ON v.report_id=r.id
+  LEFT JOIN operator_public_chat_entries c ON c.report_id=r.id`;
 const reportItem = row => ({
   id: row.id, groupId: row.gid, groupName: previewText(row.group_name, 180), kind: row.kind,
   targetId: row.target, reason: previewText(row.reason, 120), createdAt: row.created,
   status: row.status, reviewedAt: row.reviewed_at ?? null,
+  ...(row.risk_level ? { source: automaticSource, roomName: previewText(row.group_name, 180), riskLevel: row.risk_level,
+    detectionCategories: JSON.parse(row.categories), relatedCount: Number(row.related_count) } : {}),
 });
+
+const pendingAutoReports = `FROM operator_public_chat_entries c JOIN reports r ON r.id=c.report_id WHERE r.status='OPEN'`;
+
+function openChatAlertCount(db) {
+  return db.prepare(`SELECT count(*) AS count, count(DISTINCT c.gid) AS roomCount ${pendingAutoReports}`).get();
+}
 
 export function createOperatorReports(db, { operatorIds, now = Date.now,
   moderation = createOperatorModeration(db, { operatorIds, now }) } = {}) {
@@ -75,25 +90,46 @@ export function createOperatorReports(db, { operatorIds, now = Date.now,
 
   function list(params, operator) {
     moderation.assertRole(operator, 'OWNER', 'MODERATOR');
-    require([...params.keys()].every(key => key === 'status' || key === 'cursor')
-      && params.getAll('status').length <= 1 && params.getAll('cursor').length <= 1, 400, 'INVALID_REPORT_FILTER');
+    const keys = ['status', 'cursor', 'source'];
+    require([...params.keys()].every(key => keys.includes(key))
+      && keys.every(key => params.getAll(key).length <= 1), 400, 'INVALID_REPORT_FILTER');
     const status = params.get('status') ?? 'OPEN';
-    require(statuses.has(status), 400, 'INVALID_REPORT_FILTER');
-    const cursor = readCursor(params.get('cursor'), status);
+    const source = params.get('source') ?? '';
+    require(statuses.has(status) && (!source || source === automaticSource), 400, 'INVALID_REPORT_FILTER');
+    const cursor = readCursor(params.get('cursor'), status, source);
+    const filterAuto = source ? ' AND c.report_id IS NOT NULL' : '';
     db.exec('BEGIN');
     try {
       const counts = { OPEN: 0, RESOLVED: 0, DISMISSED: 0 };
-      for (const row of db.prepare("SELECT status, count(*) AS total FROM reports WHERE status IN ('OPEN','RESOLVED','DISMISSED') GROUP BY status").all()) {
+      const scope = source ? 'JOIN operator_public_chat_entries c ON c.report_id=r.id' : '';
+      for (const row of db.prepare(`SELECT r.status, count(*) AS total FROM reports r ${scope}
+        WHERE r.status IN ('OPEN','RESOLVED','DISMISSED') GROUP BY r.status`).all()) {
         counts[row.status] = Number(row.total);
       }
       const rows = cursor
-        ? db.prepare(selection + ' WHERE r.status=? AND (r.created>? OR (r.created=? AND r.id>?)) ORDER BY r.created,r.id LIMIT ?')
+        ? db.prepare(selection + ` WHERE r.status=?${filterAuto} AND (r.created>? OR (r.created=? AND r.id>?)) ORDER BY r.created,r.id LIMIT ?`)
           .all(status, cursor.createdAt, cursor.createdAt, cursor.id, pageSize + 1)
-        : db.prepare(selection + ' WHERE r.status=? ORDER BY r.created,r.id LIMIT ?').all(status, pageSize + 1);
+        : db.prepare(selection + ` WHERE r.status=?${filterAuto} ORDER BY r.created,r.id LIMIT ?`).all(status, pageSize + 1);
       const items = rows.slice(0, pageSize).map(reportItem);
-      const nextCursor = rows.length > pageSize ? pageCursor(items[items.length - 1], status) : null;
+      const nextCursor = rows.length > pageSize ? pageCursor(items[items.length - 1], status, source) : null;
+      const summary = { autoChatAlerts: Number(openChatAlertCount(db).count) };
       db.exec('COMMIT');
-      return { counts, items, nextCursor, operator: moderation.session(operator).operator };
+      return { counts, items, nextCursor, summary, operator: moderation.session(operator).operator };
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
+  }
+
+  function alerts(operator) {
+    moderation.assertRole(operator, 'OWNER', 'MODERATOR');
+    db.exec('BEGIN');
+    try {
+      const { count, roomCount } = openChatAlertCount(db);
+      const latest = count ? db.prepare(`SELECT r.id,r.reason,c.risk_level,json_extract(g.profile,'$.name') AS group_name
+        FROM operator_public_chat_entries c JOIN reports r ON r.id=c.report_id JOIN clubs g ON g.id=r.gid
+        WHERE r.status='OPEN' ORDER BY (c.risk_level='URGENT') DESC,r.created DESC,r.id DESC LIMIT 1`).get() : null;
+      db.exec('COMMIT');
+      return { count: Number(count), roomCount: Number(roomCount), latest: latest ? {
+        id: latest.id, groupName: previewText(latest.group_name, 180), reason: previewText(latest.reason, 120), riskLevel: latest.risk_level,
+      } : null };
     } catch (error) { db.exec('ROLLBACK'); throw error; }
   }
 
@@ -121,7 +157,7 @@ export function createOperatorReports(db, { operatorIds, now = Date.now,
     catch { return unavailable; }
     if (!item || typeof item !== 'object' || item.deleted) return unavailable;
     return { available: true, title: row.kind === 'POST' ? previewText(item.title, 180) || '신고된 게시글' : '신고된 대화',
-      body: previewText(item.body, 4000) };
+      body: row.risk_level ? publicChatPreview(item.body, 4000) : previewText(item.body, 4000) };
   }
 
   function reportAssignee(uid) {
@@ -148,7 +184,9 @@ export function createOperatorReports(db, { operatorIds, now = Date.now,
       const review = db.prepare('SELECT note, reviewed_at FROM operator_report_reviews WHERE report_id=?').get(id);
       const account = moderation.reportAccount(row);
       const assignment = db.prepare('SELECT assignee_id FROM operator_report_assignments WHERE report_id=?').get(id);
-      const result = { report: reportItem(row), target: { ...targetPreview(row), account }, actions: moderation.actionsForReport(row, account),
+      const chatContext = row.risk_level ? readPublicChatContext(db, row) : null;
+      const result = { report: { ...reportItem(row), ...(chatContext ? { chatContext } : {}) },
+        target: { ...targetPreview(row), account }, actions: moderation.actionsForReport(row, account),
         assignee: reportAssignee(assignment?.assignee_id), assignees: row.status === 'OPEN' ? eligibleAssignees(operator) : [],
         review: review ? { note: previewText(review.note, 1000), reviewedAt: review.reviewed_at } : null };
       moderation.record(operator, 'VIEW_REPORT', 'REPORT', row.id, row.id);
@@ -206,5 +244,5 @@ export function createOperatorReports(db, { operatorIds, now = Date.now,
     } catch (error) { db.exec('ROLLBACK'); throw error; }
   }
 
-  return { authorize, list, detail, decide, assign };
+  return { authorize, list, alerts, detail, decide, assign };
 }

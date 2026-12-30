@@ -20,6 +20,7 @@ import { attachmentLabel, isChatAttachmentMime, safeChatAttachmentName, MAX_CHAT
 import { createSharedActivityExtras, activityExtraActions } from './shared-activity-extras.mjs';
 import { isTogetherPlaceFeedback, isTogetherPlaceMenu } from '../../src/together/businessAssessments.ts';
 import { createOperatorSchema } from './operator-moderation.mjs';
+import { createOperatorChatSchema, recordPublicChat } from './operator-chat-reports.mjs';
 import { createPlaceControlSchema } from './operator-place-controls.mjs';
 import { accountRestriction, visibleContent, visibleEntry, visibleGroup, visibleMedia, visibleMessageAttachment } from './operator-visibility.mjs';
 
@@ -135,6 +136,7 @@ export function createGroups(db, objects, options = {}) {
     CREATE INDEX IF NOT EXISTS appointments_gid ON appointments(gid,id);
   `);
   createOperatorSchema(db);
+  createOperatorChatSchema(db);
   createPlaceControlSchema(db);
   const one = (sql,...args) => db.prepare(sql).get(...args);
   const all = (sql,...args) => db.prepare(sql).all(...args);
@@ -1075,6 +1077,16 @@ export function createGroups(db, objects, options = {}) {
             return;
           }
         }
+        if(!hasLocation && !hasAttachment) {
+          const previous=one('SELECT gid,aid,kind,author,payload FROM entries WHERE id=?',d.id);
+          if(previous) {
+            const prior=JSON.parse(previous.payload);
+            current(previous.gid===gid && previous.aid===aid && previous.kind==='messages' && previous.author===uid && !prior.deleted
+              && !prior.sharedLocation && !prior.attachment && prior.body===item.body && prior.stickerId===item.stickerId
+              && prior.replyToMessageId===item.replyToMessageId && JSON.stringify(prior.mentions)===JSON.stringify(item.mentions));
+            return;
+          }
+        }
       } else {
         if(d.category==='NOTICE') allowed(manager(g,uid) || appointment?.leadId===uid || appointment?.editorIds?.includes(uid));
         Object.assign(item,{groupId:gid,activityId:aid||undefined,category:d.category,title:text(d.title,180,true),placeRatings:d.placeRatings?.length?d.placeRatings:undefined});
@@ -1109,7 +1121,13 @@ export function createGroups(db, objects, options = {}) {
           photo(gid,uid,'post:'+d.id,attachment.url,attachment.caption);
         }
       }
-      run('INSERT INTO entries(id,gid,aid,kind,author,payload) VALUES(?,?,?,?,?,?)',item.id,gid,aid,chat?'messages':'posts',uid,encode(item,64000));
+      const inserted=run('INSERT INTO entries(id,gid,aid,kind,author,payload) VALUES(?,?,?,?,?,?)',item.id,gid,aid,chat?'messages':'posts',uid,encode(item,64000));
+      if(chat && !aid && !hasLocation && !hasAttachment && !item.stickerId && g.published===1 && !publicHidden(gid)) {
+        const profile=JSON.parse(g.profile);
+        if(['HOBBY','GUIDE'].includes(profile.kind) && profile.spaceType!=='ACTIVITY' && !profile.archived) {
+          recordPublicChat(db,gid,inserted.lastInsertRowid,item,uid);
+        }
+      }
       if(item.publicPreview)run('INSERT INTO public_review_previews VALUES(?,?,?,?,?,?)',item.id,gid,uid,item.publicPreview.title,item.publicPreview.excerpt,item.publicPreview.publishedAt);
       for(const m of item.mentions??[]) run('INSERT OR IGNORE INTO mention_refs VALUES(?,?)',m.userId,item.id);
       return;
