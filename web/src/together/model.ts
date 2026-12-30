@@ -35,6 +35,8 @@ export interface TogetherGroup {
   spaceType?: 'GROUP' | 'ACTIVITY';
   visibility: 'PRIVATE' | 'PUBLIC'; ownerId: string; memberIds: string[]; managerIds: string[];
   archived: boolean; promotionPublished: boolean; promotionActivityIds?: string[]; interestPlaceIds?: string[]; blockedMemberIds?: string[];
+  accountRestrictedUntil?: string;
+  operatorHidden?: boolean;
   publicMemberCount?: number;
   publicReviews?: { title: string; excerpt: string; publishedAt: string }[];
   discovery?: GroupDiscoveryProfile; sourceKind?: 'EXAMPLE' | 'LOCAL' | 'SERVER';

@@ -9,6 +9,7 @@ const webRoot = fileURLToPath(new URL('./', import.meta.url));
 const groupRoot = resolve(webRoot, 'group-site');
 const groupMediaRoot = resolve(webRoot, 'public/media/groups');
 const mainEntry = normalizePath(resolve(webRoot, 'src/group-site/main.tsx'));
+const adminEntry = normalizePath(resolve(webRoot, 'src/group-site/admin-main.tsx'));
 const notificationWorkerName = 'group-notifications-sw.js';
 
 function groupNotificationWorkerPlugin(): Plugin {
@@ -59,14 +60,16 @@ function groupMediaAssetsPlugin(): Plugin {
   };
 }
 
-/** The shared TypeScript entry lives outside this independent HTML root. */
+/** The TypeScript entries live outside this independent HTML root. */
 function groupEntryPlugin(): Plugin {
   return {
     name: 'spotlog-group-entry',
     transformIndexHtml: {
       order: 'pre',
       handler(html, context) {
-        return context.server ? html.replace('src="../src/group-site/main.tsx"', `src="/@fs/${mainEntry}"`) : html;
+        return context.server ? html
+          .replace('src="../src/group-site/main.tsx"', `src="/@fs/${mainEntry}"`)
+          .replace('src="../src/group-site/admin-main.tsx"', `src="/@fs/${adminEntry}"`) : html;
       },
     },
   };
@@ -93,7 +96,11 @@ export default defineConfig(({ mode }) => {
     publicDir: false,
     plugins: [react(), groupEntryPlugin(), groupMediaAssetsPlugin(), groupNotificationWorkerPlugin(), receiptOcrAssetsPlugin()],
     optimizeDeps: { include: ['tesseract.js'] },
-    build: { outDir: resolve(groupRoot, 'dist'), emptyOutDir: true },
+    build: {
+      outDir: resolve(groupRoot, 'dist'),
+      emptyOutDir: true,
+      rolldownOptions: { input: { main: resolve(groupRoot, 'index.html'), admin: resolve(groupRoot, 'admin.html') } },
+    },
     preview: { host: '127.0.0.1', port: 5218, strictPort: true, proxy },
     server: {
       host: '127.0.0.1', port: 5217, strictPort: true,

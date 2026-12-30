@@ -40,6 +40,12 @@ final class NativeAccount {
             if (this != current) throw new Failure(401);
             return new JSONTokener(postText(connect(path),body,6*1024*1024)).nextValue();
         }
+        JSONObject supportOverview(String cursor) throws Exception {
+            if(this!=current)throw new Failure(401);
+            String path="/api/support"+(cursor.isEmpty()?"":"?cursor="+android.net.Uri.encode(cursor));
+            HttpURLConnection http=get(path,"application/json");
+            try{return new JSONObject(responseText(http,768*1024));}finally{http.disconnect();}
+        }
         JSONObject venuePreferences() throws Exception {
             HttpURLConnection http=get("/api/rag/preferences","application/json");
             try{return new JSONObject(responseText(http,1024*1024));}finally{http.disconnect();}

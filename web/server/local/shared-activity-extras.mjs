@@ -3,6 +3,7 @@ import { acknowledgePersonalRoute, previewPersonalRouteAcknowledgement, removePe
 import { publishVisitGuide, previewVisitGuide, readVisitGuide, revokeVisitGuide, saveVisitGuide, selectVisitGuide } from '../../src/together/visitGuides.ts';
 import { shareMemberJournal } from '../../src/together/memberRecords.ts';
 import { activityPlaceById } from '../../src/together/activityPlaces.ts';
+import { visibleGroup } from './operator-visibility.mjs';
 
 const fields=['decisions','personalRoutes','visitGuides','sharedJournals'];
 export const activityExtraActions = new Set(['decision-create','decision-respond','decision-apply','personal-route-save','personal-route-remove','personal-route-acknowledge','visit-guide-save','visit-guide-publish','visit-guide-revoke','journal-share','journal-withdraw']);
@@ -103,7 +104,7 @@ export function createSharedActivityExtras(db,{check,allowed,current,encode,vali
   }
   function publicGuide(token) {
     check(typeof token==='string'&&/^[a-f0-9]{64}$/.test(token),404);
-    const row=db.prepare('SELECT gid,aid,creator FROM visit_guide_tokens WHERE token=?').get(token);
+    const row=db.prepare(`SELECT t.gid,t.aid,t.creator FROM visit_guide_tokens t WHERE t.token=? AND ${visibleGroup('t.gid')}`).get(token);
     check(row,404);
     const g=db.prepare('SELECT * FROM clubs WHERE id=?').get(row.gid);
     try{const {state,placeList}=context(g,row.creator,row.aid);return readVisitGuide(state,token,placeList);}catch{check(false,404);}

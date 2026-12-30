@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { isIP } from 'node:net';
@@ -23,6 +24,13 @@ import { createPersistentSemanticIndex } from './persistent-semantic-index.mjs';
 import { createRagIndexSourceReader } from './rag-index-sources.mjs';
 import { createPlaceBookmarks } from './place-bookmarks.mjs';
 import { MAX_ALBUM_VIDEO_BYTES, albumVideoRange, decodeAlbumCaption, isAlbumMp4 } from './album-video.mjs';
+import { createOperatorReports } from './operator-reports.mjs';
+import { createOperatorModeration, createOperatorSchema } from './operator-moderation.mjs';
+import { createOperatorSupport } from './operator-support.mjs';
+import { createOperatorMfa } from './operator-mfa.mjs';
+import { createOperatorWorkbench } from './operator-workbench.mjs';
+import { createOperatorCommerce } from './operator-commerce.mjs';
+import { createOperatorPlaces } from './operator-place-controls.mjs';
 
 async function bodyOf(req, max) {
   check(/^application\/json(?:;|$)/i.test(req.headers['content-type']||''),415);
@@ -42,6 +50,7 @@ async function bodyOf(req, max) {
 const commands=new Set(['moimin_group_command','moimin_workspace_command']);
 const changes=new Set(['edit-group','publish','unpublish','join','withdraw','leave','block','unblock','approve','decline','transfer','set-role','accept-invite','account-deleted','create-standalone','close-temporary','restore-temporary','expire-temporary']);
 const localOrigin=/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/;
+const operatorDirectories=new Map([['members','member'],['groups','group'],['operators','role'],['audit',null]]);
 export function createLocalApi(options={}) {
   const directory=resolve(options.directory || process.env.MOIMIN_DATA_DIR || '.local/moimin');
   const cloud = options.cloud === true;
@@ -58,17 +67,41 @@ export function createLocalApi(options={}) {
     const address=typeof forwarded==='string' ? forwarded.split(',')[0].trim() : '';
     return isIP(address) ? address : req.socket.remoteAddress || 'local';
   };
-  const auth=createAuth(db,{...options.auth,origin, ...(cloud ? {cloud:true,defer:options.defer,peer:peerAddress} : {}),onDelete:uid=>{
+  let workbench;
+  function metric(channel,outcome) {
+    try { workbench?.record(channel,outcome); }
+    catch(error) { options.onError?.(error); }
+  }
+  const auth=createAuth(db,{...options.auth,origin,onMetric:metric, ...(cloud ? {cloud:true,defer:options.defer,peer:peerAddress} : {}),onDelete:uid=>{
     const affected=groups.onDelete(uid);
     if(cloud)for(const {gid} of affected)runtime.record({groupId:gid,kind:'account-deleted'});
     return affected;
   }});
   const mediaDirectory = resolve(options.mediaDirectory || process.env.MOIMIN_MEDIA_DIR || resolve(directory, 'objects'));
-  const groupOptions=cloud ? {storage:options.mediaStorage,onChange:change=>{if(change.kind!=='mark-read')runtime.record(change);}} : {};
+  createOperatorSchema(db);
+  const groupOptions={now:options.now,...(cloud ? {storage:options.mediaStorage,onChange:change=>{if(change.kind!=='mark-read')runtime.record(change);}} : {})};
   const groups=createGroups(db,mediaDirectory,groupOptions);
+  const operatorOptions={
+    operatorIds:Object.hasOwn(options,'operatorIds') ? options.operatorIds : process.env.MOIMIN_OPERATOR_IDS,
+    now:options.now,
+  };
+  const moderation=createOperatorModeration(db,{
+    ...operatorOptions,
+    onAction: cloud ? action => {
+      const {change,recipient}=operatorChange(action);
+      runtime.record(change,recipient);
+      supportChanged(support.outcomeRecipients(action));
+    } : undefined,
+  });
+  const operatorReports=createOperatorReports(db,{...operatorOptions,moderation});
+  const mfa=createOperatorMfa(db,{...options.operatorMfa,
+    key:options.operatorMfa?.key ?? process.env.MOIMIN_OPERATOR_MFA_KEY,
+    required:options.operatorMfa?.required ?? process.env.MOIMIN_OPERATOR_MFA_REQUIRED==='1',
+    now:options.now,moderation});
+  const support=createOperatorSupport(db,{moderation,now:options.now});
   const businessCatalog=createBusinessCatalog(db);
   groupOptions.businessCatalog=businessCatalog;
-  const notifications=createLocalNotifications(db,{onError:options.onError, cloud, ...options.notifications});
+  const notifications=createLocalNotifications(db,{onError:options.onError, cloud, ...options.notifications,onMetric:metric});
   db.exec(`CREATE TABLE IF NOT EXISTS route_daily(
     uid TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     day INTEGER NOT NULL, requests INTEGER NOT NULL
@@ -91,9 +124,18 @@ export function createLocalApi(options={}) {
     section TEXT PRIMARY KEY, payload TEXT NOT NULL
   ) STRICT`);
   seedPublicPlaces(db, options.publicCatalogFile ?? process.env.MOIMIN_PUBLIC_CATALOG_FILE);
+  const placeControls=createOperatorPlaces(db,{moderation,now:options.now});
+  groupOptions.placeProjection=placeControls.projectList;
+  const commerce=createOperatorCommerce(db,{moderation,now:options.now,placeVisible:placeControls.visible});
+  workbench=createOperatorWorkbench(db,{moderation,now:options.now,isMember:groups.member,configured:()=>({
+    ai:roomKnowledge.modelAvailable||Boolean(ai),map:Boolean(providers.apiKey),business:Boolean(providers.apiKey),
+    webPush:Boolean(notifications.config().publicKey),androidPush:Boolean(notifications.config().android),
+    emailSignup:auth.readiness().emailSignupAvailable,emailDelivery:auth.readiness().emailDeliveryConfigured,
+  })});
   const publicPlaces = db.prepare("SELECT payload FROM sample_catalog WHERE section='places' AND length(payload)<=2000000");
-  const bookmarks = createPlaceBookmarks(db, publicPlaces, businessCatalog);
-  const venueEvidence = createVenueEvidence(db, groups, { now: options.now });
+  const bookmarks = createPlaceBookmarks(db, publicPlaces, businessCatalog, placeControls.projectList);
+  const venueEvidence = createVenueEvidence(db, groups, {now:options.now,placeProjection:placeControls.projectList,
+    publicPlaces:()=>placeControls.projectList(JSON.parse(publicPlaces.get()?.payload??'[]'))});
   const embedding = options.semanticKnowledge ?? (process.env.MOIMIN_RAG_SEMANTIC_ENABLED === '1' ? createSemanticKnowledge({ onError: options.onError }) : undefined);
   const vectorIndex = options.vectorIndex ?? (embedding && options.persistentSemantic !== false
     ? createPersistentSemanticIndex(db, { semanticKnowledge: embedding, now: options.now, onError: options.onError }) : undefined);
@@ -163,6 +205,10 @@ export function createLocalApi(options={}) {
     } else if (change.groupId) {
       const {groupId,kind}=change;
       const allowed=groups.member(groupId,s.uid);
+      if(kind==='moderation') {
+        if(s.groupId && s.groupId!==groupId) return;
+        return allowed ? change : s.groupId===groupId ? {kind:'refresh'} : undefined;
+      }
       if(!allowed && !changes.has(kind)) return;
       if(s.groupId && s.groupId!==groupId) return;
       if(s.activityId && !changes.has(kind) && kind!=='avatar' && change.activityId!==s.activityId) return;
@@ -179,12 +225,24 @@ export function createLocalApi(options={}) {
     const visible=visibleChange(s,change,recipient);
     if(visible && !s.res.write(changeFrame(visible))) { s.res.end(); streams.delete(s); }
   }
-  function broadcast(change) {
+  function broadcast(change,recipient='') {
     for(const s of streams) {
       if(auth.actor(s.req)?.id!==s.uid) {
         s.res.end('data: {"kind":"signed-out"}\n\n'); streams.delete(s); continue;
       }
-      sendChange(s,change);
+      sendChange(s,change,recipient);
+    }
+  }
+  function operatorChange(action) {
+    if(action.kind==='RESTRICT_ACCOUNT') return {change:{kind:'account-restriction'},recipient:action.targetId};
+    if(action.kind==='HIDE_GROUP') return {change:{kind:'refresh'},recipient:''};
+    return {change:{kind:'moderation',groupId:action.groupId},recipient:''};
+  }
+  function supportChanged(recipients) {
+    const change={kind:'support-updated'};
+    for(const uid of recipients) {
+      if(!uid)continue;
+      if(cloud)runtime.record(change,uid);else broadcast(change,uid);
     }
   }
   async function refreshExpiredRooms() {
@@ -268,6 +326,189 @@ export function createLocalApi(options={}) {
       } finally { res.off('close',cancel); }
     };
   }
+  function requireWritable(uid) {
+    if (uid) check(!groups.restriction(uid),403,'ACCOUNT_RESTRICTED');
+  }
+  async function serveOperator(req,res,url,expected,post) {
+    const operator=operatorReports.authorize(req,expected,auth.actor);
+    consume('operator:'+operator.id,90); consume('operator-ip:'+peerAddress(req),180);
+    const [, , , section, id, verb, ...rest]=url.pathname.split('/');
+    check(section && !rest.length,404,'OPERATOR_NOT_FOUND');
+    if(section!=='security')mfa.assertAccess(req,operator);
+    const params=url.searchParams;
+    const readOnly = () => check(!post,405,'OPERATOR_METHOD_NOT_ALLOWED');
+    const mutation = async () => {
+      check(post,405,'OPERATOR_METHOD_NOT_ALLOWED');
+      check(!url.search,400,'INVALID_OPERATOR_FILTER');
+      consume('operator-write:'+operator.id,24);
+      const input=await bodyOf(req,8192);
+      const current=operatorReports.authorize(req,expected,auth.actor);
+      check(current.id===operator.id,401,'ACCOUNT_CHANGED');
+      if(section!=='security')mfa.assertAccess(req,current);
+      return {input,current};
+    };
+    let result;
+    if(section==='security' && id && !verb) {
+      if(id==='status') { readOnly(); check(!url.search,400,'INVALID_OPERATOR_FILTER'); result=mfa.status(req,operator); }
+      else {
+        const {input,current}=await mutation();
+        consume('operator-security:'+current.id,8);
+        if(id==='setup'||id==='disable') {
+          check(Object.keys(input).sort().join(',')===(id==='setup'?'password':'code,password'),400,'INVALID_OPERATOR_MFA');
+          const verified=await auth.verifyOperatorPassword(req,input.password);
+          check(verified.id===current.id,401,'ACCOUNT_CHANGED');
+          const active=operatorReports.authorize(req,expected,auth.actor);
+          result=id==='setup'?mfa.setup(req,active):mfa.disable(req,active,{code:input.code});
+        } else if(id==='confirm'||id==='verify')result=mfa[id](req,current,input);
+        else check(false,404,'OPERATOR_NOT_FOUND');
+      }
+    } else if(section==='session' && !id) {
+      readOnly(); check(!url.search,400,'INVALID_OPERATOR_FILTER');
+      result=moderation.session(operator);
+    } else if(section==='overview' && !id) {
+      readOnly(); check(!url.search,400,'INVALID_OPERATOR_FILTER');
+      const staff=operator.role!=='SUPPORT';
+      result={...moderation.session(operator),counts:{
+        members:Number(db.prepare('SELECT count(*) AS n FROM users').get().n),
+        groups:Number(db.prepare('SELECT count(*) AS n FROM clubs').get().n),
+        openReports:staff ? Number(db.prepare("SELECT count(*) AS n FROM reports WHERE status='OPEN'").get().n) : null,
+        activeActions:staff ? Number(db.prepare(`SELECT count(*) AS n FROM operator_actions
+          WHERE restored_at IS NULL AND (expires_at IS NULL OR expires_at>?)`).get(new Date((options.now ?? Date.now)()).toISOString()).n) : null,
+        openSupport:support.openCount(operator),
+      }, signup:auth.readiness()};
+    } else if(section==='workbench' && id && !verb) {
+      readOnly();
+      const method=new Map([['reports','reportGroups'],['report-cases','reportCases'],['diagnostics','diagnostics'],['settlement','settlement']]).get(id);
+      check(method,404,'OPERATOR_NOT_FOUND'); result=workbench[method](params,operator);
+    } else if((section==='places'||section==='public-reviews') && !verb) {
+      const review=section==='public-reviews';
+      if(!id) { readOnly(); result=review?placeControls.reviews(params,operator):placeControls.list(params,operator); }
+      else if(!post) {
+        check(!url.search,400,'INVALID_OPERATOR_FILTER');
+        result=review?placeControls.review(id,operator):placeControls.detail(id,operator);
+      } else {
+        const {input,current}=await mutation();
+        result=review?placeControls.changeReview(id,input,current):placeControls.change(id,input,current);
+        if(cloud)runtime.record({kind:'refresh'});else broadcast({kind:'refresh'});
+      }
+    } else if(section==='commerce' && !verb) {
+      moderation.assertRole(operator,'OWNER');
+      if(!post)result=id?commerce.detail(id,operator):commerce.list(params,operator);
+      else {
+        const {input,current}=await mutation(); moderation.assertRole(current,'OWNER');
+        result=id?commerce.change(id,input,current):commerce.create(input,current);
+      }
+    } else if(section==='support' && !verb) {
+      if(!id) { readOnly(); result=support.list(params,operator); }
+      else if(!post) { check(!url.search,400,'INVALID_SUPPORT_FILTER'); result=support.detail(id,operator); }
+      else {
+        const {input,current}=await mutation();
+        result=support.respond(id,input,current);
+        supportChanged([result.ticket.requester.id]);
+      }
+    } else if(section==='reports' && !verb) {
+      if(!id) { readOnly(); result=operatorReports.list(params,operator); }
+      else if(!post) { check(!url.search,400,'INVALID_REPORT_FILTER'); result=operatorReports.detail(id,operator); }
+      else {
+        const {input,current}=await mutation();
+        result=operatorReports.decide(id,input,current);
+        supportChanged([db.prepare('SELECT reporter FROM reports WHERE id=?').get(id)?.reporter]);
+      }
+    } else if(section==='reports' && id && verb==='assign') {
+      const {input,current}=await mutation();
+      result=operatorReports.assign(id,input,current);
+    } else if(operatorDirectories.has(section) && !verb) {
+      const detail=operatorDirectories.get(section);
+      if(!id) { readOnly(); result=moderation[section==='operators' ? 'roles' : section](params,operator); }
+      else if(section==='operators') {
+        const {input,current}=await mutation();
+        result=moderation.role(id,input,current);
+      } else {
+        check(detail,404,'OPERATOR_NOT_FOUND');
+        readOnly(); check(!url.search,400,'INVALID_OPERATOR_FILTER');
+        result=moderation[detail](id,operator);
+      }
+    } else if(section==='actions' && (!id || verb==='restore')) {
+      const {input,current}=await mutation();
+      result=id ? moderation.restore(id,input,current) : moderation.apply(input,current);
+      if(!cloud) {
+        const {change,recipient}=operatorChange(result.action);
+        broadcast(change,recipient);
+        supportChanged(support.outcomeRecipients(result.action));
+      }
+    } else check(false,404,'OPERATOR_NOT_FOUND');
+    res.end(JSON.stringify(result));
+  }
+  async function serveSupport(req,res,url,uid,peer,post) {
+    check(uid,401,'ACCOUNT_CHANGED');
+    consume('support:'+uid,45); consume('support-ip:'+peer,100);
+    const ledger=/^\/api\/support\/([a-f0-9-]{36})\/(settlement-scope|settlement-scopes)$/i.exec(url.pathname);
+    if(ledger) {
+      check(!url.search && post===(ledger[2]==='settlement-scope'),405,'SUPPORT_METHOD_NOT_ALLOWED');
+      let result;
+      if(post) {
+        const input=await bodyOf(req,4096);
+        check(auth.actor(req)?.id===uid,401,'ACCOUNT_CHANGED');
+        result=workbench.linkSettlement(uid,ledger[1],input);
+      } else result=workbench.settlementScopes(uid,ledger[1]);
+      res.end(JSON.stringify(result));return;
+    }
+    const outcome=url.pathname==='/api/support/outcome-read';
+    const match=/^\/api\/support(?:\/([a-f0-9-]{36})(\/read)?)?$/i.exec(url.pathname);
+    check(outcome || match,404,'SUPPORT_NOT_FOUND');
+    const id=match?.[1];
+    const read=match?.[2] || outcome;
+    let result;
+    if(!post) {
+      check(!read,405,'SUPPORT_METHOD_NOT_ALLOWED');
+      if(id) {
+        check(!url.search,400,'INVALID_SUPPORT_FILTER');
+        result=support.userDetail(uid,id);
+      } else result=support.userOverview(uid,url.searchParams);
+    } else {
+      check(!url.search,400,'INVALID_SUPPORT_FILTER');
+      check(!id || read,405,'SUPPORT_METHOD_NOT_ALLOWED');
+      const input=await bodyOf(req,16384);
+      check(auth.actor(req)?.id===uid,401,'ACCOUNT_CHANGED');
+      if(outcome) result=support.markOutcomeRead(uid,input);
+      else if(read) {
+        check(!Object.keys(input).length,400,'INVALID_SUPPORT_REQUEST');
+        result=support.markRead(uid,id);
+      } else {
+        consume('support-create:'+uid,8);
+        result=support.create(uid,input);
+      }
+    }
+    res.end(JSON.stringify(result));
+  }
+  async function serveCommerce(req,res,url,user,peer,post,expected) {
+    const uid=user?.id||'';
+    consume('commerce:'+(uid||peer),65);consume('commerce-ip:'+peer,130);
+    const root=url.pathname==='/api/commerce';
+    const mine=url.pathname==='/api/commerce/mine';
+    const entry=/^\/api\/commerce\/([a-f0-9-]{36})\/(track|reserve|cancel)$/i.exec(url.pathname);
+    check(root||mine||entry,404,'COMMERCE_NOT_FOUND');
+    const visitor=/(?:^|;\s*)moimin_public_visit=([A-Za-z0-9_-]{24})(?=;|$)/.exec(req.headers.cookie||'')?.[1];
+    let result;
+    if(!post) {
+      check(root||mine,405,'COMMERCE_METHOD_NOT_ALLOWED');
+      if(root&&!uid&&!visitor)res.setHeader('Set-Cookie','moimin_public_visit='+randomBytes(18).toString('base64url')+
+        '; Path=/api/commerce; Max-Age=86400; HttpOnly; SameSite=Strict'+(expected.startsWith('https:')?'; Secure':''));
+      if(mine)check(uid,401,'ACCOUNT_CHANGED');
+      result=mine?commerce.mine(url.searchParams,uid):commerce.publicList(url.searchParams,uid);
+    } else {
+      check(!url.search&&!mine,405,'COMMERCE_METHOD_NOT_ALLOWED');
+      const input=await bodyOf(req,12288);
+      check((auth.actor(req)?.id||'')===uid,401,'ACCOUNT_CHANGED');
+      if(entry?.[2]==='track')result=commerce.track(entry[1],input,uid,visitor);
+      else {
+        check(uid,401,'ACCOUNT_CHANGED'); consume('commerce-write:'+uid,12);
+        if(entry?.[2]!=='cancel')requireWritable(uid);
+        result=root?commerce.create(input,user):entry[2]==='cancel'?commerce.cancel(entry[1],input,uid):commerce.reserve(entry[1],input,uid);
+      }
+    }
+    res.end(JSON.stringify(result));
+  }
   async function serve(req,res) {
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Cache-Control','private, no-store');
@@ -290,6 +531,7 @@ export function createLocalApi(options={}) {
       check(!req.headers.origin || req.headers.origin===expected,403);
       if (post) check(req.headers.origin===expected && req.headers['x-requested-with']==='Spotlog',403);
     }
+    if(path.startsWith('/api/admin/')) return serveOperator(req,res,url,expected,post);
     if(!cloud) await refreshExpiredRooms();
     const user=auth.actor(req);
     const uid=user?.id || '';
@@ -297,7 +539,13 @@ export function createLocalApi(options={}) {
     const actor=req.headers['x-moimin-actor'];
     if(actor!==undefined) check(actor===uid,401,'ACCOUNT_CHANGED');
     if(cloud && uid) await maintain();
+    if(path==='/api/commerce' || path.startsWith('/api/commerce/'))return serveCommerce(req,res,url,user,peer,post,expected);
+    if(path==='/api/support' || path.startsWith('/api/support/')) return serveSupport(req,res,url,uid,peer,post);
     if(path==='/api/visit-guide' && !post) { consume('public-guide:'+peer,30);res.end(JSON.stringify(groups.publicGuide(url.searchParams.get('token'))));return; }
+    if(path==='/api/account/restriction' && !post) {
+      check(uid,401,'ACCOUNT_CHANGED'); consume('account-restriction:'+uid,30);
+      res.end(JSON.stringify({restriction:groups.restriction(uid)})); return;
+    }
     if(path.startsWith('/api/account/')) {
       await auth.handle(req,res,path,post?await bodyOf(req,16384):undefined);
       if (res.localsAccountSessionsRevokedUserId) {
@@ -341,12 +589,15 @@ export function createLocalApi(options={}) {
     }
     if(path==='/api/catalog/places' && !post) {
       consume('public-places:'+peer,60);
-      const base=publicPlaces.get()?.payload ?? '[]';
-      if(!uid) { res.end(base); return; }
-      const places = new Map(JSON.parse(base).map(place=>[place.id,place]));
+      const base=JSON.parse(publicPlaces.get()?.payload ?? '[]');
+      const places = new Map(base.map(place=>[place.id,place]));
       for(const place of businessCatalog.forUser(uid)) places.set(place.id,place);
-      res.end(JSON.stringify([...places.values()]));
+      res.end(JSON.stringify(placeControls.projectList([...places.values()])));
       return;
+    }
+    if(path==='/api/catalog/place-controls' && !post) {
+      consume('public-place-controls:'+peer,60);
+      res.end(JSON.stringify({hiddenIds:placeControls.hiddenIds()}));return;
     }
     if (path === '/api/push/config' && !post) {
       consume('push-config:' + peer, 60);
@@ -354,7 +605,12 @@ export function createLocalApi(options={}) {
       return;
     }
     check(uid || path==='/api/rpc/moimin_group_feed',401,'ACCOUNT_CHANGED');
+    const channel=path.startsWith('/api/routes/')||path==='/api/place-directions'?'MAP'
+      : ['/api/planning-ai','/api/chat-ai','/api/room-knowledge','/api/rag/places/recommend'].includes(path)?'AI'
+      : path==='/api/business/search'?'BUSINESS':null;
+    if(channel)res.once('finish',()=>metric(channel,res.statusCode===429||res.statusCode===503?'BLOCKED':res.statusCode>=400?'FAILED':'SUCCESS'));
     if(path==='/api/album/video' && post) {
+      requireWritable(uid);
       consume('write:'+uid,90);consume('album-video:'+uid,18);consume('album-video-ip:'+peer,36);
       check(/^video\/mp4(?:;|$)/i.test(req.headers['content-type']||''),415);
       check(!Number(req.headers['content-length']) || Number(req.headers['content-length'])<=MAX_ALBUM_VIDEO_BYTES,413);
@@ -368,6 +624,7 @@ export function createLocalApi(options={}) {
       }
       const bytes=Buffer.concat(chunks);
       check(isAlbumMp4(bytes));check(auth.actor(req)?.id===uid,401,'ACCOUNT_CHANGED');
+      requireWritable(uid);
       const change=await groups.command(user,{p_group_id:groupId,p_action:'album-video',p_data:{activityId,uploadId,caption,bytes}});
       if(!cloud)broadcast(change);
       if(cloud)deferTask(()=>groups.collect());
@@ -379,6 +636,7 @@ export function createLocalApi(options={}) {
       if(post) {
         const input=await bodyOf(req,200000);
         check(auth.actor(req)?.id===uid,401,'ACCOUNT_CHANGED');
+        requireWritable(uid);
         result=bookmarks.write(uid,input);
       } else result=bookmarks.read(uid);
       res.end(JSON.stringify(result)); return;
@@ -405,6 +663,7 @@ export function createLocalApi(options={}) {
       if(post) {
         const input=await bodyOf(req,4096);
         check(auth.actor(req)?.id===uid,401,'ACCOUNT_CHANGED');
+        requireWritable(uid);
         result=venueEvidence.writePreference(uid,input);
       } else result=venueEvidence.readPreferences(uid);
       res.end(JSON.stringify(result)); return;
@@ -415,6 +674,7 @@ export function createLocalApi(options={}) {
       if(post) {
         const input=await bodyOf(req,16384);
         check(auth.actor(req)?.id===uid,401,'ACCOUNT_CHANGED');
+        requireWritable(uid);
         result=venueEvidence.writeAssessment(uid,input);
         refreshVectors(()=>indexSources.afterAssessment(uid,input,result));
       } else result=venueEvidence.readAssessment(uid,{groupId:url.searchParams.get('groupId'),activityId:url.searchParams.get('activityId') || '',placeId:url.searchParams.get('placeId')});
@@ -468,14 +728,17 @@ export function createLocalApi(options={}) {
       } catch (error) { db.exec('ROLLBACK'); throw error; }
       const result=await businessSearch(input);
       check(auth.actor(req)?.id===uid,401,'ACCOUNT_CHANGED');
-      result.results=result.results.map(place=>({...place,selectionToken:businessSelection.issue(uid,place)}));
+      result.results=result.results.filter(place=>placeControls.visible('kakao-'+place.providerId))
+        .map(place=>({...place,selectionToken:businessSelection.issue(uid,place)}));
       res.end(JSON.stringify(result)); return;
     }
     if(path==='/api/business/register') {
       consume('business-register:'+uid,30); consume('business-register-ip:'+peer,90);
       const input=normalizeBusinessRegistration(await bodyOf(req,8192));
       check(auth.actor(req)?.id===uid,401,'ACCOUNT_CHANGED');
+      requireWritable(uid);
       const selected=businessSelection.verify(uid,input.selectionToken);
+      check(placeControls.visible(selected.id),409,'CATALOG_PLACE_UNAVAILABLE');
       db.exec('BEGIN IMMEDIATE');
       let place;
       try {
@@ -485,7 +748,7 @@ export function createLocalApi(options={}) {
       } catch(error) { db.exec('ROLLBACK'); throw error; }
       refreshVectors(()=>[venuePlaceDocument(place)].filter(Boolean));
       if(input.groupId && !cloud) broadcast({groupId:input.groupId,kind:'business-place'});
-      res.end(JSON.stringify({place})); return;
+      res.end(JSON.stringify({place:placeControls.projectPlace(place)})); return;
     }
     if(path==='/api/routes/day'||path==='/api/routes/directions'||path==='/api/place-directions') {
       consume('route:'+uid,8); consume('route-ip:'+peer,24);
@@ -538,6 +801,7 @@ export function createLocalApi(options={}) {
       return;
     }
     if(write) {
+      if(data.p_action!=='mark-read') requireWritable(uid);
       const change=await groups.command(user,data);
       refreshVectors(()=>indexSources.afterCommand(change,data.p_data));
       if (data.p_action === 'arrival') {

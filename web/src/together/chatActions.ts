@@ -7,7 +7,12 @@ import { isMember, roomIdForActivity, roomIdForGroup, togetherId, type TogetherA
 export const ALLOWED_MESSAGE_REACTIONS = Object.freeze(['👍', '❤️', '😂', '✅', '❓'] as const);
 export type MessageReactionEmoji = typeof ALLOWED_MESSAGE_REACTIONS[number];
 
+export function hasAccountRestriction(group?: TogetherGroup, now = Date.now()): boolean {
+  return Boolean(group?.accountRestrictedUntil && Date.parse(group.accountRestrictedUntil) > now);
+}
+
 export function chatReadOnlyReason(group: TogetherGroup, activity: TogetherActivity | undefined, sharedAppointment = false, now = new Date()): string {
+  if (hasAccountRestriction(group, now.getTime())) return '계정 이용이 제한되어 대화를 읽을 수만 있어요.';
   if (activity?.status === 'CANCELLED') return '취소된 약속이에요. 기존 대화는 읽을 수 있어요.';
   if (group.archived || group.temporaryRoom?.closedAt || group.temporaryRoom?.expiresAt && Date.parse(group.temporaryRoom.expiresAt) <= now.getTime()) {
     return '보관된 모임이에요. 기존 대화는 읽을 수 있어요.';

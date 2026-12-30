@@ -1,6 +1,6 @@
 import { isLocalBackend } from '../localBackend';
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ArrowLeft, ArrowRight, Bookmark, CalendarDays, ChevronRight, CircleUserRound, Compass, House, ListChecks, LogIn, MapPin, MessageCircle, Plus, Sparkles, Users } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bookmark, CalendarDays, ChevronRight, CircleUserRound, Compass, House, LifeBuoy, ListChecks, LogIn, MapPin, MessageCircle, Plus, Sparkles, Store, Users } from 'lucide-react';
 import { AppMenuButton, AppMenuContext } from '../AppMenu';
 import { BottomSheet, replaceBottomSheetHistoryEntry } from '../BottomSheet';
 import MyRegionSheet from '../MyRegionSheet';
@@ -45,6 +45,8 @@ import { useAccountBookmarks } from './useAccountBookmarks';
 const TogetherApp = lazy(() => import('../together/TogetherApp'));
 const PlaceAssistant = lazy(() => import('../PlaceAssistantSheet'));
 const PlaceDetail = lazy(() => import('../together/ActivityPlacesRoute').then(module => ({ default: module.ActivityPlaceDetail })));
+const MemberSupport = lazy(() => import('./MemberSupport'));
+const PartnerCommerce = lazy(() => import('./PartnerCommerce'));
 const noPersonalJourneys: Journey[] = [];
 const tabs = [
   { route: 'home', label: '홈', Icon: House },
@@ -65,7 +67,7 @@ const siteShortcuts = [
 ] as const;
 
 const rootRoutes = new Set<string>([...tabs.map(tab => tab.route), 'chat-alerts', 'together-oneoff']);
-const siteRoute = /^(?:home|chats|chat-alerts|profile|saved|ai-places|business-search|together(?:-find|-oneoff|-plan-group|-picks|-calendar|-invites|-tasks|-shares)?|(?:group|groupboard|groupalbum|groupchat|groupsummary|activity|activitychat|activitysummary|activitysettlement)-[a-z0-9_-]+|visit-guide-[a-f0-9]{64})$/i;
+const siteRoute = /^(?:home|chats|chat-alerts|profile|support|partners|saved|ai-places|business-search|together(?:-find|-oneoff|-plan-group|-picks|-calendar|-invites|-tasks|-shares)?|(?:group|groupboard|groupalbum|groupchat|groupsummary|activity|activitychat|activitysummary|activitysettlement)-[a-z0-9_-]+|visit-guide-[a-f0-9]{64})$/i;
 const groupLink = /^group-[a-z0-9_-]+$/i;
 const readRoute = () => {
   const url = new URL(window.location.href);
@@ -109,8 +111,9 @@ export default function GroupSite() {
   const member = account.session.state === 'SIGNED_IN' ? account.session.user : null;
   const uid = member?.id ?? '';
   const catalogActor = useRef(uid); catalogActor.current = uid;
-  const [scopedCatalog, setScopedCatalog] = useState<{ actor: string; places: Place[] }>({ actor: '', places: [] });
+  const [scopedCatalog, setScopedCatalog] = useState<{ actor: string; places: Place[]; hidden: string[] }>({ actor: '', places: [], hidden: [] });
   const serverPlaces = scopedCatalog.actor === uid ? scopedCatalog.places : [];
+  const hiddenPlaces = scopedCatalog.actor===uid ? scopedCatalog.hidden : undefined;
   const catalogGeneration = useRef(0);
   useEffect(() => {
     if (!isLocalBackend() || account.status !== 'READY') return;
@@ -118,10 +121,13 @@ export default function GroupSite() {
     const refreshCatalog = async () => {
       const generation = ++catalogGeneration.current;
       try {
-        const response = await fetch('/api/catalog/places', { signal: request.signal, credentials: 'same-origin', cache: 'no-store' });
+        const options:RequestInit={signal:request.signal,credentials:'same-origin',cache:'no-store'};
+        const [response,policy]=await Promise.all([fetch('/api/catalog/places',options),fetch('/api/catalog/place-controls',options).catch(()=>null)]);
         if (!response.ok) return;
         const data = readCatalog(await response.json());
-        if (!request.signal.aborted && generation === catalogGeneration.current && catalogActor.current === uid) setScopedCatalog({ actor: uid, places: data });
+        const controls=policy?.ok?await policy.json().catch(()=>null):null;
+        const hidden=Array.isArray(controls?.hiddenIds)?controls.hiddenIds.filter((id:unknown):id is string=>typeof id==='string'&&/^[a-z0-9_-]{1,128}$/i.test(id)):undefined;
+        if (!request.signal.aborted && generation === catalogGeneration.current && catalogActor.current === uid) setScopedCatalog(previous=>({actor:uid,places:data,hidden:hidden??(previous.actor===uid?previous.hidden:[])}));
       } catch { /* Keep the bundled/last permitted catalog while the API is unavailable. */ }
     };
     void refreshCatalog();
@@ -138,29 +144,30 @@ export default function GroupSite() {
     const place = readCatalog([data?.place])[0];
     if (!place || place.source !== 'KAKAO' || signal.aborted || catalogActor.current !== uid) throw new Error('현재 계정의 업체 정보를 다시 확인해 주세요.');
     ++catalogGeneration.current;
-    setScopedCatalog(previous => ({ actor: uid, places: [...(previous.actor === uid ? previous.places.filter(item => item.id !== place.id) : []), place] }));
+    setScopedCatalog(previous => ({ actor: uid, places: [...(previous.actor === uid ? previous.places.filter(item => item.id !== place.id) : []), place],hidden:previous.actor===uid?previous.hidden:[] }));
     return place;
   }
   const places = useMemo(() => {
-    if (!serverPlaces.length) return bundledPlaces;
+    const excluded=new Set(hiddenPlaces??[]);
+    if (!serverPlaces.length) return bundledPlaces.filter(place=>!excluded.has(place.id));
     const bundled = new Map(bundledPlaces.map(place => [place.id, place]));
     const merged = new Map(serverPlaces.map(place => {
       const existing = bundled.get(place.id);
       // The desktop and Android catalog exports use different paths for images.
       const image = existing?.image || (/^media\/catalog\/[a-z0-9_./-]+$/i.test(place.image) ? '/' + place.image : '');
-      const verifiedPosition = place.locationVerified === true || Boolean(existing?.locationVerified && existing.lat === place.lat && existing.lng === place.lng);
+      const verifiedPosition = place.locationVerified === true || Boolean(place.locationVerified!==false&&existing?.locationVerified && existing.lat === place.lat && existing.lng === place.lng);
       const next: Place = {
         ...existing, id: place.id, kind: place.kind, name: place.name, area: place.area,
         address: place.address || existing?.address || '', lat: place.lat, lng: place.lng, locationVerified: verifiedPosition, description: place.description,
         note: place.note, duration: place.duration, image,
         ...(place.source === 'KAKAO' && isKakaoPlaceUrl(place.url) ? { source: place.source, providerId: place.providerId, url: place.url,
-          phone: place.phone, tags: place.tags, verifiedAt: place.verifiedAt, locationVerified: true } : {}),
+          phone: place.phone, tags: place.tags, verifiedAt: place.verifiedAt, locationVerified: verifiedPosition } : {}),
       };
       return [next.id, next];
     }));
     for (const entry of bundled) if (!merged.has(entry[0])) merged.set(...entry);
-    return [...merged.values()];
-  }, [bundledPlaces, serverPlaces]);
+    return [...merged.values()].filter(place=>!excluded.has(place.id));
+  }, [bundledPlaces, serverPlaces,hiddenPlaces]);
   const viewer = member ? { id: uid, name: member.displayName } : null;
   const regionOwner = uid || 'guest-device';
   const ragPreference = useAccountVenuePreference(isLocalBackend() && account.status === 'READY' ? uid : '');
@@ -205,6 +212,11 @@ export default function GroupSite() {
         window.dispatchEvent(new Event('moimin-alert-reads-updated'));
         return;
       }
+      if (change.kind === 'support-updated') {
+        window.dispatchEvent(new Event('moimin-support-updated'));
+        return;
+      }
+      if (change.kind === 'moderation') window.dispatchEvent(new CustomEvent('moimin-content-moderated', { detail: change.groupId }));
       // Collapse bursts into a single delta. Mixed changes need one fresh window.
       if (pending) {
         if (pending.kind !== change.kind || pending.groupId !== change.groupId || pending.activityId !== change.activityId) pending = {};
@@ -217,7 +229,7 @@ export default function GroupSite() {
         if (!ended && next) {
           void cloudGroups.invalidate(next);
           if (!next.kind || ['create-appointment','create-standalone','edit-appointment','activity-place','group-place','approve','join','leave','block','refresh','account-deleted'].includes(next.kind)) window.dispatchEvent(new Event('moimin-place-catalog-updated'));
-          if (!next.kind || ['send','post','delete-message','delete-post','approve','decline','block','leave','refresh','account-deleted'].includes(next.kind)) {
+          if (!next.kind || ['send','post','delete-message','delete-post','approve','decline','block','leave','refresh','moderation','account-deleted'].includes(next.kind)) {
             window.dispatchEvent(new Event('moimin-alert-feed-updated'));
           }
         }
@@ -580,7 +592,7 @@ export default function GroupSite() {
   const createLabel = planningAiAvailable ? 'AI로 모임 만들기' : '모임 만들기';
   const showTabs = rootRoutes.has(route);
   const activeTab = route === 'together-oneoff' ? 'together' : route === 'chat-alerts' ? 'chats' : route;
-  const isGroupRoute = !['home', 'profile', 'saved', 'chats', 'chat-alerts', 'ai-places', 'business-search'].includes(route);
+  const isGroupRoute = !['home', 'profile', 'support', 'partners', 'saved', 'chats', 'chat-alerts', 'ai-places', 'business-search'].includes(route);
   const backgroundAvailable = moiminWebPushConfigured() && moiminWebPushSupported();
   const browserDescription = !browserSettings.supported ? '이 브라우저에서는 시스템 알림을 사용할 수 없어요.'
     : browserSettings.permission === 'denied' ? '알림 권한이 차단되어 있어요. 브라우저 사이트 설정에서 변경할 수 있어요.'
@@ -603,6 +615,7 @@ export default function GroupSite() {
             <button type="button" onClick={() => findGroups()}>모임 찾기 <ArrowRight size={16}/></button>
           </div>
           <div className="group-site-discovery"><PublicGroupHome compactLocality title="공개 모임 추천" state={state} filters={effectiveFilters} onFiltersChange={setFilters} onExplore={findGroups} onOpenGroup={openPublicGroup}/></div>
+          {isLocalBackend()&&<div className="group-site-link-list"><button type="button" onClick={()=>navigate('partners')}><Store size={19}/><span>홍보·가이드 투어</span><ChevronRight size={17}/></button></div>}
         </div>}
         {route === 'ai-places' && <>
           <ScreenHeader title={placeActionLabel} variant="detail" leading={<button type="button" aria-label="뒤로" onClick={() => back('home')}><ArrowLeft size={20}/></button>}/>
@@ -623,8 +636,17 @@ export default function GroupSite() {
         {route === 'profile' && <><ScreenHeader title="마이" actions={<AppMenuButton/>}/><div className="group-site-profile">
           <div className="group-site-member"><CircleUserRound size={28}/><div><strong>{member?.displayName || '내 계정'}</strong>{regionLabel && <small>{regionLabel}</small>}</div><button type="button" onClick={viewer ? () => account.openAccount('manage') : login}>{viewer ? '계정 관리' : '로그인'}</button></div>
           <VenuePreferenceControls places={places}/>
-          <div className="group-site-link-list"><button type="button" onClick={manageRegion}><MapPin size={19}/><span>내 동네 설정</span><ChevronRight size={17}/></button>{shortcuts.map(({ route, label, Icon }) => <button type="button" key={route} onClick={() => route === 'ai-places' ? navigate(route) : signedInAction(route)}><Icon size={19}/><span>{label}</span><ChevronRight size={17}/></button>)}</div>
+          <div className="group-site-link-list"><button type="button" onClick={manageRegion}><MapPin size={19}/><span>내 동네 설정</span><ChevronRight size={17}/></button>{isLocalBackend() && <button type="button" onClick={() => navigate('support')}><LifeBuoy size={19}/><span>고객지원</span><ChevronRight size={17}/></button>}{shortcuts.map(({ route, label, Icon }) => <button type="button" key={route} onClick={() => route === 'ai-places' ? navigate(route) : signedInAction(route)}><Icon size={19}/><span>{label}</span><ChevronRight size={17}/></button>)}</div>
         </div></>}
+        {route === 'support' && <Suspense fallback={<p className="group-site-guest" role="status">고객지원을 여는 중…</p>}>
+          <MemberSupport key={uid || 'guest'} actorId={uid} available={isLocalBackend()} onBack={() => back('profile')}
+            onLogin={() => account.openAccount('login', '로그인하면 내 문의와 신고 결과를 확인할 수 있어요.')}/>
+        </Suspense>}
+        {route==='partners'&&<Suspense fallback={<p className="group-site-guest" role="status">홍보·투어를 여는 중…</p>}>
+          <PartnerCommerce key={uid||'guest'} uid={uid} available={isLocalBackend()} onBack={()=>back('home')} onLogin={login}
+            groups={state.groups.filter(group=>group.ownerId===uid&&group.promotionPublished&&!group.archived)} places={places.filter(place=>place.source==='KAKAO')}
+            openGroup={id=>navigate(`group-${id}`)} openPlace={id=>{const item=places.find(place=>place.id===id);if(item)setDetail(item);}}/>
+        </Suspense>}
         {route === 'saved' && <><ScreenHeader title="저장한 장소" variant="detail" leading={<button type="button" aria-label="뒤로" onClick={() => back('profile')}><ArrowLeft size={20}/></button>}/><div className="group-site-saved">
           {viewer && savedPlaces.length>0 && <label className="saved-place-kind">장소 종류<select aria-label="저장한 장소 종류" value={savedKind} onChange={event=>setSavedKind(event.target.value as PlaceDisplayKind|'ALL')}><option value="ALL">전체 · {savedPlaces.length}곳</option>{placeDisplayKinds.map(kind=><option key={kind} value={kind}>{placeDisplayKindLabels[kind]} · {savedPlaces.filter(place=>placeDisplayKind(place)===kind).length}곳</option>)}</select></label>}
           {visibleSavedPlaces.map(place => <div className="saved-place-row" key={place.id}>

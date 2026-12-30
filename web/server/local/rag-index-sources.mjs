@@ -1,6 +1,8 @@
 import { roomEntryDocument, appointmentSemanticDocument } from './room-knowledge.mjs';
 import { venuePlaceDocument, venueReviewDocument, venueMenuDocument } from './venue-knowledge.mjs';
 import { isTogetherPlaceFeedback, isTogetherPlaceMenu } from '../../src/together/businessAssessments.ts';
+import { visibleEntry } from './operator-visibility.mjs';
+import { createOperatorSchema } from './operator-moderation.mjs';
 
 const activeClub = "coalesce(json_extract(c.profile,'$.temporaryRoom.disposition'),'')<>'TRASH'";
 const recognizedActivity = "(e.aid='' OR EXISTS (SELECT 1 FROM appointments a WHERE a.gid=e.gid AND a.id=e.aid))";
@@ -11,8 +13,9 @@ const parsed = text => { try { return JSON.parse(text); } catch { return null; }
 /** The same canonical projections are used by live ranking, post-commit indexing
  * and the offline backfill. The reader is server/maintenance-only, never a client API. */
 export function createRagIndexSourceReader(db, { now = Date.now } = {}) {
+  createOperatorSchema(db);
   const exactEntry = db.prepare(`SELECT e.id,e.author,e.kind,e.gid,e.aid,e.payload FROM entries e JOIN clubs c ON c.id=e.gid
-    WHERE e.id=? AND e.gid=? AND ${activeClub} AND ${recognizedActivity}`);
+    WHERE e.id=? AND e.gid=? AND ${activeClub} AND ${recognizedActivity} AND ${visibleEntry('e')}`);
   const exactAppointment = db.prepare(`SELECT a.id,a.gid,a.payload FROM appointments a JOIN clubs c ON c.id=a.gid
     WHERE a.id=? AND a.gid=? AND ${activeClub}`);
   const assessmentSelect = (table, suffix) => `SELECT v.id,v.gid,v.aid,v.uid,v.place_id,v.payload,v.updated FROM ${table} v
@@ -75,7 +78,7 @@ export function createRagIndexSourceReader(db, { now = Date.now } = {}) {
     const cutoff=new Date(now()-30*day).toISOString();
     const current=new Date(now()).toISOString();
     const pageEntries=db.prepare(`SELECT e.id,e.seq,e.author,e.kind,e.gid,e.aid,e.payload FROM entries e JOIN clubs c ON c.id=e.gid
-      WHERE e.seq>? AND e.kind IN ('messages','posts') AND e.author IS NOT NULL AND ${activeClub} AND ${recognizedActivity}
+      WHERE e.seq>? AND e.kind IN ('messages','posts') AND e.author IS NOT NULL AND ${activeClub} AND ${recognizedActivity} AND ${visibleEntry('e')}
       AND json_extract(e.payload,'$.createdAt') BETWEEN ? AND ? ORDER BY e.seq LIMIT ?`);
     let cursor=0;
     while(true){const rows=pageEntries.all(cursor,cutoff,current,batchSize);if(!rows.length)break;cursor=rows.at(-1).seq;yield rows.map(entry).filter(Boolean);}

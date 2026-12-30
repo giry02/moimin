@@ -1,0 +1,83 @@
+.admin-security-settings {
+  width: min(100%, 35rem);
+  padding: clamp(18px, 4vw, 26px);
+}
+
+.admin-security-settings > h2 {
+  margin: 0;
+}
+
+.admin-security-content {
+  display: grid;
+  gap: 14px;
+  margin-top: 14px;
+  font-size: .9375rem;
+  line-height: 1.5;
+}
+
+.admin-security-content p {
+  margin: 0;
+}
+
+.admin-security-content .admin-login {
+  margin: 0;
+}
+
+.admin-security-content .admin-login > p {
+  color: var(--admin-muted);
+}
+
+.admin-security-gate > h1 {
+  margin-top: 10px;
+}
+
+.admin-security-gate > .admin-button {
+  width: 100%;
+}
+
+.admin-security-assignment {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+}
+
+.admin-security-assignment > div {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: 64px minmax(0, 1fr);
+}
+
+.admin-security-assignment dt,
+.admin-security-seed small {
+  color: var(--admin-muted);
+}
+
+.admin-security-assignment dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.admin-security-seed {
+  display: grid;
+  gap: 6px;
+  border: 1px solid var(--admin-line);
+  border-radius: 7px;
+  padding: 12px;
+}
+
+.admin-security-seed code {
+  font: 650 1rem/1.5 ui-monospace, monospace;
+  letter-spacing: .035em;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.admin-security-verified {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.admin-security-verified svg {
+  flex-shrink: 0;
+}

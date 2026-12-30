@@ -6,6 +6,7 @@ import { assistantSourceVersion } from '../../src/together/activityAssistant.ts'
 import { canEditActivity, roomIdForActivity, roomIdForGroup } from '../../src/together/model.ts';
 import { validCalendarDay } from '../../src/together/calendarPlans.ts';
 import { createParticipationTools, participationActions } from './participation-tools.mjs';
+import { visibleEntry } from './operator-visibility.mjs';
 
 export const workspaceToolActions = new Set([
   'create-poll', 'edit-poll', 'vote-poll', 'close-poll', 'confirm-poll', 'apply-poll', 'create-task', 'task-completion', ...participationActions,
@@ -76,7 +77,7 @@ export function createWorkspaceTools(db, { check, allowed, current, id, uuid, te
     if (sources === undefined) return undefined;
     check(Array.isArray(sources) && sources.length <= 12 && new Set(sources).size === sources.length && sources.every(uuid));
     for (const key of sources) {
-      const row = one("SELECT payload FROM entries WHERE gid=? AND aid=? AND id=? AND kind='messages'",gid,aid,key);
+      const row = one(`SELECT e.payload FROM entries e WHERE e.gid=? AND e.aid=? AND e.id=? AND e.kind='messages' AND ${visibleEntry('e')}`,gid,aid,key);
       const message = row && JSON.parse(row.payload);
       current(message && !message.deleted && !message.entity && !message.sharedLocation && message.body.trim() && versions?.[key] === assistantSourceVersion(message.body));
     }

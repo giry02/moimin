@@ -1,6 +1,7 @@
 export class ServiceError extends Error {
   status:number;
-  constructor(status:number,message:string){super(message);this.name='ServiceError';this.status=status;}
+  code:string;
+  constructor(status:number,message:string,code=''){super(message);this.name='ServiceError';this.status=status;this.code=code;}
 }
 export const DAILY_AI_LIMIT_MESSAGE = '오늘 AI 생성 이용 한도에 도달했어요. 한국 시간 기준 자정 이후 다시 이용할 수 있어요.';
 export async function isDailyAiLimitResponse(response: Response): Promise<boolean> {
@@ -29,6 +30,10 @@ export async function requestJson(path:string,options:RequestInit={},timeoutMs=1
     if(!response.ok){
       // A rejected member operation invalidates the shared customer identity.
       if(response.status===401 && !path.startsWith('/api/admin/') && typeof window!=='undefined')window.dispatchEvent(new Event(ACCOUNT_EXPIRED_EVENT));
+      if((path.startsWith('/api/admin/')||path.startsWith('/api/commerce'))&&Number(response.headers.get('Content-Length')||0)<=4096){
+        const body:unknown=await response.json().catch(()=>null);
+        if(isRecord(body)&&typeof body.code==='string'&&/^[a-z0-9_-]{1,60}$/i.test(body.code))throw new ServiceError(response.status,'request-failed',body.code);
+      }
       throw new ServiceError(response.status,'request-failed');
     }
     if(response.status===204)return null;

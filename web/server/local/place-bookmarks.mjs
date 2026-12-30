@@ -4,7 +4,7 @@ const validId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,180}$/u.
 const maxBookmarks = 1000;
 
 /** User-visible bookmarks are independent of the user's optional recommendation history. */
-export function createPlaceBookmarks(db, publicPlaces, businessCatalog) {
+export function createPlaceBookmarks(db, publicPlaces, businessCatalog, project) {
   db.exec(`CREATE TABLE IF NOT EXISTS place_bookmarks(
     uid TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     place_id TEXT NOT NULL, PRIMARY KEY(uid,place_id)
@@ -17,8 +17,10 @@ export function createPlaceBookmarks(db, publicPlaces, businessCatalog) {
   const remove = db.prepare('DELETE FROM place_bookmarks WHERE uid=? AND place_id=?');
   const migrated = db.prepare('SELECT 1 FROM place_bookmark_migrations WHERE uid=?');
   const markMigrated = db.prepare('INSERT OR IGNORE INTO place_bookmark_migrations VALUES(?)');
-  const catalog = uid => new Set([...JSON.parse(publicPlaces.get()?.payload ?? '[]'), ...businessCatalog.forUser(uid)]
-    .filter(place => !place.personal && validId(place.id)).map(place => place.id));
+  const catalog = uid => {
+    const places=[...JSON.parse(publicPlaces.get()?.payload ?? '[]'),...businessCatalog.forUser(uid)];
+    return new Set((project?.(places)??places).filter(place=>!place.personal&&validId(place.id)).map(place=>place.id));
+  };
 
   function read(uid) {
     const allowed = catalog(uid);

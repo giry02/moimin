@@ -136,6 +136,7 @@ final class SharedRooms {
                         ui.post(()->{
                             if(!live(epoch) || (!gid.isEmpty() && event.has("groupId") && !gid.equals(event.optString("groupId"))))return;
                             String kind=event.optString("kind");
+                            if(kind.equals("support-updated")){a.refreshSupport();return;}
                             if(kind.equals("alert-read")&&!route.equals("shared-alerts"))return;
                             if(route.equals("shared-chat") && (kind.equals("post")||kind.equals("comment")||kind.equals("like")))return;
                             if(route.equals("shared-board") && (kind.equals("send")||kind.equals("delete-message")||kind.equals("message-reaction")))return;
@@ -187,8 +188,10 @@ final class SharedRooms {
     }
     private void error(Exception exception){
         int status=exception instanceof NativeAccount.Failure?((NativeAccount.Failure)exception).status:0;
+        String code=exception instanceof NativeAccount.Failure?((NativeAccount.Failure)exception).code:"";
         if(status==401){expire();return;}
-        a.toast(status==409?"내용이 변경됐어요. 다시 확인해 주세요.":status==403?"모임 권한을 확인해 주세요."
+        a.toast("ACCOUNT_RESTRICTED".equals(code)?"계정 이용이 제한되어 이 작업을 할 수 없어요."
+            :status==409?"내용이 변경됐어요. 다시 확인해 주세요.":status==403?"모임 권한을 확인해 주세요."
             :status==429?"잠시 후 다시 시도해 주세요.":status==400?"입력한 내용을 확인해 주세요.":"연결 상태를 확인하고 다시 시도해 주세요.");
     }
     private <T> void run(Work<T> task,Consumer<T> success,Consumer<Exception> failure){
@@ -258,8 +261,13 @@ final class SharedRooms {
                     }
                 });
     }
+    private static boolean accountRestricted(JSONObject group) {
+        if(group==null)return false;
+        try{return Instant.now().isBefore(Instant.parse(group.optString("accountRestrictedUntil")));}
+        catch(DateTimeException invalid){return false;}
+    }
     private static boolean roomWritable(JSONObject group,JSONObject activity) {
-        if(group.optBoolean("archived") || activity==null && "ACTIVITY".equals(group.optString("spaceType")))return false;
+        if(accountRestricted(group)||group.optBoolean("archived") || activity==null && "ACTIVITY".equals(group.optString("spaceType")))return false;
         JSONObject temporary=group.optJSONObject("temporaryRoom");
         if(temporary!=null){
             if(!temporary.optString("closedAt").isEmpty())return false;
@@ -274,7 +282,11 @@ final class SharedRooms {
     private void report(JSONObject item,String kind){
         String target=item.optString("id"), group=gid;
         NativeDialogs.builder(a).setTitle("신고 사유").setItems(REASONS,(d,i)->
-            write("/api/reports",object("groupId",group,"targetType",kind,"targetId",target,"reason",REASONS[i]),()->a.toast("신고를 접수했어요."))).show();
+            write("/api/reports",object("groupId",group,"targetType",kind,"targetId",target,"reason",REASONS[i]),()->
+                NativeDialogs.builder(a).setTitle("신고를 접수했어요")
+                    .setMessage("처리 결과는 고객지원에서 확인할 수 있어요.")
+                    .setPositiveButton("신고 결과 보기",(dialog,button)->a.go("support:reports"))
+                    .setNegativeButton("닫기",null).show())).show();
     }
     private void confirm(String title,String button,Runnable yes){
         NativeDialogs.builder(a).setTitle(title).setNegativeButton("취소",null).setPositiveButton(button,(d,i)->yes.run()).show();
@@ -1286,6 +1298,7 @@ final class SharedRooms {
     }
     private String discoveryJoinLabel(JSONObject club){
         if(joined(club))return "가입 중";
+        if(accountRestricted(club))return "계정 이용 제한 중";
         JSONObject discovery=MainActivity.obj(club,"discovery");
         if(!"OPEN".equals(discovery.optString("recruitment")))return "모집 휴식";
         for(JSONObject row:MainActivity.rows(club.optJSONArray("applications")))
@@ -1739,13 +1752,16 @@ final class SharedRooms {
             }
             boolean pending=false;
             for(JSONObject row:MainActivity.rows(group.optJSONArray("applications")))if(user.id.equals(row.optString("userId"))&&"PENDING".equals(row.optString("status")))pending=true;
-            if(pending)page.addView(a.btn("가입 신청 취소",false,()->command(id,"withdraw",object(),this::changed)),MATCH,WRAP);
+            if(accountRestricted(group))note(page,"계정 이용이 제한되어 새 모임에 가입할 수 없어요.");
+            else if(pending)page.addView(a.btn("가입 신청 취소",false,()->command(id,"withdraw",object(),this::changed)),MATCH,WRAP);
             else if(discovery!=null && "OPEN".equals(discovery.optString("recruitment"))){
                 String mode=discovery.optString("joinMode"),label="DIRECT".equals(mode)?"바로 가입":"가입 신청";
                 page.addView(a.btn(label,true,()->joinGroupForm(group,label,this::changed)),MATCH,WRAP);
             }else note(page,"지금은 새 멤버 모집을 쉬고 있어요.");
             return;
         }
+        if(accountRestricted(group))note(page,"계정 이용이 제한되어 기존 기록을 읽을 수만 있어요.");
+        if(group.optBoolean("operatorHidden"))note(page,"운영 조치로 공개 노출과 신규 가입이 중단됐어요.");
         List<JSONObject> members=MainActivity.rows(group.optJSONArray("members"));
         LinearLayout memberSection=a.col(),introduction=a.col();introduction.setVisibility(View.GONE);
         LinearLayout context=a.row();
@@ -4399,7 +4415,7 @@ final class SharedRooms {
                 else{String[] sizes={"작게 (14)","기본 (16)","크게 (18)","아주 크게 (20)"};NativeDialogs.builder(a).setTitle("채팅 글씨 크기").setSingleChoiceItems(sizes,Math.max(0,Math.min(3,(messageFont-14)/2)),(choice,size)->{messageFont=14+2*size;NativeChatPreferences.font(a,user,roomKey(),messageFont);choice.dismiss();render(false);}).setNegativeButton("닫기",null).show();}
             }).setNegativeButton("닫기",null).show();
         }
-        private boolean canWriteBoard(){return event==null||!event.optString("status").equals("CANCELLED");}
+        private boolean canWriteBoard(){return !accountRestricted(club)&&(event==null||!event.optString("status").equals("CANCELLED"));}
         private void showPostFilters(){
             boardFilters.removeAllViews();filters(boardFilters,postTypes,postCategory,index->{postCategory=index;showPostFilters();render(false);});
         }
@@ -4675,6 +4691,7 @@ final class SharedRooms {
                     writable=canSend;
                     restoreDraft();
                     composer.setVisibility(writable?View.VISIBLE:View.GONE);
+                    readOnly.setText(accountRestricted(club)?"계정 이용이 제한되어 대화를 읽을 수만 있어요.":"종료된 약속의 대화는 읽을 수 있어요.");
                     readOnly.setVisibility(writable?View.GONE:View.VISIBLE);
                 }
                 render(chat && (showLatest || atEnd) && cursor.isEmpty());

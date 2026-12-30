@@ -1,0 +1,38 @@
+/* Summary first, then dated detail rows. Reference: Jobber · Insight · 2025-08-13 (Refcat). */
+.operator-workbench-stack { display: grid; gap: 15px; }
+.operator-workbench-stack .admin-status-nav { margin-bottom: 0; }
+.operator-workbench-panel { min-width: 0; }
+.operator-workbench-quota, .operator-workbench-counts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+  border-block: 1px solid var(--admin-line);
+}
+.operator-workbench-quota article, .operator-workbench-counts div { min-width: 0; padding: 14px clamp(12px, 2vw, 23px); overflow-wrap: anywhere; }
+.operator-workbench-quota article + article { border-inline-start: 1px solid var(--admin-line); }
+.operator-workbench-quota strong { display: block; font-size: 1.65rem; letter-spacing: -.035em; font-variant-numeric: tabular-nums; }
+.operator-workbench-quota small { font-size: .95rem; color: var(--admin-muted); }
+.operator-workbench-counts dt { color: var(--admin-muted); font-size: .86rem; }
+.operator-workbench-counts dd { margin: 3px 0 0; font-size: 1.1rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+.operator-workbench-padding { padding: 10px clamp(12px, 2vw, 23px); }
+.operator-workbench-padding svg { vertical-align: middle; }
+.operator-workbench-filters { display: flex; flex-wrap: wrap; gap: 8px 14px; }
+.operator-workbench-filters label { display: flex; min-width: 0; align-items: center; gap: 7px; font-size: .84rem; }
+.operator-workbench-filters select, .operator-workbench-search input {
+  min-width: 0;
+  min-height: 44px;
+  background: var(--admin-paper);
+  color: var(--admin-ink);
+  border: 1px solid var(--admin-line);
+  border-radius: 8px;
+  padding: 7px 11px;
+}
+.operator-workbench-search { display: grid; gap: 6px; }
+.operator-workbench-search label { font-weight: 700; }
+.operator-workbench-search input { flex: 1 1 180px; }
+.operator-workbench-search .admin-inline { flex-wrap: wrap; }
+@media (max-width: 630px) {
+  .operator-workbench-quota { grid-template-columns: 1fr; }
+  .operator-workbench-quota article + article { border-inline-start: 0; border-block-start: 1px solid var(--admin-line); }
+  .operator-workbench-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

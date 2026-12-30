@@ -1,0 +1,16 @@
+.admin-commerce-filter { display: flex; align-items: end; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 13px; }
+.admin-commerce-filter label { display: grid; gap: 4px; font-size: .85rem; font-weight: 650; }
+.admin-commerce-filter > button { margin-inline-start: auto; }
+.admin-commerce-filter select { min-height: 42px; }
+.admin-commerce .admin-report-row strong, .admin-commerce-detail .admin-detail-heading h2 { min-width: 0; overflow-wrap: anywhere; }
+.admin-commerce .admin-report-row .admin-state { display: inline-block; margin-top: 5px; }
+.admin-commerce-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px 12px; }
+.admin-commerce-form input { width: 100%; min-width: 0; min-height: 42px; border: 1px solid var(--admin-line); border-radius: 6px; background: var(--admin-paper); padding: 9px 10px; color: var(--admin-ink); font: inherit; }
+.admin-commerce-form input[type=datetime-local] { min-inline-size: 0; }
+.admin-commerce-metrics { grid-template-columns: repeat(auto-fit,minmax(84px,1fr)); gap: 11px; }
+.admin-commerce-metrics dd { font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.admin-commerce-metrics + p { margin-top: 9px; font-size: .82rem; }
+@media (max-width: 460px) {
+  .admin-commerce-fields { grid-template-columns: minmax(0,1fr); }
+  .admin-commerce-filter > .admin-button { flex: 1 1 100%; }
+}

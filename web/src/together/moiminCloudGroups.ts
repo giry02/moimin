@@ -286,6 +286,8 @@ function readFeed(data: unknown, actorId: string, groupId?: string, previews = f
         spaceType: isMember && !value.published && value.spaceType === 'ACTIVITY' ? 'ACTIVITY' : 'GROUP', visibility: value.published ? 'PUBLIC' : 'PRIVATE', promotionPublished: value.published,
         promotionActivityIds: activities.map(item => item.id), promotionActivitySnapshots: activities,
         discovery: value.discovery as unknown as GroupDiscoveryProfile, archived: isMember && value.archived === true, sourceKind: 'SERVER',
+        ...(actorId && timestamp(value.accountRestrictedUntil) ? { accountRestrictedUntil: value.accountRestrictedUntil } : {}),
+        ...(isMember && value.operatorHidden === true ? { operatorHidden: true } : {}),
         ...(isMember && isTemporaryRoomSettings(value.temporaryRoom) ? { temporaryRoom: value.temporaryRoom } : {}),
         memberIds: [...new Set(members.map(member => member.id))], managerIds,
         ...(groupProfiles ? { memberPresentations: groupProfiles } : {}),
@@ -309,6 +311,7 @@ function tokenActor(token: string): string | undefined {
 function rpcError(code?: string, status?: number): MoiminCloudError {
   if (status === 429) return new MoiminCloudError('RATE_LIMIT', '요청이 많아요. 잠시 후 다시 시도해 주세요.');
   if (code === 'ACCOUNT_CHANGED' || status === 401) return sessionMismatch();
+  if (code === 'ACCOUNT_RESTRICTED') return new MoiminCloudError(code, '계정 이용이 제한되어 이 작업을 할 수 없어요.');
   if (code === '42501' || status === 403) return new MoiminCloudError('42501', '현재 모임에서 할 수 없는 작업이에요. 가입 상태와 로그인 계정을 확인해 주세요.');
   if (code === 'P0002') return new MoiminCloudError(code, '이 모임을 더 이상 볼 수 없어요.');
   if (code === '40001') return new MoiminCloudError(code, '모임 정보가 바뀌었어요. 최신 내용을 확인하고 다시 시도해 주세요.');
@@ -403,6 +406,8 @@ function project(base: TogetherState, rows: Iterable<CloudGroup>, knownGroupIds:
           ? { ...ownProfile, avatar: group.memberPresentations?.[actorId]?.avatar }
           : ownProfile;
         const projected = { ...owned, ...group, ...(ownPresentation ? { memberPresentations: { ...group.memberPresentations, [actorId]: ownPresentation } } : {}) };
+        if (!group.accountRestrictedUntil) delete projected.accountRestrictedUntil;
+        if (!group.operatorHidden) delete projected.operatorHidden;
         // A scoped activity feed omits the appointments of other private rooms.
         // Keep their internal rows intact, but expose temporary-room settings only
         // when the corresponding appointment is present in the projected data.

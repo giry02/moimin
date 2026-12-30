@@ -27,6 +27,7 @@
   },
   "include": [
     "src/group-site/main.tsx",
+    "src/group-site/admin-main.tsx",
     "vite.groups.config.ts"
   ]
 }

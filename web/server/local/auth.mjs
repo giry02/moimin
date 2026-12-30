@@ -121,6 +121,13 @@ export function createAuth(db, options = {}) {
     const key = await passwordKey(password, row?.salt ?? randomBytes(16));
     return Boolean(row && timingSafeEqual(key, row.password_hash));
   };
+  async function verifyOperatorPassword(req,password) {
+    const starting=getSession(req);
+    if(!starting||native(req)||!emailAccount(starting)||!await verify(starting,password))throw failure(403,'OPERATOR_PASSWORD_INVALID');
+    const current=getSession(req);
+    if(!current||current.id!==starting.id||!timingSafeEqual(current.password_hash,starting.password_hash))throw failure(401,'ACCOUNT_CHANGED');
+    return publicUser(current);
+  }
   async function prepare(input) {
     const email = normalizeEmail(input.email);
     if (!validAccountEmail(email) || typeof input.password !== 'string' || !validSignupPassword(input.password) || !validName(input.displayName)) throw failure(400, 'invalid-input');
@@ -193,9 +200,10 @@ export function createAuth(db, options = {}) {
     const code = String(randomInt(1000000)).padStart(6, '0');
     const entry = { data, consent, challenge, digest: hash(code), attempts: 5, until: now() + 600000 };
     pending.set(data.email, entry);
-    try { await sendCode({ email: data.email, code }); }
+    try { await sendCode({ email: data.email, code }); options.onMetric?.('MAIL','SUCCESS'); }
     catch {
       pending.delete(data.email, entry);
+      options.onMetric?.('MAIL','FAILED');
       throw failure(503, 'mail-error');
     }
   }
@@ -223,8 +231,8 @@ export function createAuth(db, options = {}) {
       passwordResets.set(key, record, row.id);
       activeResetDeliveries++;
       // Queuing delivery keeps the response independent of account existence and mail-provider latency.
-      const delivery = Promise.resolve().then(() => sendCode({ email, code, purpose: 'password-reset' })).catch(() => {
-        passwordResets.delete(key, record);
+      const delivery = Promise.resolve().then(() => sendCode({ email, code, purpose: 'password-reset' })).then(() => options.onMetric?.('MAIL','SUCCESS')).catch(() => {
+        passwordResets.delete(key, record); options.onMetric?.('MAIL','FAILED');
       }).finally(() => { activeResetDeliveries--; });
       if (options.defer) options.defer(delivery);
     }
@@ -411,13 +419,20 @@ export function createAuth(db, options = {}) {
   async function handle(req, res, path, body) {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    try { res.end(JSON.stringify(await dispatch(req, res, path, body))); }
+    const signup=path==='/api/account/email/verify';
+    try {
+      const result=await dispatch(req, res, path, body);
+      if(signup)options.onMetric?.('SIGNUP','SUCCESS');
+      res.end(JSON.stringify(result));
+    }
     catch (error) {
       const status = Number.isInteger(error?.status) && error.status >= 400 && error.status <= 599 ? error.status : 500;
+      if(signup || path==='/api/account/email/signup')options.onMetric?.('SIGNUP',status===429||status===503?'BLOCKED':'FAILED');
       res.statusCode = status;
       if (status === 429) res.setHeader('Retry-After', '60');
       res.end(JSON.stringify({ code: status < 500 && /^[a-z-]+$/.test(error.code) ? error.code : 'request-failed' }));
     }
   }
-  return { actor, handle, provision, prepareProvision, oauthCallback: oauth.callback };
+  return { actor, handle, provision, prepareProvision, verifyOperatorPassword, oauthCallback: oauth.callback,
+    readiness: () => ({ policyPublished:policy.status==='PUBLISHED', emailDeliveryConfigured:typeof sendCode==='function', emailSignupAvailable:accepting }) };
 }

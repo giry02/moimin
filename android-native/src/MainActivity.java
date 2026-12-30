@@ -41,6 +41,7 @@ public final class MainActivity extends NativeUi {
     private String route="home", topic="", region="", district="", search="", placeSearch="", placeKind="", mineKind="";
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private final ExecutorService bookmarkIo=Executors.newSingleThreadExecutor();
+    private NativeSupport supportScreen;
     private boolean loadingBookmarks,savingBookmark,bookmarksLoaded,bookmarkSyncFailed;
     private volatile KoreanSearch model;
     private NativePlaceDistance placeDistance, recommendationLocation;
@@ -290,6 +291,7 @@ public final class MainActivity extends NativeUi {
         super.onStart();
         started = true;
         startAccountServices();
+        refreshSupport();
     }
     private void startAccountServices() {
         if (restoringAccount || community == null) return;
@@ -410,6 +412,7 @@ public final class MainActivity extends NativeUi {
     void refresh(){
         String[] key=route.split(":",-1);
         String id=key.length>1?key[1]:"";
+        if(!"support".equals(key[0]))supportScreen=null;
         if(shared!=null && shared.present(key)) return;
         switch(key[0]){
             case "login":login();break;
@@ -418,6 +421,10 @@ public final class MainActivity extends NativeUi {
             case "mine":myGroups();break;
             case "chats":if(signedIn())community.inbox();else guest("대화함","모임과 약속의 대화를 한곳에서");break;
             case "profile":profile();break;
+            case "support":
+                if(account!=null && account==NativeAccount.current){supportScreen=new NativeSupport(this,account,io);supportScreen.show(id);}
+                else login();
+                break;
             case "account":if(signedIn())accountSettings();else login();break;
             case "chat":community.chat(id,"");break;
             case "talk":{JSONObject a=find("activities",id);if(a!=null)community.chat(a.optString("groupId"),id);else back();break;}
@@ -440,6 +447,7 @@ public final class MainActivity extends NativeUi {
             default:back();
         }
     }
+    void refreshSupport(){if(supportScreen!=null)supportScreen.refresh();}
     private void login(){
         LinearLayout page = scroll(screen("로그인", !accountOnly));
         gap(page, 14);
@@ -1786,6 +1794,10 @@ public final class MainActivity extends NativeUi {
         line(page);
         option(page,"bookmark","저장한 장소",null,()->go(signedIn()?"saved":"login"));
         line(page);
+        if(account!=null && account==NativeAccount.current){
+            option(page,"messagecircle","고객지원·신고 결과","문의, 신고 처리와 받은 조치 확인",()->go("support"));
+            line(page);
+        }
         if(canSearchBusinesses()){
             option(page,"sparkles","개인 추천 활용 설정","검색·방문 기록 사용 및 공개 평가 관리",()->venueKnowledge().settings());
             line(page);

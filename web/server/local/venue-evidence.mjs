@@ -2,6 +2,8 @@ import { check } from './groups.mjs';
 import { isTogetherPlaceFeedback, isTogetherPlaceMenu, readPlaceAssessment, savePlaceMenu, upsertPlaceFeedback, withdrawPlaceFeedback, withdrawPlaceMenu } from '../../src/together/businessAssessments.ts';
 import { koreaDay, shiftDay } from '../../src/together/discovery.ts';
 import { groupDistrictOptions, groupRegionOptions, groupRegionNeedsDistrict, parseGroupLocality } from '../../src/together/groupRegions.ts';
+import { createOperatorSchema } from './operator-moderation.mjs';
+import { visibleEntry, visibleGroup, visibleMedia } from './operator-visibility.mjs';
 
 const id = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,180}$/u.test(value) && !['__proto__', 'prototype', 'constructor'].includes(value);
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
@@ -37,7 +39,8 @@ const verifiedBusiness = place => place?.source === 'KAKAO' && place.locationVer
 
 /** Canonical, authenticated evidence. These tables store metadata only. Existing
  * local photo attachments are not uploaded or modified by this service. */
-export function createVenueEvidence(db, groups, { now = Date.now, publicPlaces } = {}) {
+export function createVenueEvidence(db, groups, { now = Date.now, publicPlaces, placeProjection } = {}) {
+  createOperatorSchema(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS venue_feedback(
       id TEXT PRIMARY KEY, gid TEXT NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
@@ -105,7 +108,8 @@ export function createVenueEvidence(db, groups, { now = Date.now, publicPlaces }
           SELECT place_id FROM registered_business_users WHERE uid=? UNION
           SELECT bg.place_id FROM registered_business_groups bg JOIN people m ON m.gid=bg.gid JOIN clubs c ON c.id=m.gid
           WHERE m.uid=? AND m.status='APPROVED' AND coalesce(json_extract(c.profile,'$.temporaryRoom.disposition'),'')<>'TRASH')`, uid, uid);
-    return [...new Map([...base, ...linked.map(row => JSON.parse(row.payload))]
+    const places=[...base,...linked.map(row=>JSON.parse(row.payload))];
+    return [...new Map((placeProjection?.(places) ?? places)
       .filter(place => id(place?.id) && !place.personal && typeof place.name === 'string' && place.name.trim()).map(place => [place.id, place])).values()];
   }
 
@@ -142,10 +146,10 @@ export function createVenueEvidence(db, groups, { now = Date.now, publicPlaces }
     const { places, state } = assessmentState(uid, scope);
     const view = readPlaceAssessment(state, uid, scope, places, instant());
     const { group } = room(uid, scope.groupId, scope.activityId);
-    const posts=all(`SELECT e.id,e.aid,e.payload,(SELECT count(*) FROM media m WHERE m.gid=e.gid AND m.ref='post:'||e.id) photoCount
+    const posts=all(`SELECT e.id,e.aid,e.payload,(SELECT count(*) FROM media m WHERE m.gid=e.gid AND m.ref='post:'||e.id AND ${visibleMedia('m')}) photoCount
       FROM entries e JOIN people p ON p.gid=e.gid AND p.uid=e.author AND p.status='APPROVED'
       WHERE e.gid=? AND e.kind='posts' AND json_extract(e.payload,'$.category')='REVIEW'
-      AND coalesce(json_extract(e.payload,'$.deleted'),0)=0 ${scope.activityId?'AND e.aid=?':''}
+      AND coalesce(json_extract(e.payload,'$.deleted'),0)=0 AND ${visibleEntry('e')} ${scope.activityId?'AND e.aid=?':''}
       AND EXISTS(SELECT 1 FROM json_each(e.payload,'$.placeRatings') r WHERE json_extract(r.value,'$.placeId')=?)
       ORDER BY e.seq DESC LIMIT 30`,scope.groupId,...(scope.activityId?[scope.activityId]:[]),scope.placeId);
     const boardReviews=posts.flatMap(row=>{
@@ -155,7 +159,7 @@ export function createVenueEvidence(db, groups, { now = Date.now, publicPlaces }
       return [{id:row.id,activityId:row.aid||'',title:typeof post.title==='string'?post.title:'장소 후기',excerpt:typeof post.body==='string'?post.body.slice(0,180).replace(/[\ud800-\udbff]$/u,''):'',rating,photoCount:row.photoCount}];
     });
     return { ...view, boardReviews, ownPublicRating: Boolean(view.ownReview && activePublication(uid, scope.placeId, view.ownReview.id, view.ownReview.revision)),
-      canPublishPublicRating: !group.sampleSourceId && eligiblePublicIds(places).has(scope.placeId) };
+      canPublishPublicRating: !group.sampleSourceId && !groups.publicHidden?.(scope.groupId) && eligiblePublicIds(places).has(scope.placeId) };
   }
 
   function activePublication(uid, placeId, feedbackId, revision) {
@@ -166,7 +170,7 @@ export function createVenueEvidence(db, groups, { now = Date.now, publicPlaces }
       JOIN venue_feedback v ON v.id=r.feedback_id AND v.uid=r.uid AND v.place_id=r.place_id
       JOIN people p ON p.gid=v.gid AND p.uid=v.uid AND p.status='APPROVED' JOIN clubs c ON c.id=v.gid
       WHERE coalesce(json_extract(c.profile,'$.temporaryRoom.disposition'),'')<>'TRASH'
-      AND json_extract(c.profile,'$.sampleSourceId') IS NULL
+      AND json_extract(c.profile,'$.sampleSourceId') IS NULL AND ${visibleGroup('c.id')}
       AND (v.aid='' OR EXISTS(SELECT 1 FROM appointments a WHERE a.gid=v.gid AND a.id=v.aid AND json_extract(a.payload,'$.status')<>'CANCELLED'))
       AND json_extract(v.payload,'$.withdrawnAt') IS NULL AND json_extract(v.payload,'$.revision')=r.revision
       AND json_type(v.payload,'$.rating')='integer' AND json_extract(v.payload,'$.rating') BETWEEN 1 AND 5`;
@@ -184,7 +188,7 @@ export function createVenueEvidence(db, groups, { now = Date.now, publicPlaces }
     if (body.action === 'PUBLISH_PUBLIC_RATING' || body.action === 'WITHDRAW_PUBLIC_RATING') {
       if (body.action === 'WITHDRAW_PUBLIC_RATING') run('DELETE FROM venue_public_ratings WHERE uid=? AND place_id=?', uid, scope.placeId);
       else {
-        check(!state.groups[0].sampleSourceId && eligiblePublicIds(places).has(scope.placeId), 403, 'VENUE_PUBLIC_RATING_UNAVAILABLE');
+        check(!state.groups[0].sampleSourceId && !groups.publicHidden?.(scope.groupId) && eligiblePublicIds(places).has(scope.placeId), 403, 'VENUE_PUBLIC_RATING_UNAVAILABLE');
         const own = state.placeFeedback.find(row => row.authorId === uid && !row.withdrawnAt);
         check(own, 403, 'VENUE_ASSESSMENT_AUTHOR_ONLY');
         check(readPlaceAssessment(state, uid, scope, places, instant()).canReview, 403, 'VENUE_ROOM_READ_ONLY');
@@ -363,7 +367,9 @@ export function createVenueEvidence(db, groups, { now = Date.now, publicPlaces }
     };
     const reviews = evidenceRows('venue_feedback', isTogetherPlaceFeedback).map(({ note, photos, ...record }) => record);
     const menus = evidenceRows('venue_menus', isTogetherPlaceMenu).map(({ note, photos, sourceUrl, ...record }) => record);
-    const posts = group?.sampleSourceId ? [] : scopedRows(`SELECT id,gid,aid,author,payload FROM entries WHERE ${gid ? 'gid' : 'author'}=? AND kind='posts' ORDER BY seq DESC LIMIT 2000`, [gid || uid], 'author', true);
+    const posts = group?.sampleSourceId ? [] : scopedRows(`SELECT e.id,e.gid,e.aid,e.author,e.payload FROM entries e
+      WHERE e.${gid ? 'gid' : 'author'}=? AND e.kind='posts' AND ${visibleEntry('e')}
+      ORDER BY e.seq DESC LIMIT 2000`, [gid || uid], 'author', true);
     const postRatings = [];
     for (const source of posts) {
       const post = JSON.parse(source.payload);

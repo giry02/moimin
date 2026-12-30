@@ -1,6 +1,7 @@
 import { createPrivateKey, randomUUID } from 'node:crypto';
 import { createFcmDelivery, publicAndroidConfig, validFcmToken } from './fcmDelivery.mjs';
 import { allowedPushEndpoint, deliverPush, vapidSigner } from '../../../supabase/functions/moimin-web-push/index.ts';
+import { visibleEntry, visibleMessageAttachment } from './operator-visibility.mjs';
 
 const names = new Set([
   'moimin_push_register', 'moimin_push_remove', 'moimin_push_sync_muted', 'moimin_alert_reads', 'moimin_alert_mark_read', 'moimin_alert_feed',
@@ -127,6 +128,7 @@ export function createLocalNotifications(db, options = {}) {
     "JOIN people p ON p.gid=e.gid AND p.uid=? AND p.status='APPROVED' JOIN clubs g ON g.id=e.gid",
     `WHERE e.author IS NOT NULL AND e.author<>p.uid AND ${readableGroup} AND ${entryRoom}`,
     "AND coalesce(json_extract(e.payload,'$.deleted'),0)=0",
+    `AND ${visibleEntry('e')} AND ${visibleMessageAttachment('e')}`,
   ].join(' ');
   const listReads = db.prepare([
     'SELECT e.id,e.gid,e.aid,e.kind FROM moimin_alert_reads r JOIN entries e ON e.id=r.entry',
@@ -137,6 +139,7 @@ export function createLocalNotifications(db, options = {}) {
     "JOIN people p ON p.gid=e.gid AND p.uid=$uid AND p.status='APPROVED' JOIN clubs g ON g.id=e.gid",
     `WHERE e.author<>$uid AND ${readableGroup} AND ${entryRoom} AND coalesce(json_extract(e.payload,'$.deleted'),0)=0`,
     "AND json_extract(e.payload,'$.createdAt') BETWEEN $since AND $now",
+    `AND ${visibleEntry('e')} AND ${visibleMessageAttachment('e')}`,
   ].join(' ');
   const feed = db.prepare([
     'WITH mentions AS (',
@@ -144,7 +147,7 @@ export function createLocalNotifications(db, options = {}) {
     accessibleAlert, "AND m.uid=$uid AND e.kind='messages' ORDER BY e.seq DESC LIMIT 100",
     '), replies AS (',
     " SELECT e.id,e.seq,'REPLY' type FROM entries original JOIN entries e ON json_extract(e.payload,'$.replyToMessageId')=original.id",
-    accessibleAlert, "AND original.author=$uid AND original.kind='messages' AND e.kind='messages' AND e.gid=original.gid AND e.aid=original.aid",
+    accessibleAlert, `AND original.author=$uid AND original.kind='messages' AND e.kind='messages' AND e.gid=original.gid AND e.aid=original.aid AND ${visibleEntry('original')}`,
     ' ORDER BY e.seq DESC LIMIT 100',
     '), notices AS (',
     " SELECT e.id,e.seq,'NOTICE' type FROM entries e",
@@ -181,6 +184,7 @@ export function createLocalNotifications(db, options = {}) {
     'AND e.author IS NOT NULL AND e.author<>s.uid',
     `AND ${readableGroup} AND ${entryRoom}`,
     "AND coalesce(json_extract(e.payload,'$.deleted'),0)=0",
+    `AND ${visibleEntry('e')} AND ${visibleMessageAttachment('e')}`,
     "AND NOT EXISTS(SELECT 1 FROM json_each(s.muted) WHERE value=CASE WHEN j.aid='' THEN 'group:'||j.gid ELSE 'activity:'||j.aid END)",
   ].join(' '));
   const discard = db.prepare('DELETE FROM moimin_push_jobs WHERE device=? AND gid=? AND aid=? AND entry=?');
@@ -204,7 +208,7 @@ export function createLocalNotifications(db, options = {}) {
     "json_extract(e.payload,'$.createdAt') createdAt, CASE WHEN NOT EXISTS(SELECT 1 FROM people sender WHERE sender.gid=e.gid AND sender.uid=e.author AND sender.status='BLOCKED')",
     "AND (e.kind='posts' AND json_extract(e.payload,'$.category')='NOTICE' OR e.kind='messages' AND (",
     'EXISTS(SELECT 1 FROM mention_refs m WHERE m.entry=e.id AND m.uid=p.uid)',
-    "OR EXISTS(SELECT 1 FROM entries original WHERE original.id=json_extract(e.payload,'$.replyToMessageId') AND original.author=p.uid AND original.kind='messages' AND original.gid=e.gid AND original.aid=e.aid)))",
+    `OR EXISTS(SELECT 1 FROM entries original WHERE original.id=json_extract(e.payload,'$.replyToMessageId') AND original.author=p.uid AND original.kind='messages' AND original.gid=e.gid AND original.aid=e.aid AND ${visibleEntry('original')})))`,
     'THEN 1 ELSE 0 END AS alertEligible',
     'FROM moimin_android_push_targets t JOIN moimin_push_devices d ON d.id=t.device',
     'JOIN entries e ON e.id=t.entry',readableEntry,
@@ -367,6 +371,7 @@ export function createLocalNotifications(db, options = {}) {
       await Promise.all(jobs.slice(offset,offset+8).map(async job => {
         const key = [job.device,job.gid,job.aid,job.entry];
         let stage='CLAIM', claimed=!claim;
+        let channel;
         try {
           // Each delivery has a short, recoverable cross-instance lease. New entries replace the old job atomically.
           if (claim) {
@@ -380,6 +385,7 @@ export function createLocalNotifications(db, options = {}) {
           if (!target) { if (!closed) discard.run(...key); return; }
           let outcome = 'discard';
           if (target.provider==='ANDROID' && target.public_key===android?.project) {
+            channel='PUSH_ANDROID';
             // Use a separate read after the upsert so remote SQLite RETURNING results
             // cannot leave a committed target without a usable delivery pointer.
             stage='TARGET';
@@ -394,17 +400,20 @@ export function createLocalNotifications(db, options = {}) {
               outcome='retry';
             }
           } else if (target.provider==='WEB' && target.public_key===settings?.publicKey) {
+            channel='PUSH_WEB';
             stage='WEB';
             const send = (url,init) => active()?.endpoint === url.href
               ? (options.fetcher ?? fetch)(url,init) : new Response(null,{ status: 400 });
             outcome=await deliverPush(target.endpoint,signer,send);
           }
           if (closed) return;
+          if(channel)options.onMetric?.(channel,({delivered:'SUCCESS',expired:'EXPIRED',retry:'RETRY',discard:'FAILED'})[outcome]||'FAILED');
           stage='SETTLE';
           if (outcome === 'expired') expireDevice.run(job.device,target.endpoint);
           else if (outcome === 'retry') retry.run(clock(),...key);
           else discard.run(...key);
         } catch {
+          if(channel&&stage!=='SETTLE')options.onMetric?.(channel,'FAILED');
           // Do not strand the batch behind one failed job or log device/user data.
           options.onError?.(Object.assign(new Error('Moimin notification delivery failed.'),{code:'PUSH_'+stage}));
           if (claimed && !closed) {

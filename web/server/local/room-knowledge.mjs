@@ -2,6 +2,7 @@ import { check } from './groups.mjs';
 import { semanticMatchThreshold } from './semantic-knowledge.mjs';
 import { groundedMoneyClaims } from './venue-answer.mjs';
 import { appointmentVectorStamp, entryVectorStamp } from './persistent-semantic-index.mjs';
+import { visibleEntry } from './operator-visibility.mjs';
 
 const day = 86_400_000;
 const evidenceLimit = 12;
@@ -108,7 +109,7 @@ export function createRoomKnowledge(db, groups, { now = Date.now, generate, venu
       THEN coalesce(nullif(p.nickname,''),u.display_name) ELSE u.display_name END AS authorName
     FROM entries e JOIN clubs c ON c.id=e.gid LEFT JOIN people p ON p.gid=e.gid AND p.uid=e.author AND p.status='APPROVED'
     LEFT JOIN users u ON u.id=p.uid
-    WHERE e.gid=? AND e.kind=? AND e.aid=? ORDER BY e.seq DESC LIMIT ?`);
+    WHERE e.gid=? AND e.kind=? AND e.aid=? AND ${visibleEntry('e')} ORDER BY e.seq DESC LIMIT ?`);
   const fields = `id,json_extract(payload,'$.title') AS title,json_extract(payload,'$.description') AS description,
     json_extract(payload,'$.date') AS date,json_extract(payload,'$.endDate') AS endDate,
     json_extract(payload,'$.startTime') AS startTime,json_extract(payload,'$.endTime') AS endTime,
@@ -122,7 +123,7 @@ export function createRoomKnowledge(db, groups, { now = Date.now, generate, venu
     JOIN entries e ON e.id=w.share AND e.gid=w.gid AND e.aid=w.aid AND e.kind='messages'
     LEFT JOIN people p ON p.gid=w.gid AND p.uid=w.assignee AND p.status='APPROVED'
     LEFT JOIN users u ON u.id=p.uid
-    WHERE w.gid=? AND w.aid=? AND w.kind='task' ORDER BY w.rowid DESC LIMIT 100`);
+    WHERE w.gid=? AND w.aid=? AND w.kind='task' AND ${visibleEntry('e')} ORDER BY w.rowid DESC LIMIT 100`);
 
   function retrieve(uid, input) {
     const { groupId, activityId, question } = input;
