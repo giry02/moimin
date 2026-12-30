@@ -22,21 +22,27 @@ function createApi() {
   }
 }
 
+export function normalizeVercelRequestUrl(href) {
+  const url = new URL(href, 'http://localhost');
+  if (url.pathname === '/healthz') url.pathname = '/api/healthz';
+  // Vercel can forward the wildcard capture as a query parameter even when it
+  // also appears in the destination. Reserve the same name in both places.
+  if (url.pathname === '/api/moimin-handler' || url.pathname === '/api/moimin-handler.mjs') {
+    const routes = [...new Set(url.searchParams.getAll('__moimin_route'))];
+    if (routes.length !== 1 || routes[0].length > 300 || !/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(routes[0])) return null;
+    url.pathname = '/api/' + routes[0];
+  }
+  url.searchParams.delete('__moimin_route');
+  return url.pathname + url.search;
+}
+
 export default async function handler(req,res) {
   try {
-    // Vercel rewrites all API paths to this one Node function. Restore the
-    // original path when the platform exposes the destination rather than the source.
-    const url=new URL(req.url,'http://localhost');
-    if(url.pathname==='/healthz')url.pathname='/api/healthz';
-    if(url.pathname==='/api/moimin-handler' || url.pathname==='/api/moimin-handler.mjs') {
-      const routes=url.searchParams.getAll('__moimin_route');
-      if(routes.length!==1 || !/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(routes[0]) || routes[0].length>300) {
-        res.statusCode=404; res.end(); return;
-      }
-      url.pathname='/api/'+routes[0];
+    const path = normalizeVercelRequestUrl(req.url);
+    if (path === null) {
+      res.statusCode=404; res.end(); return;
     }
-    url.searchParams.delete('__moimin_route');
-    req.url=url.pathname+url.search;
+    req.url=path;
     api ??= createApi();
     await api.handle(req,res);
   } catch(error) {

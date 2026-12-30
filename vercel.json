@@ -12,7 +12,7 @@
     }
   },
   "rewrites": [
-    {"source": "/api/:path*", "destination": "/api/moimin-handler?__moimin_route=:path*"},
+    {"source": "/api/:__moimin_route*", "destination": "/api/moimin-handler?__moimin_route=:__moimin_route*"},
     {"source": "/healthz", "destination": "/api/moimin-handler?__moimin_route=healthz"}
   ]
 }
