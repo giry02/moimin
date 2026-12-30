@@ -250,6 +250,8 @@ function AdminReports() {
   const details = useRef<HTMLElement>(null);
   const listTitle = useRef<HTMLHeadingElement>(null);
   const pageTitle = useRef<HTMLHeadingElement>(null);
+  const directReportId = selection?.id === openedReportLink.current ? selection?.id : undefined;
+  const reportLoading = selection?.loading;
 
   const cancelRequests = useCallback(() => {
     for (const ref of [listRequest, detailRequest, writeRequest, authRequest, accessRequest]) {
@@ -491,6 +493,15 @@ function AdminReports() {
     return () => window.removeEventListener('hashchange', followReportLink);
   }, [gate, operator, openReport, closeDetail, submitting]);
 
+  useEffect(() => {
+    if (!directReportId || reportLoading || !window.matchMedia('(max-width: 760px)').matches) return;
+    const frame = requestAnimationFrame(() => {
+      details.current?.focus({ preventScroll: true });
+      details.current?.scrollIntoView({ block: 'start' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [directReportId, reportLoading]);
+
   function refresh() {
     if (writeRequest.current) return;
     setFeedback(null);
@@ -543,7 +554,7 @@ function AdminReports() {
       </nav>
       <div className="admin-sidebar-footer"><a className="admin-return" href={homePath}><ArrowLeft size={15} aria-hidden="true" />모임으로 돌아가기</a></div>
     </aside>
-    <main className="admin-main" aria-labelledby="admin-title">
+    <main className="admin-main" data-direct-report={current.id === 'reports' && !!directReportId ? 'true' : undefined} aria-labelledby="admin-title">
       <header className="admin-heading">
         <h1 id="admin-title" ref={pageTitle} tabIndex={-1}>{current.title}</h1>
         <div className="admin-account"><span>{operator.displayName || '관리자'} <span className="admin-state">{roleLabel[operator.role]}</span></span><button type="button" className="admin-button" onClick={() => void logout()}><LogOut size={16} aria-hidden="true" />로그아웃</button></div>

@@ -302,6 +302,10 @@ h3 { font-size: 1rem; line-height: 1.45; }
   .admin-detail { min-height: 0; border-top: 1px solid var(--admin-line); }
   .admin-detail-empty { min-height: 150px; }
   .admin-back { display: inline-flex; margin-bottom: 12px; }
+  .admin-main[data-direct-report="true"] .admin-chat-alerts,
+  .admin-main[data-direct-report="true"] .admin-status-nav,
+  .admin-main[data-direct-report="true"] .admin-queue { display: none; }
+  .admin-main[data-direct-report="true"] .admin-detail { border-top: 0; }
   .admin-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .admin-metrics li:nth-child(odd) { border-inline-start: 0; }
   .admin-metrics li:nth-child(n+3) { border-top: 1px solid var(--admin-line); }
