@@ -252,6 +252,11 @@ function PostDetails({ id, reportId, selection, retry }: {
   </>;
 }
 
+function directoryForLink(target: AdminDetailTarget | null): { view: 'members' | 'groups'; selection: { id: string; query: string } } | null {
+  if (target?.kind !== 'member' && target?.kind !== 'group') return null;
+  return { view: target.kind === 'member' ? 'members' : 'groups', selection: { id: target.id, query: target.id.length <= 100 ? target.id : '' } };
+}
+
 function AdminReports() {
   const [gate, setGate] = useState<Gate>('checking');
   const [status, setStatus] = useState<Status>('OPEN');
@@ -280,6 +285,7 @@ function AdminReports() {
   const pageTitle = useRef<HTMLHeadingElement>(null);
   const directReportId = linkedTarget?.kind === 'report' && selection?.id === linkedTarget.id ? selection.id : undefined;
   const directPost = linkedTarget?.kind === 'post' ? linkedTarget : null;
+  const directDirectory = directoryForLink(linkedTarget)?.view;
   const reportLoading = selection?.loading;
 
   const cancelRequests = useCallback(() => {
@@ -353,9 +359,10 @@ function AdminReports() {
   const initialize = useCallback(() => {
     clearSensitive();
     const target = adminDetailFromHash(window.location.hash);
+    const directory = directoryForLink(target);
     setLinkedTarget(target);
-    if (target?.kind === 'member') setDirectoryInitial({ id: target.id, query: target.id });
-    setStatus('OPEN'); setSource(''); setView(target?.kind === 'member' ? 'members' : target ? 'reports' : 'overview'); setGate('checking');
+    if (directory) setDirectoryInitial(directory.selection);
+    setStatus('OPEN'); setSource(''); setView(directory?.view ?? (target ? 'reports' : 'overview')); setGate('checking');
     const request = replaceRequest(accessRequest);
     void getOperator(request.signal).then(next => {
       if (request.signal.aborted) return;
@@ -521,11 +528,12 @@ function AdminReports() {
         openedDetailHash.current = null;
         setLinkedTarget(null);
         if (previous) closeDetail();
-        if (previous?.kind === 'member') setDirectoryInitial({ id: '', query: '' });
+        if (directoryForLink(previous)) setDirectoryInitial({ id: '', query: '' });
         if (previous?.kind === 'post') { setStatus('OPEN'); setSource(''); void loadQueue('OPEN', ''); }
         return;
       }
-      if (operator.role === 'SUPPORT' && target.kind !== 'member') return;
+      const directory = directoryForLink(target);
+      if (operator.role === 'SUPPORT' && !directory) return;
       const previous = adminDetailFromHash(openedDetailHash.current || '');
       openedDetailHash.current = hash;
       setLinkedTarget(target);
@@ -535,9 +543,9 @@ function AdminReports() {
       }
       listRequest.current?.abort(); listRequest.current = null;
       closeDetail(); setFeedback(null);
-      if (target.kind === 'member') {
-        setDirectoryInitial({ id: target.id, query: target.id });
-        setView('members');
+      if (directory) {
+        setDirectoryInitial(directory.selection);
+        setView(directory.view);
       } else if (target.kind === 'post') {
         setView('reports');
         void loadDetail(target.reportId);
@@ -631,8 +639,8 @@ function AdminReports() {
           onOpenReport={openSupportReport} initialTicketId={settlementTicket}/>
       </>}
       {(current.id === 'members' || current.id === 'groups') && <Directory key={`${current.id}:${directoryInitial.id}`} kind={current.id} operator={operator} checkAccess={checkAccessError}
-        initialId={directoryInitial.id} initialQuery={directoryInitial.query} focusInitial={linkedTarget?.kind === 'member'}
-        onLeaveInitial={linkedTarget?.kind === 'member' ? clearDetailLink : undefined} />}
+        initialId={directoryInitial.id} initialQuery={directoryInitial.query} focusInitial={directDirectory === current.id}
+        onLeaveInitial={directDirectory === current.id ? clearDetailLink : undefined} />}
       {current.id === 'operators' && <Operators checkAccess={checkAccessError} onDirectories={entry => switchView('members', entry)} />}
       {current.id === 'audit' && <AuditLog checkAccess={checkAccessError} />}
       {current.id === 'reports' && directPost && <section className="admin-panel admin-detail" aria-label="게시글 상세" aria-busy={selection?.loading}>

@@ -4,7 +4,7 @@ const reportFragment = /^#report=([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/
 const objectId = /^[A-Za-z0-9_-]{1,128}$/;
 
 export type AdminDetailTarget =
-  | { kind: 'report' | 'member'; id: string }
+  | { kind: 'report' | 'member' | 'group'; id: string }
   | { kind: 'post'; id: string; reportId: string };
 
 function validObjectId(id: string) {
@@ -20,9 +20,10 @@ export function adminDetailFromHash(hash: string): AdminDetailTarget | null {
   const reportId = reportIdFromHash(hash);
   if (reportId) return { kind: 'report', id: reportId };
 
-  if (hash.startsWith('#member=')) {
-    const id = hash.slice('#member='.length);
-    return validObjectId(id) ? { kind: 'member', id } : null;
+  const directoryKind = hash.startsWith('#member=') ? 'member' : hash.startsWith('#group=') ? 'group' : null;
+  if (directoryKind) {
+    const id = hash.slice(directoryKind.length + 2);
+    return validObjectId(id) ? { kind: directoryKind, id } : null;
   }
 
   if (hash.startsWith('#post=')) {
@@ -39,8 +40,12 @@ export function auditDetailHref({ event, entityType, entityId, reportId }: Pick<
     const id = reportIdFromHash(`#report=${entityId}`);
     return id ? `#report=${id}` : null;
   }
-  if (entityType === 'ACCOUNT' && (event === 'RESTRICT_ACCOUNT' || event === 'RESTORE_RESTRICT_ACCOUNT')) {
+  if (entityType === 'ACCOUNT' && (event === 'RESTRICT_ACCOUNT' || event === 'RESTORE_RESTRICT_ACCOUNT'
+    || event === 'SET_ROLE' || event === 'REMOVE_ROLE')) {
     return validObjectId(entityId) ? `#member=${entityId}` : null;
+  }
+  if (entityType === 'GROUP' && (event === 'HIDE_GROUP' || event === 'RESTORE_HIDE_GROUP')) {
+    return validObjectId(entityId) ? `#group=${entityId}` : null;
   }
   if (entityType === 'POST' && (event === 'HIDE_CONTENT' || event === 'RESTORE_HIDE_CONTENT')) {
     const id = reportIdFromHash(`#report=${reportId}`);
