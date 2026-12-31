@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowLeft, ChevronRight, Flag, History, LifeBuoy, RefreshCw, Search, Shield, UserRound, Users } from 'lucide-react';
 import { isRecord, requestJson, ServiceError } from '../serviceRequest';
-import { reportIdFromHash } from './admin-report-link';
+import { auditDetailHref } from './admin-report-link';
 import {
   actionLabel, adminPost, decodeAction, decodeAssignee, decodeAudit, decodeGroup, decodeManagedOperator, decodeMember,
   formatCount, formatDate, getOverview, getPage, invalidResponse, noteLimit, operationError, roleLabel,
@@ -270,8 +270,9 @@ function decodeGroupEntry(value: unknown): DirectoryEntry {
   return { kind: 'groups', id: item.id, item };
 }
 
-export function Directory({ kind, checkAccess, operator, initialQuery = '', initialId = '' }: {
+export function Directory({ kind, checkAccess, operator, initialQuery = '', initialId = '', focusInitial = false, onLeaveInitial }: {
   kind: DirectoryType; checkAccess: AccessCheck; operator: Operator; initialQuery?: string; initialId?: string;
+  focusInitial?: boolean; onLeaveInitial?: () => void;
 }) {
   const [query, setQuery] = useState(initialQuery);
   const [selection, setSelection] = useState(initialId);
@@ -280,6 +281,7 @@ export function Directory({ kind, checkAccess, operator, initialQuery = '', init
   const [detailPending, setDetailPending] = useState(Boolean(initialId));
   const [detailError, setDetailError] = useState('');
   const detailBox = useRef<HTMLElement>(null);
+  const focusedInitial = useRef(false);
   const listHeading = useRef<HTMLHeadingElement>(null);
   const label = describeDirectory(kind);
   const path = `/api/admin/${kind}`;
@@ -302,14 +304,26 @@ export function Directory({ kind, checkAccess, operator, initialQuery = '', init
     return () => request.abort();
   }, [checkAccess, kind, label, path, revision, selection]);
 
+  useEffect(() => {
+    if (!focusInitial || !initialId || selection !== initialId || detailPending || state.pending || focusedInitial.current) return;
+    const frame = requestAnimationFrame(() => {
+      focusedInitial.current = true;
+      detailBox.current?.focus({ preventScroll: true });
+      if (window.matchMedia('(max-width: 760px)').matches) detailBox.current?.scrollIntoView({ block: 'start' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusInitial, initialId, selection, detailPending, state.pending]);
+
   function select(id: string) {
     if (id === selection) return;
+    onLeaveInitial?.();
     setSelection(id); setDetails(null); setDetailPending(true); setDetailError('');
     detailBox.current?.focus({ preventScroll: true });
     if (window.matchMedia('(max-width: 760px)').matches) detailBox.current?.scrollIntoView({ block: 'start' });
   }
 
   function closeEntry() {
+    onLeaveInitial?.();
     setSelection(''); setDetails(null); setDetailError(''); setDetailPending(false);
   }
 
@@ -446,6 +460,10 @@ export function Operators({ checkAccess, onDirectories }: { checkAccess: AccessC
 }
 
 function auditLabel(item: AuditEvent) {
+  if (item.entityType === 'POST') {
+    if (item.event === 'HIDE_CONTENT') return '게시글 숨김';
+    if (item.event === 'RESTORE_HIDE_CONTENT') return '게시글 복원';
+  }
   const labels: Record<string, string> = {
     HIDE_CONTENT: '콘텐츠 숨김', HIDE_GROUP: '모임 공개 숨김', RESTRICT_ACCOUNT: '회원 이용 제한',
     RESTORE_HIDE_CONTENT: '콘텐츠 복원', RESTORE_HIDE_GROUP: '모임 공개 복원', RESTORE_RESTRICT_ACCOUNT: '회원 제한 해제',
@@ -478,17 +496,16 @@ export function AuditLog({ checkAccess }: { checkAccess: AccessCheck }) {
     {events.pending && !events.items.length && <div className="admin-queue-state"><Busy>감사 기록을 불러오는 중</Busy></div>}
     {!events.pending && !events.error && !events.items.length && <p className="admin-queue-state admin-muted">해당 감사 기록이 없습니다.</p>}
     <ul className="admin-simple-list admin-audit-list">{events.items.map(item => {
-      const reportId = item.event === 'VIEW_REPORT' && item.entityType === 'REPORT' && item.reportId === item.entityId
-        ? reportIdFromHash(`#report=${item.reportId}`) : null;
+      const href = auditDetailHref(item);
       const label = auditLabel(item);
       const operator = item.operatorName || '운영 계정';
       const time = formatDate(item.createdAt);
       const contents = <><strong>{label}</strong><p className="admin-meta-line">{operator} · <time dateTime={item.createdAt}>{time}</time></p>
         <p className="admin-meta-line">대상 ID {item.entityId}{item.reportId && <> · 신고 {item.reportId}</>}</p>
         {item.note && <p className="admin-prewrap">{item.note}</p>}</>;
-      return <li key={item.id}>{reportId
-        ? <a className="admin-audit-link" href={`#report=${reportId}`} target="_blank" rel="noopener noreferrer"
-          aria-label={`${label} · ${operator} · ${time} · ${reportId} · 새 탭`}>{contents}</a>
+      return <li key={item.id}>{href
+        ? <a className="admin-audit-link" href={href} target="_blank" rel="noopener noreferrer"
+          aria-label={`${label} · ${operator} · ${time} · ${item.entityId} · 새 탭`}>{contents}</a>
         : <div>{contents}</div>}</li>;
     })}</ul>
     <MoreButton pending={events.pending} cursor={events.nextCursor} onClick={events.load} />

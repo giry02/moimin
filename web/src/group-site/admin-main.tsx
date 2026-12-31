@@ -11,7 +11,7 @@ import { CatalogDesk } from './admin-catalog';
 import { CommerceDesk } from './admin-commerce';
 import { OperatorWorkbench } from './admin-workbench';
 import { ChatAlertBanner, ChatContext, chatRiskLabel, decodeChatContext, isChatRisk, useChatAlerts, type ChatContextData, type ChatRisk } from './admin-chat-moderation';
-import { reportIdFromHash } from './admin-report-link';
+import { adminDetailFromHash, type AdminDetailTarget } from './admin-report-link';
 import './admin.css';
 
 const statuses = ['OPEN', 'RESOLVED', 'DISMISSED'] as const;
@@ -225,6 +225,33 @@ function ReportDetails({ selection, note, setNote, submitting, onReview, onRetry
   </div>;
 }
 
+function PostDetails({ id, reportId, selection, retry }: {
+  id: string; reportId: string; selection: Selection | null; retry: () => void;
+}) {
+  if (!selection || selection.id !== reportId || selection.loading) return <Busy>게시글 상세를 불러오는 중</Busy>;
+  if (selection.error || !selection.data) return <>
+    <p className="admin-error" role="alert">{selection.error || '게시글 상세를 불러오지 못했습니다.'}</p>
+    <button type="button" className="admin-button" onClick={retry}>다시 불러오기</button>
+  </>;
+  const { report, target, actions } = selection.data;
+  if (report.kind !== 'POST' || report.targetId !== id) return <p className="admin-error" role="alert">이 신고에 연결된 게시글을 찾을 수 없습니다.</p>;
+  const hidden = actions.some(action => action.kind === 'HIDE_CONTENT' && action.active
+    && action.targetType === 'POST' && action.targetId === id && action.groupId === report.groupId);
+  return <>
+    <div className="admin-detail-heading"><h2>{target.title || '신고된 게시글'}</h2>
+      {target.available && <span className="admin-state" data-status={hidden ? 'OPEN' : 'RESOLVED'}>{hidden ? '숨김 상태' : '숨김 해제 상태'}</span>}
+    </div>
+    <dl className="admin-metadata">
+      <div><dt>모임</dt><dd>{report.groupName || '모임 정보 없음'}</dd></div>
+      {target.account && <div><dt>작성자</dt><dd>{target.account.displayName || '이름 없음'}</dd></div>}
+      <div><dt>게시글 ID</dt><dd className="admin-id">{id}</dd></div>
+    </dl>
+    {target.available ? <p className="admin-preview admin-prewrap">{target.body || '표시할 본문이 없습니다.'}</p>
+      : <p className="admin-muted">현재 게시글 본문을 확인할 수 없습니다.</p>}
+    <a className="admin-button" href={`#report=${reportId}`}>연결된 신고 상세 보기</a>
+  </>;
+}
+
 function AdminReports() {
   const [gate, setGate] = useState<Gate>('checking');
   const [status, setStatus] = useState<Status>('OPEN');
@@ -234,6 +261,7 @@ function AdminReports() {
   const [desk,setDesk]=useState<Desk>('reportGroups');
   const [settlementTicket,setSettlementTicket]=useState('');
   const [directoryInitial, setDirectoryInitial] = useState({ id: '', query: '' });
+  const [linkedTarget, setLinkedTarget] = useState<AdminDetailTarget | null>(null);
   const [queue, setQueue] = useState<Queue>(emptyQueue);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [note, setNote] = useState('');
@@ -246,11 +274,12 @@ function AdminReports() {
   const writeRequest = useRef<AbortController | null>(null);
   const authRequest = useRef<AbortController | null>(null);
   const accessRequest = useRef<AbortController | null>(null);
-  const openedReportLink = useRef<string | null>(null);
+  const openedDetailHash = useRef<string | null>(null);
   const details = useRef<HTMLElement>(null);
   const listTitle = useRef<HTMLHeadingElement>(null);
   const pageTitle = useRef<HTMLHeadingElement>(null);
-  const directReportId = selection?.id === openedReportLink.current ? selection?.id : undefined;
+  const directReportId = linkedTarget?.kind === 'report' && selection?.id === linkedTarget.id ? selection.id : undefined;
+  const directPost = linkedTarget?.kind === 'post' ? linkedTarget : null;
   const reportLoading = selection?.loading;
 
   const cancelRequests = useCallback(() => {
@@ -262,7 +291,8 @@ function AdminReports() {
 
   const clearSensitive = useCallback(() => {
     cancelRequests();
-    openedReportLink.current = null;
+    openedDetailHash.current = null;
+    setLinkedTarget(null);
     setQueue(emptyQueue); setSelection(null); setNote(''); setOperator(null); setDirectoryInitial({ id: '', query: '' });
     setSubmitting(null); setFeedback(null); setAuthError(''); setAuthBusy(false);
   }, [cancelRequests]);
@@ -322,7 +352,10 @@ function AdminReports() {
 
   const initialize = useCallback(() => {
     clearSensitive();
-    setStatus('OPEN'); setSource(''); setView(reportIdFromHash(window.location.hash) ? 'reports' : 'overview'); setGate('checking');
+    const target = adminDetailFromHash(window.location.hash);
+    setLinkedTarget(target);
+    if (target?.kind === 'member') setDirectoryInitial({ id: target.id, query: target.id });
+    setStatus('OPEN'); setSource(''); setView(target?.kind === 'member' ? 'members' : target ? 'reports' : 'overview'); setGate('checking');
     const request = replaceRequest(accessRequest);
     void getOperator(request.signal).then(next => {
       if (request.signal.aborted) return;
@@ -411,17 +444,18 @@ function AdminReports() {
     setSelection(null); setNote('');
   }, []);
 
-  function clearReportLink() {
-    openedReportLink.current = null;
-    if (reportIdFromHash(window.location.hash)) {
+  function clearDetailLink() {
+    openedDetailHash.current = null;
+    setLinkedTarget(null);
+    if (adminDetailFromHash(window.location.hash)) {
       window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
     }
   }
 
   function switchView(next: View, entry?: { id: string; displayName: string }) {
-    if (writeRequest.current || (next === view && !entry)) return;
+    if (writeRequest.current || (next === view && !entry && !linkedTarget)) return;
     listRequest.current?.abort(); listRequest.current = null;
-    clearReportLink(); closeDetail(); setFeedback(null); setView(next);
+    clearDetailLink(); closeDetail(); setFeedback(null); setView(next);
     setDirectoryInitial({ id: entry?.id || '', query: entry?.displayName || '' });
     if(next==='workbench') {setDesk(operator?.role==='SUPPORT'?'settlement':'reportGroups');setSettlementTicket('');}
     if (next === 'reports') { setStatus('OPEN'); setSource(''); void loadQueue('OPEN', ''); }
@@ -431,19 +465,19 @@ function AdminReports() {
 
   function switchStatus(next: Status) {
     if (next === status || writeRequest.current) return;
-    clearReportLink(); closeDetail(); setFeedback(null); setStatus(next);
+    clearDetailLink(); closeDetail(); setFeedback(null); setStatus(next);
     void loadQueue(next, source);
   }
 
   function switchSource(next: ReportSource) {
     if (next === source || writeRequest.current) return;
-    clearReportLink(); closeDetail(); setFeedback(null); setSource(next);
+    clearDetailLink(); closeDetail(); setFeedback(null); setSource(next);
     void loadQueue(status, next);
   }
 
   function selectReport(id: string) {
     if (writeRequest.current || selection?.id === id) return;
-    clearReportLink(); setFeedback(null);
+    clearDetailLink(); setFeedback(null);
     void loadDetail(id);
     details.current?.focus({ preventScroll: true });
     if (window.matchMedia('(max-width: 760px)').matches) details.current?.scrollIntoView({ block: 'start' });
@@ -451,7 +485,7 @@ function AdminReports() {
 
   function openSupportReport(id: string) {
     if (writeRequest.current) return;
-    clearReportLink();
+    clearDetailLink();
     openReport(id, '');
   }
 
@@ -477,21 +511,42 @@ function AdminReports() {
   }, [closeDetail, loadDetail, loadQueue, operator?.role]);
 
   useEffect(() => {
-    if (gate !== 'ready' || !operator || operator.role === 'SUPPORT') return;
-    const followReportLink = () => {
-      const id = reportIdFromHash(window.location.hash);
-      if (!id) {
-        if (openedReportLink.current && !writeRequest.current) { openedReportLink.current = null; closeDetail(); }
+    if (gate !== 'ready' || !operator) return;
+    const followDetailLink = () => {
+      const hash = window.location.hash;
+      if (openedDetailHash.current === hash || writeRequest.current) return;
+      const target = adminDetailFromHash(hash);
+      if (!target) {
+        const previous = adminDetailFromHash(openedDetailHash.current || '');
+        openedDetailHash.current = null;
+        setLinkedTarget(null);
+        if (previous) closeDetail();
+        if (previous?.kind === 'member') setDirectoryInitial({ id: '', query: '' });
+        if (previous?.kind === 'post') { setStatus('OPEN'); setSource(''); void loadQueue('OPEN', ''); }
         return;
       }
-      if (openedReportLink.current === id || writeRequest.current) return;
-      openedReportLink.current = id;
-      openReport(id, 'AUTOMATIC_CHAT');
+      if (operator.role === 'SUPPORT' && target.kind !== 'member') return;
+      const previous = adminDetailFromHash(openedDetailHash.current || '');
+      openedDetailHash.current = hash;
+      setLinkedTarget(target);
+      if (target.kind === 'report') {
+        openReport(target.id, previous?.kind === 'post' ? '' : 'AUTOMATIC_CHAT');
+        return;
+      }
+      listRequest.current?.abort(); listRequest.current = null;
+      closeDetail(); setFeedback(null);
+      if (target.kind === 'member') {
+        setDirectoryInitial({ id: target.id, query: target.id });
+        setView('members');
+      } else if (target.kind === 'post') {
+        setView('reports');
+        void loadDetail(target.reportId);
+      }
     };
-    followReportLink();
-    window.addEventListener('hashchange', followReportLink);
-    return () => window.removeEventListener('hashchange', followReportLink);
-  }, [gate, operator, openReport, closeDetail, submitting]);
+    followDetailLink();
+    window.addEventListener('hashchange', followDetailLink);
+    return () => window.removeEventListener('hashchange', followDetailLink);
+  }, [gate, operator, openReport, closeDetail, loadDetail, loadQueue, submitting]);
 
   useEffect(() => {
     if (!directReportId || reportLoading || !window.matchMedia('(max-width: 760px)').matches) return;
@@ -556,12 +611,12 @@ function AdminReports() {
     </aside>
     <main className="admin-main" data-direct-report={current.id === 'reports' && !!directReportId ? 'true' : undefined} aria-labelledby="admin-title">
       <header className="admin-heading">
-        <h1 id="admin-title" ref={pageTitle} tabIndex={-1}>{current.title}</h1>
+        <h1 id="admin-title" ref={pageTitle} tabIndex={-1}>{directPost && current.id === 'reports' ? '게시글 상세' : current.title}</h1>
         <div className="admin-account"><span>{operator.displayName || '관리자'} <span className="admin-state">{roleLabel[operator.role]}</span></span><button type="button" className="admin-button" onClick={() => void logout()}><LogOut size={16} aria-hidden="true" />로그아웃</button></div>
       </header>
       {operator.role !== 'SUPPORT' && <ChatAlertBanner alerts={alerts} disabled={!!submitting} open={id => {
         if (writeRequest.current) return;
-        clearReportLink();
+        clearDetailLink();
         openReport(id, 'AUTOMATIC_CHAT');
       }} />}
       {current.id === 'overview' && <OperationsHome checkAccess={checkAccessError} navigate={switchView} />}
@@ -575,10 +630,17 @@ function AdminReports() {
         <OperatorWorkbench key={`${presentDesk}:${settlementTicket}`} view={presentDesk} operator={operator} checkAccess={checkAccessError}
           onOpenReport={openSupportReport} initialTicketId={settlementTicket}/>
       </>}
-      {(current.id === 'members' || current.id === 'groups') && <Directory key={`${current.id}:${directoryInitial.id}`} kind={current.id} operator={operator} checkAccess={checkAccessError} initialId={directoryInitial.id} initialQuery={directoryInitial.query} />}
+      {(current.id === 'members' || current.id === 'groups') && <Directory key={`${current.id}:${directoryInitial.id}`} kind={current.id} operator={operator} checkAccess={checkAccessError}
+        initialId={directoryInitial.id} initialQuery={directoryInitial.query} focusInitial={linkedTarget?.kind === 'member'}
+        onLeaveInitial={linkedTarget?.kind === 'member' ? clearDetailLink : undefined} />}
       {current.id === 'operators' && <Operators checkAccess={checkAccessError} onDirectories={entry => switchView('members', entry)} />}
       {current.id === 'audit' && <AuditLog checkAccess={checkAccessError} />}
-      {current.id === 'reports' && <>
+      {current.id === 'reports' && directPost && <section className="admin-panel admin-detail" aria-label="게시글 상세" aria-busy={selection?.loading}>
+        <div className="admin-detail-content">
+          <PostDetails id={directPost.id} reportId={directPost.reportId} selection={selection} retry={() => void loadDetail(directPost.reportId)} />
+        </div>
+      </section>}
+      {current.id === 'reports' && !directPost && <>
         <nav className="admin-status-nav" aria-label="신고 상태">
           {statuses.map(item => <button key={item} type="button" className="admin-status-button" aria-pressed={status === item} disabled={!!submitting} onClick={() => switchStatus(item)}>
             <span>{statusLabel[item]}</span>{queue.counts && <span className="admin-count">{formatCount.format(queue.counts[item])}</span>}
@@ -616,7 +678,7 @@ function AdminReports() {
           <ReportDetails key={selection?.id || ''} selection={selection} note={note} setNote={setNote} submitting={submitting} operator={operator} checkAccess={checkAccessError}
             onAction={() => { if (selection) { void loadQueue(status, source); void loadDetail(selection.id, true); void refreshAlerts(); } }}
             onReview={decision => void review(decision)} onRetry={() => { if (selection) void loadDetail(selection.id); }}
-            onBack={() => { clearReportLink(); closeDetail(); listTitle.current?.focus({ preventScroll: true }); listTitle.current?.scrollIntoView({ block: 'start' }); }} />
+            onBack={() => { clearDetailLink(); closeDetail(); listTitle.current?.focus({ preventScroll: true }); listTitle.current?.scrollIntoView({ block: 'start' }); }} />
         </section>
         </div>
       </>}
