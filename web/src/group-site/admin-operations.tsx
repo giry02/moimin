@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowLeft, ChevronRight, Flag, History, LifeBuoy, RefreshCw, Search, Shield, UserRound, Users } from 'lucide-react';
 import { isRecord, requestJson, ServiceError } from '../serviceRequest';
+import { reportIdFromHash } from './admin-report-link';
 import {
   actionLabel, adminPost, decodeAction, decodeAssignee, decodeAudit, decodeGroup, decodeManagedOperator, decodeMember,
   formatCount, formatDate, getOverview, getPage, invalidResponse, noteLimit, operationError, roleLabel,
@@ -476,12 +477,20 @@ export function AuditLog({ checkAccess }: { checkAccess: AccessCheck }) {
     {events.error && <LoadError retry={() => events.load()}>{events.error}</LoadError>}
     {events.pending && !events.items.length && <div className="admin-queue-state"><Busy>감사 기록을 불러오는 중</Busy></div>}
     {!events.pending && !events.error && !events.items.length && <p className="admin-queue-state admin-muted">해당 감사 기록이 없습니다.</p>}
-    <ul className="admin-simple-list admin-audit-list">{events.items.map(item => <li key={item.id}>
-      <div><strong>{auditLabel(item)}</strong><p className="admin-meta-line">{item.operatorName || '운영 계정'} · <time dateTime={item.createdAt}>{formatDate(item.createdAt)}</time></p>
+    <ul className="admin-simple-list admin-audit-list">{events.items.map(item => {
+      const reportId = item.event === 'VIEW_REPORT' && item.entityType === 'REPORT' && item.reportId === item.entityId
+        ? reportIdFromHash(`#report=${item.reportId}`) : null;
+      const label = auditLabel(item);
+      const operator = item.operatorName || '운영 계정';
+      const time = formatDate(item.createdAt);
+      const contents = <><strong>{label}</strong><p className="admin-meta-line">{operator} · <time dateTime={item.createdAt}>{time}</time></p>
         <p className="admin-meta-line">대상 ID {item.entityId}{item.reportId && <> · 신고 {item.reportId}</>}</p>
-        {item.note && <p className="admin-prewrap">{item.note}</p>}
-      </div>
-    </li>)}</ul>
+        {item.note && <p className="admin-prewrap">{item.note}</p>}</>;
+      return <li key={item.id}>{reportId
+        ? <a className="admin-audit-link" href={`#report=${reportId}`} target="_blank" rel="noopener noreferrer"
+          aria-label={`${label} · ${operator} · ${time} · ${reportId} · 새 탭`}>{contents}</a>
+        : <div>{contents}</div>}</li>;
+    })}</ul>
     <MoreButton pending={events.pending} cursor={events.nextCursor} onClick={events.load} />
   </section>;
 }
